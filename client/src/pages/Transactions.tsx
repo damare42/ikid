@@ -27,10 +27,14 @@ export default function Transactions() {
   // Opens automatically when a filter arrives from a URL — a chart drilling
   // into a category shouldn't leave the reason for the filtered list hidden.
   const [filtersOpen, setFiltersOpen] = useState(false);
-  // Bulk account assignment
+  // Bulk edit. `bulkField` picks which column Apply writes to; `bulkValue` is
+  // the chosen id, "none" to clear, or "" for nothing picked yet. Two fields
+  // behind one picker rather than two dropdowns side by side, because the bar
+  // has to survive a 375px screen and a third field shouldn't cost a redesign.
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [selectAllMatching, setSelectAllMatching] = useState(false);
-  const [bulkAccount, setBulkAccount] = useState("");
+  const [bulkField, setBulkField] = useState<"account" | "category">("account");
+  const [bulkValue, setBulkValue] = useState("");
   const [assigning, setAssigning] = useState(false);
 
   // Keep filters in sync when navigating here from a chart click or top-bar search.
@@ -109,17 +113,44 @@ export default function Transactions() {
   const selectionCount = selectAllMatching ? (data?.total ?? 0) : selected.size;
 
   async function applyAssign() {
-    if (!bulkAccount) return;
+    if (!bulkValue) return;
+
+    // "Select all matching" is one click, and the next click can rewrite every
+    // row behind the current filter. Ticking 30 boxes is a decision you made 30
+    // times; this is a decision you made once, about a number you may not have
+    // read. There is no undo, and category is what every report is built from.
+    //
+    // Only this path asks. Explicitly ticked rows don't, because a confirm on
+    // the ordinary case is the kind of dialog people learn to dismiss without
+    // reading, which would cost the warning its meaning here.
+    if (selectAllMatching) {
+      const what = bulkField === "account" ? "account" : "category";
+      const to = bulkValue === "none"
+        ? (bulkField === "account" ? "unassigned" : "no category")
+        : (bulkField === "account"
+          ? accounts?.find((a) => String(a.id) === bulkValue)?.name
+          : categories?.find((c) => String(c.id) === bulkValue)?.name) ?? bulkValue;
+      const ok = window.confirm(
+        `Set the ${what} of all ${selectionCount} matching transactions to ${to}?\n\n` +
+        "This can't be undone.",
+      );
+      if (!ok) return;
+    }
+
     setAssigning(true);
-    const accountId = bulkAccount === "none" ? null : Number(bulkAccount);
+    const id = bulkValue === "none" ? null : Number(bulkValue);
+    // Whole-selection edits go as a filter, not 1,400 ids in a request body.
+    const target = selectAllMatching ? { filter: filterObject() } : { ids: [...selected] };
     try {
-      await api.post<{ updated: number }>("/api/transactions/assign-account",
-        selectAllMatching
-          ? { accountId, filter: filterObject() }
-          : { accountId, ids: [...selected] });
+      if (bulkField === "account") {
+        await api.post<{ updated: number }>("/api/transactions/assign-account", { accountId: id, ...target });
+      } else {
+        await api.post<{ updated: number; flagged: number }>(
+          "/api/transactions/assign-category", { categoryId: id, ...target });
+      }
       setSelected(new Set());
       setSelectAllMatching(false);
-      setBulkAccount("");
+      setBulkValue("");
       refresh();
     } finally {
       setAssigning(false);
@@ -312,7 +343,7 @@ export default function Transactions() {
         </Card>
       ) : (
         <Card>
-          {/* Bulk account-assignment bar */}
+          {/* Bulk edit bar */}
           {selectionCount > 0 ? (
             <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-sm dark:bg-brand-900/20">
               <span className="font-medium">{selectionCount} selected</span>
@@ -321,26 +352,58 @@ export default function Transactions() {
                   Select all {data.total} matching
                 </button>
               )}
-              <span className="ml-auto flex items-center gap-2">
-                <span className="text-slate-500">Assign to</span>
-                <select className="input !py-1" value={bulkAccount} onChange={(e) => setBulkAccount(e.target.value)}>
-                  <option value="">Choose account…</option>
-                  {accounts?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                  <option value="none">— Unassign —</option>
+              <span className="ml-auto flex flex-wrap items-center gap-2">
+                <span className="text-slate-500">Set</span>
+                <select
+                  className="input !py-1"
+                  value={bulkField}
+                  aria-label="Field to change"
+                  // Changing the field clears the value: the ids in the two
+                  // lists are unrelated, so a leftover selection would point at
+                  // whatever account happens to share a category's id.
+                  onChange={(e) => { setBulkField(e.target.value as "account" | "category"); setBulkValue(""); }}
+                >
+                  <option value="account">Account</option>
+                  <option value="category">Category</option>
                 </select>
-                <button className="btn-primary !py-1 text-xs" disabled={!bulkAccount || assigning} onClick={applyAssign}>
-                  {assigning ? "Assigning…" : "Apply"}
+                <span className="text-slate-500">to</span>
+                {bulkField === "account" ? (
+                  <select className="input !py-1" aria-label="Account" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
+                    <option value="">Choose account…</option>
+                    {accounts?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    <option value="none">— Unassign —</option>
+                  </select>
+                ) : (
+                  <select className="input !py-1" aria-label="Category" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
+                    <option value="">Choose category…</option>
+                    {categories?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    <option value="none">— Clear category —</option>
+                  </select>
+                )}
+                <button className="btn-primary !py-1 text-xs" disabled={!bulkValue || assigning} onClick={applyAssign}>
+                  {assigning ? "Applying…" : "Apply"}
                 </button>
                 <button className="btn-ghost !py-1 text-xs" onClick={() => { setSelected(new Set()); setSelectAllMatching(false); }}>
                   Clear
                 </button>
               </span>
+              {/* Single edits remember merchant → category for future imports;
+                  bulk deliberately doesn't, because one careless selection
+                  would teach the importer a dozen wrong rules that then apply
+                  silently to data that doesn't exist yet. Worth one line —
+                  behaviour that differs from the obvious neighbouring case
+                  should say so rather than surprise someone later. */}
+              {bulkField === "category" && bulkValue && bulkValue !== "none" && (
+                <span className="w-full text-xs text-slate-500">
+                  Sets the category on these {selectionCount} only — no rule is saved for future imports.
+                </span>
+              )}
             </div>
           ) : (
             <div className="mb-2 text-sm text-slate-500">
               {data?.total ?? 0} transactions
               {accountFilter === "none" && (data?.total ?? 0) > 0 && (
-                <span className="ml-2 text-xs text-amber-600">— tick rows to assign them to an account</span>
+                <span className="ml-2 text-xs text-amber-600">— tick rows to set their account or category in bulk</span>
               )}
             </div>
           )}

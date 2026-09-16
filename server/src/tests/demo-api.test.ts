@@ -12,7 +12,8 @@
  * the app's own accounting invariants, and the operations that genuinely can't
  * work in a web page say so instead of pretending.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { AccountDTO, CategoryDTO, TransactionDTO } from "@shared/types";
 import { DemoHttpError, handle, ready } from "../../../client/src/demo/index.js";
 
 const get = (url: string) => handle("GET", url, undefined);
@@ -288,5 +289,113 @@ describe("what the demo refuses to fake", () => {
     };
     expect(doc.format).toBe("ikid-export");
     expect(doc.data.transactions.length).toBeGreaterThan(100);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Bulk editing.
+ *
+ * Selecting rows and setting their account has been possible for a while;
+ * setting their category is new, and it carries one trap. Transfer-type
+ * categories (Transfers, Savings) are excluded from income and spending via the
+ * `isTransfer` flag. Move nine months of internal transfers into the Transfers
+ * category without setting that flag and they keep counting as spending — so
+ * every total on the dashboard, every savings rate, and every budget is wrong,
+ * with nothing on screen to suggest it. A single-transaction edit already
+ * handles this; bulk has to as well, which is why it is pinned here.
+ *
+ * These run against the demo's implementation, which is the mirror of the
+ * server route. That mirroring is the recurring bug in this codebase, so the
+ * two are written together and read together.
+ */
+describe("bulk editing transactions", () => {
+  const listAll = async () =>
+    ((await get("/api/transactions?page=1&pageSize=5")) as { items: TransactionDTO[] }).items;
+  const categoryNamed = async (name: string) =>
+    ((await get("/api/categories")) as CategoryDTO[]).find((c) => c.name === name)!;
+
+  beforeEach(async () => { await post("/api/demo/reset"); });
+
+  it("sets the category on exactly the ids given", async () => {
+    const rows = await listAll();
+    const target = await categoryNamed("Groceries");
+    const ids = rows.slice(0, 3).map((t) => t.id);
+    const res = (await post("/api/transactions/assign-category",
+      { categoryId: target.id, ids })) as { updated: number };
+    expect(res.updated).toBe(3);
+
+    const after = await listAll();
+    for (const t of after.slice(0, 3)) expect(t.category?.id).toBe(target.id);
+    // The fourth row was not selected and must be untouched.
+    expect(after[3].category?.id).toBe(rows[3].category?.id);
+  });
+
+  it("flags rows as transfers when the category is a transfer type", async () => {
+    // The trap. Without this the money shows up as spending forever.
+    const transfers = await categoryNamed("Transfers");
+    expect(transfers.type).toBe("transfer");
+
+    const rows = await listAll();
+    const plain = rows.filter((t) => !t.isTransfer).slice(0, 2);
+    expect(plain.length).toBe(2);
+
+    const res = (await post("/api/transactions/assign-category",
+      { categoryId: transfers.id, ids: plain.map((t) => t.id) })) as { updated: number; flagged: number };
+    expect(res.flagged).toBe(2);
+
+    const after = await listAll();
+    for (const id of plain.map((t) => t.id)) {
+      expect(after.find((t) => t.id === id)!.isTransfer).toBe(true);
+    }
+  });
+
+  it("never clears a transfer flag it didn't set", async () => {
+    // Setting only, matching a single edit. The flag is also set by hand and by
+    // transfer detection; a recategorize is not evidence that something stopped
+    // being a transfer, and silently undoing that work would be worse than
+    // leaving it.
+    const transfers = await categoryNamed("Transfers");
+    const groceries = await categoryNamed("Groceries");
+    const rows = await listAll();
+    const id = rows[0].id;
+
+    await post("/api/transactions/assign-category", { categoryId: transfers.id, ids: [id] });
+    await post("/api/transactions/assign-category", { categoryId: groceries.id, ids: [id] });
+
+    const after = (await listAll()).find((t) => t.id === id)!;
+    expect(after.category?.id).toBe(groceries.id);
+    expect(after.isTransfer).toBe(true);
+  });
+
+  it("clears the category when asked", async () => {
+    const rows = await listAll();
+    await post("/api/transactions/assign-category", { categoryId: null, ids: [rows[0].id] });
+    expect((await listAll()).find((t) => t.id === rows[0].id)!.category).toBeNull();
+  });
+
+  it("applies to everything matching a filter, and nothing else", async () => {
+    // This is the "Select all 1,400 matching" path. It sends a filter rather
+    // than 1,400 ids, so the filter is what stands between one click and
+    // recategorizing the entire ledger.
+    const target = await categoryNamed("Groceries");
+    const all = (await get("/api/transactions?page=1&pageSize=1")) as { total: number };
+    const matching = (await get("/api/transactions?page=1&pageSize=1&search=coffee")) as { total: number };
+    expect(matching.total).toBeGreaterThan(0);
+    expect(matching.total).toBeLessThan(all.total);
+
+    const res = (await post("/api/transactions/assign-category",
+      { categoryId: target.id, filter: { search: "coffee" } })) as { updated: number };
+    expect(res.updated).toBe(matching.total);
+  });
+
+  it("still assigns accounts, which is what the bar used to do", async () => {
+    const accounts = (await get("/api/accounts")) as AccountDTO[];
+    const rows = await listAll();
+    const res = (await post("/api/transactions/assign-account",
+      { accountId: accounts[0].id, ids: [rows[0].id] })) as { updated: number };
+    expect(res.updated).toBe(1);
+    expect((await listAll()).find((t) => t.id === rows[0].id)!.account?.id).toBe(accounts[0].id);
   });
 });

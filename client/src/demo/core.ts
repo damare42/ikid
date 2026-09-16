@@ -86,13 +86,41 @@ route("DELETE /api/transactions/:id", ({ params }) => {
   return { ok: true };
 });
 
-route("POST /api/transactions/assign-account", ({ body }) => {
-  const b = (body ?? {}) as { ids?: number[]; accountId?: number | null; filter?: TransactionQuery };
-  const targets = b.ids
+/** Rows a bulk edit touches — ids when given, otherwise everything matching. */
+function bulkTargets(b: { ids?: number[]; filter?: TransactionQuery }) {
+  return b.ids
     ? allTxns().filter((t) => b.ids!.includes(t.id))
     : queryTxns({ ...(b.filter ?? {}), page: 1, pageSize: Number.MAX_SAFE_INTEGER }).items;
+}
+
+route("POST /api/transactions/assign-account", ({ body }) => {
+  const b = (body ?? {}) as { ids?: number[]; accountId?: number | null; filter?: TransactionQuery };
+  const targets = bulkTargets(b);
   for (const t of targets) t.accountId = b.accountId ?? null;
   return { updated: targets.length };
+});
+
+/**
+ * Bulk-categorize. Mirrors the server route, including the part that is easy to
+ * leave out: a transfer-type category sets isTransfer, because transfers are
+ * excluded from income and spending and a row in Transfers that is still
+ * counted as spending is double-counted in every total on the dashboard.
+ *
+ * Setting only — moving rows into an ordinary category never clears the flag,
+ * matching both the server and a single-transaction edit. No rule learning
+ * here either.
+ */
+route("POST /api/transactions/assign-category", ({ body }) => {
+  const b = (body ?? {}) as { ids?: number[]; categoryId?: number | null; filter?: TransactionQuery };
+  const targets = bulkTargets(b);
+  const categoryId = b.categoryId ?? null;
+  const category = categoryId == null ? null : find("category", categoryId);
+  let flagged = 0;
+  for (const t of targets) {
+    t.categoryId = categoryId;
+    if (category?.type === "transfer" && !t.isTransfer) { t.isTransfer = true; flagged++; }
+  }
+  return { updated: targets.length, flagged };
 });
 
 route("POST /api/transactions/recategorize", () => ({ scanned: allTxns().length, updated: 0 }));

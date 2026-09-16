@@ -100,12 +100,13 @@ transactionsRouter.post(
 );
 
 /**
- * Bulk-assign (or clear) the account for many transactions at once — either an
- * explicit list of ids, or everything matching a filter (e.g. all Unassigned).
- * accountId null unassigns.
+ * Bulk edits — either an explicit list of ids, or everything matching a filter
+ * (e.g. all Unassigned, or every row of a search). Null clears the field.
+ *
+ * Two routes share this shape because the selection semantics are the same and
+ * getting "select all 1,400 matching" right once is enough.
  */
-const assignSchema = z.object({
-  accountId: z.number().nullable(),
+const bulkTargetSchema = {
   ids: z.array(z.number()).optional(),
   filter: z
     .object({
@@ -120,7 +121,26 @@ const assignSchema = z.object({
       maxAmount: z.number().optional(),
     })
     .optional(),
-});
+};
+
+const assignSchema = z.object({ accountId: z.number().nullable(), ...bulkTargetSchema });
+const categorizeSchema = z.object({ categoryId: z.number().nullable(), ...bulkTargetSchema });
+
+/**
+ * Which rows a bulk edit touches.
+ *
+ * An explicit id list wins when it is non-empty. An empty list is not "no
+ * filter, fall through to everything" — it is a selection of nothing, and
+ * falling through would rewrite the user's entire ledger from a stray click.
+ */
+function bulkWhere(body: { ids?: number[]; filter?: Parameters<typeof transactionRepo.buildWhere>[0] }) {
+  if (body.ids) {
+    if (body.ids.length === 0) throw new ApiError(400, "No transactions selected.");
+    return { id: { in: body.ids } };
+  }
+  if (body.filter) return transactionRepo.buildWhere(body.filter);
+  throw new ApiError(400, "Provide transaction ids or a filter.");
+}
 
 transactionsRouter.post(
   "/assign-account",
@@ -130,16 +150,65 @@ transactionsRouter.post(
       const account = await prisma.account.findUnique({ where: { id: body.accountId } });
       if (!account) throw new ApiError(404, "Account not found");
     }
-    let where;
-    if (body.ids && body.ids.length > 0) {
-      where = { id: { in: body.ids } };
-    } else if (body.filter) {
-      where = transactionRepo.buildWhere(body.filter);
-    } else {
-      throw new ApiError(400, "Provide transaction ids or a filter to assign.");
-    }
-    const result = await prisma.transaction.updateMany({ where, data: { accountId: body.accountId } });
+    const result = await prisma.transaction.updateMany({
+      where: bulkWhere(body),
+      data: { accountId: body.accountId },
+    });
     res.json({ updated: result.count });
+  }),
+);
+
+/**
+ * Bulk-categorize. categoryId null clears the category.
+ *
+ * Two deliberate differences from editing one transaction:
+ *
+ * **No rule learning.** A single edit remembers merchant → category and applies
+ * it to future imports, which is right when you have looked at the one row in
+ * front of you. Doing it from a bulk selection writes a rule for every distinct
+ * merchant in that selection, so one careless drag teaches the importer a dozen
+ * wrong associations that then apply silently, forever, to data that doesn't
+ * exist yet. The blast radius is far larger than the action looks, and the
+ * damage is close to invisible. Edit one row when you want the rule.
+ *
+ * **isTransfer still follows the category type.** This one *is* copied, because
+ * not copying it is a correctness bug rather than a policy choice: transfer-type
+ * categories (Transfers, Savings) are excluded from income and spending, and a
+ * transaction sitting in Transfers while still counted as spending is
+ * double-counted in every total on the dashboard.
+ *
+ * Note the asymmetry, which matches what a single edit does: moving rows *into*
+ * a transfer category sets the flag, but moving them into an ordinary category
+ * does not clear it. The flag is also set by hand and by transfer detection, so
+ * clearing it here would silently undo those — and a bulk recategorize is not
+ * evidence that a transaction stopped being a transfer.
+ */
+transactionsRouter.post(
+  "/assign-category",
+  asyncHandler(async (req, res) => {
+    const body = parse(categorizeSchema, req.body);
+    let category = null;
+    if (body.categoryId != null) {
+      category = await prisma.category.findUnique({ where: { id: body.categoryId } });
+      if (!category) throw new ApiError(404, "Category not found");
+    }
+    const where = bulkWhere(body);
+    const result = await prisma.transaction.updateMany({
+      where,
+      data: { categoryId: body.categoryId },
+    });
+
+    // Set the transfer flag where the new category is a transfer type and the
+    // row isn't flagged yet. Never the reverse — see the note above.
+    let flagged = 0;
+    if (category?.type === "transfer") {
+      const sync = await prisma.transaction.updateMany({
+        where: { AND: [where, { isTransfer: false }] },
+        data: { isTransfer: true },
+      });
+      flagged = sync.count;
+    }
+    res.json({ updated: result.count, flagged });
   }),
 );
 

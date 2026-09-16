@@ -1,5 +1,50 @@
 # Changelog
 
+## Unreleased
+
+**Bulk edit sets the category, not just the account**
+
+Ticking rows in Transactions could only ever do one thing to them: assign an
+account. Categorizing — the far more common cleanup after an import — had to be
+done a row at a time.
+
+The bar is now `Set [Account ▾] to [value ▾]` rather than a bare account
+dropdown, which keeps it to one row on a phone and makes a third field cost
+nothing later.
+
+Three decisions behind it:
+
+- **A transfer-type category sets `isTransfer`.** This is the one that would
+  have been a real bug. Transfers and Savings are excluded from income and
+  spending through that flag, so moving nine months of internal transfers into
+  the Transfers category *without* setting it leaves them counted as spending —
+  and every total on the dashboard, every savings rate and every budget is
+  quietly wrong, with nothing on screen to suggest it. Single-transaction edits
+  already did this; bulk now does too, and a test fails if it stops.
+- **It sets the flag, never clears it.** Moving rows into an ordinary category
+  leaves an existing transfer flag alone, matching what a single edit does. The
+  flag is also set by hand and by transfer detection, and a recategorize is not
+  evidence that something stopped being a transfer.
+- **No rule learning.** Editing one transaction remembers merchant → category
+  and applies it to future imports, which is right when you have looked at the
+  row in front of you. From a bulk selection it would write a rule for every
+  distinct merchant in it, so one careless drag teaches the importer a dozen
+  wrong associations that then apply silently, forever, to data that doesn't
+  exist yet. The bar says so in a line when a category is chosen, because
+  behaviour that differs from the obvious neighbouring case should say so rather
+  than surprise someone later.
+
+Also: **"Select all N matching" now confirms before it writes.** One click
+selects everything behind the current filter and the next can rewrite all of
+it, with no undo. Ticking thirty boxes is a decision made thirty times; this is
+a decision made once, about a number you may not have read. Explicitly ticked
+rows still apply without a dialog — a confirm on the ordinary case is one
+people learn to dismiss unread, which would cost the warning its meaning where
+it matters.
+
+An empty id list is now rejected rather than treated as "no ids, so match
+everything", which would have turned a stray click into a full-ledger rewrite.
+
 ## 0.7.0 — early-access routes, a real address, installable on a phone
 
 Desktop installers build from the `v0.7.0` tag as usual. There is no mobile app
