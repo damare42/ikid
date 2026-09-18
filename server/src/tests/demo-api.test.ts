@@ -399,3 +399,112 @@ describe("bulk editing transactions", () => {
     expect((await listAll()).find((t) => t.id === rows[0].id)!.account?.id).toBe(accounts[0].id);
   });
 });
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Delete, undo, and the duplicates view.
+ *
+ * Deletion is the only irreversible thing the app does, and the reason to offer
+ * it — clearing duplicates — is exactly where being wrong is easy: two rows
+ * that look identical, one of which should stay. So the round trip matters as
+ * much as the delete: the server hands back everything needed to put the row
+ * back, and restoring has to produce the same transaction, not an approximation
+ * of it.
+ */
+describe("deleting transactions, and taking it back", () => {
+  beforeEach(async () => { await post("/api/demo/reset"); });
+
+  const firstTwo = async () =>
+    ((await get("/api/transactions?page=1&pageSize=2")) as { items: TransactionDTO[] }).items;
+  const total = async () =>
+    ((await get("/api/transactions?page=1&pageSize=1")) as { total: number }).total;
+
+  it("deletes the rows asked for and no others", async () => {
+    const before = await total();
+    const [a] = await firstTwo();
+    const res = (await post("/api/transactions/bulk-delete", { ids: [a.id] })) as
+      { deleted: number; restore: unknown[] };
+    expect(res.deleted).toBe(1);
+    expect(await total()).toBe(before - 1);
+  });
+
+  it("hands back enough to restore the row exactly", async () => {
+    // If the payload were lossy the undo would quietly produce a *different*
+    // transaction — same amount, missing its category or its cleared flag —
+    // and nothing on screen would say so.
+    const before = await total();
+    const [a] = await firstTwo();
+    const res = (await post("/api/transactions/bulk-delete", { ids: [a.id] })) as
+      { restore: unknown[] };
+
+    await post("/api/transactions/restore", { rows: res.restore });
+    expect(await total()).toBe(before);
+
+    const back = ((await get(`/api/transactions?page=1&pageSize=50&search=${encodeURIComponent(a.description)}`)) as
+      { items: TransactionDTO[] }).items.find((t) => t.amount === a.amount && t.date === a.date);
+    expect(back).toBeTruthy();
+    expect(back!.description).toBe(a.description);
+    expect(back!.category?.id).toBe(a.category?.id);
+    expect(back!.isTransfer).toBe(a.isTransfer);
+  });
+
+  it("deletes several at once", async () => {
+    const before = await total();
+    const rows = await firstTwo();
+    const res = (await post("/api/transactions/bulk-delete", { ids: rows.map((r) => r.id) })) as
+      { deleted: number };
+    expect(res.deleted).toBe(2);
+    expect(await total()).toBe(before - 2);
+  });
+});
+
+describe("the duplicates view", () => {
+  beforeEach(async () => { await post("/api/demo/reset"); });
+
+  it("answers, and groups whatever it finds", async () => {
+    const res = (await get("/api/transactions/duplicates")) as {
+      groups: { confidence: string; explanation: string; rows: { id: number }[] }[];
+    };
+    expect(Array.isArray(res.groups)).toBe(true);
+    for (const g of res.groups) {
+      // A group of one is not a duplicate, and would offer to delete the only
+      // copy of something.
+      expect(g.rows.length).toBeGreaterThan(1);
+      expect(g.explanation.length).toBeGreaterThan(20);
+      expect(["exact", "likely"]).toContain(g.confidence);
+    }
+  });
+
+  it("finds the double-charge the dataset deliberately contains", async () => {
+    // The demo generator plants one: same amount, next day, a description the
+    // merchant worded differently — the case the import hash genuinely cannot
+    // catch, since identical rows are rejected outright by a unique constraint.
+    //
+    // This also guards the wiring. The first version of the demo route derived
+    // the date with String(t.date).slice(0, 10), and the demo store keeps dates
+    // as Date objects, so every comparison silently became NaN and the view
+    // reported nothing at all. It looked like a clean ledger.
+    const res = (await get("/api/transactions/duplicates")) as {
+      groups: { rows: { description: string }[] }[];
+    };
+    const found = res.groups.find((g) =>
+      g.rows.every((r) => r.description.toUpperCase().includes("HOLLOWAY HARDWARE")));
+    expect(found, "the planted duplicate was not detected").toBeTruthy();
+    expect(found!.rows).toHaveLength(2);
+  });
+
+  it("doesn't flag the demo's recurring bills", async () => {
+    // The demo generates a year of subscriptions and rent at steady amounts.
+    // If the matcher's day window were loose, those would fill this view with
+    // false positives — and the demo is where most people meet the feature.
+    const res = (await get("/api/transactions/duplicates")) as {
+      groups: { rows: { description: string }[] }[];
+    };
+    const flagged = res.groups.flatMap((g) => g.rows.map((r) => r.description.toUpperCase()));
+    for (const recurring of ["RENT", "NETFLIX", "SPOTIFY"]) {
+      const hits = flagged.filter((d) => d.includes(recurring));
+      expect(hits.length, `${recurring} was flagged as a duplicate`).toBe(0);
+    }
+  });
+});

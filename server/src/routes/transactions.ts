@@ -294,6 +294,150 @@ transactionsRouter.delete(
   }),
 );
 
+/**
+ * Everything a deleted row needs to come back exactly as it was — including its
+ * hash, so a restored transaction is identical to the one that was removed and
+ * still collides with a re-import of the same charge the way it used to.
+ */
+const restoreRowSchema = z.object({
+  date: z.string(),
+  description: z.string(),
+  amount: z.number(),
+  balance: z.number().nullable(),
+  type: z.string(),
+  refNumber: z.string().nullable(),
+  notes: z.string().nullable(),
+  hash: z.string(),
+  isTransfer: z.boolean(),
+  cleared: z.boolean(),
+  categoryId: z.number().nullable(),
+  merchantId: z.number().nullable(),
+  accountId: z.number().nullable(),
+  importId: z.number().nullable(),
+  tagIds: z.array(z.number()),
+});
+type RestoreRow = z.infer<typeof restoreRowSchema>;
+
+function toRestoreRow(t: {
+  date: Date; description: string; amount: number; balance: number | null; type: string;
+  refNumber: string | null; notes: string | null; hash: string; isTransfer: boolean;
+  cleared: boolean; categoryId: number | null; merchantId: number | null;
+  accountId: number | null; importId: number | null; tags?: { id: number }[];
+}): RestoreRow {
+  return {
+    date: t.date.toISOString(),
+    description: t.description,
+    amount: t.amount,
+    balance: t.balance,
+    type: t.type,
+    refNumber: t.refNumber,
+    notes: t.notes,
+    hash: t.hash,
+    isTransfer: t.isTransfer,
+    cleared: t.cleared,
+    categoryId: t.categoryId,
+    merchantId: t.merchantId,
+    accountId: t.accountId,
+    importId: t.importId,
+    tagIds: (t.tags ?? []).map((g) => g.id),
+  };
+}
+
+/**
+ * Delete transactions, and hand back everything needed to undo it.
+ *
+ * Deletion is the only irreversible thing this app offers, and the reason to
+ * offer it — clearing out duplicates — is exactly the situation where being
+ * wrong is easy: two rows that look identical on screen, and only one of them
+ * should go. So the response carries the full rows back to the client, which
+ * holds them for a few seconds behind an Undo. That is real undo without a
+ * schema migration, an `archived` flag, and every query, total and report in
+ * the app learning to exclude it.
+ *
+ * Ids only, deliberately. The bulk *edit* routes accept a filter so that
+ * "select all 1,400 matching" doesn't have to send 1,400 ids; applying that to
+ * deletion would make a single request capable of emptying a ledger, and the
+ * convenience isn't worth the shape of that mistake.
+ */
+transactionsRouter.post(
+  "/bulk-delete",
+  asyncHandler(async (req, res) => {
+    const body = parse(z.object({ ids: z.array(z.number()).min(1).max(500) }), req.body);
+    const rows = await prisma.transaction.findMany({
+      where: { id: { in: body.ids } },
+      include: { tags: { select: { id: true } } },
+    });
+    await prisma.transaction.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } });
+    res.json({ deleted: rows.length, restore: rows.map(toRestoreRow) });
+  }),
+);
+
+/**
+ * Put deleted rows back. Ids are not preserved — the old ones are gone — but
+ * every field a person can see is, so the restored row is the same transaction
+ * as far as the app and its totals are concerned.
+ *
+ * Restoring something that is already there is not an error: an Undo clicked
+ * twice, or a page restored from two tabs, should end with the row present
+ * rather than with a failure. Rows that collide on hash are skipped and
+ * counted.
+ */
+transactionsRouter.post(
+  "/restore",
+  asyncHandler(async (req, res) => {
+    const body = parse(z.object({ rows: z.array(restoreRowSchema).min(1).max(500) }), req.body);
+    let restored = 0;
+    let skipped = 0;
+    for (const r of body.rows) {
+      const { tagIds, date, ...rest } = r;
+      try {
+        await prisma.transaction.create({
+          data: {
+            ...rest,
+            date: new Date(date),
+            ...(tagIds.length ? { tags: { connect: tagIds.map((id) => ({ id })) } } : {}),
+          },
+        });
+        restored++;
+      } catch (e: unknown) {
+        if ((e as { code?: string })?.code !== "P2002") throw e;
+        skipped++; // already back
+      }
+    }
+    res.json({ restored, skipped });
+  }),
+);
+
+/**
+ * Transactions that may be the same charge recorded twice.
+ *
+ * The grouping logic is in services/duplicateCore.ts, which explains why exact
+ * duplicates can't exist in the first place and why the near-match window is as
+ * narrow as it is.
+ */
+transactionsRouter.get(
+  "/duplicates",
+  asyncHandler(async (_req, res) => {
+    const { findDuplicates } = await import("../services/duplicateCore.js");
+    const txns = await prisma.transaction.findMany({
+      include: { merchant: { select: { name: true } }, account: { select: { name: true } } },
+      orderBy: { date: "desc" },
+    });
+    res.json({
+      groups: findDuplicates(txns.map((t) => ({
+        id: t.id,
+        date: t.date.toISOString().slice(0, 10),
+        description: t.description,
+        amount: t.amount,
+        merchant: t.merchant?.name ?? null,
+        account: t.account?.name ?? null,
+        hash: t.hash,
+        forcedOnImport: false,
+      }))),
+    });
+  }),
+);
+
 /** Re-scan existing transactions and flag transfers (card payments, savings
  *  moves) using the current keyword list + transfer-type categories. */
 transactionsRouter.post(

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useChartColors } from "../lib/chartColors";
 
 export function Card({ title, action, children, className = "" }: {
@@ -200,6 +200,62 @@ export function ErrorNote({ message }: { message: string }) {
   return (
     <div role="alert" className="border-l-2 border-brand-600 bg-brand-50 py-3 pl-6 pr-3 text-sm text-brand-800 dark:bg-brand-900/20 dark:text-brand-200">
       {message}
+    </div>
+  );
+}
+
+/**
+ * A short-lived bar at the bottom of the screen with one action on it.
+ *
+ * Built for undo after a delete, which is the only irreversible thing the app
+ * does. The constraints that shaped it:
+ *
+ * - **It does not steal focus.** `role="status"` rather than `alert`: a screen
+ *   reader hears it at the next pause instead of being interrupted, and the
+ *   keyboard stays wherever the person left it.
+ * - **It waits longer than feels necessary.** Ten seconds, not three. The
+ *   moment you realise you deleted the wrong row is the moment after you look
+ *   at the list again, and a toast that has already gone is the same as no
+ *   toast. The cost of it lingering is a strip of screen.
+ * - **The timer stops on hover or focus.** Reaching for Undo shouldn't be a
+ *   race, and on a slow pointer or a phone it otherwise is.
+ * - **It sits above the mobile navigation**, which is fixed to the bottom of
+ *   the viewport on small screens and would otherwise cover the one button
+ *   this exists for.
+ */
+export function UndoToast({ message, actionLabel = "Undo", onAction, onDismiss, ms = 10_000 }: {
+  message: string;
+  actionLabel?: string;
+  onAction: () => void;
+  onDismiss: () => void;
+  ms?: number;
+}) {
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    if (paused) return;
+    const t = setTimeout(onDismiss, ms);
+    return () => clearTimeout(t);
+  }, [paused, ms, onDismiss]);
+
+  return (
+    <div
+      role="status"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+      className="fixed inset-x-3 bottom-20 z-50 mx-auto flex max-w-md items-center gap-3 rounded-surface bg-slate-900 px-4 py-3 text-sm text-white shadow-lg sm:bottom-6 dark:bg-slate-800"
+    >
+      <span className="flex-1">{message}</span>
+      <button
+        className="shrink-0 rounded-chrome px-2 py-1 font-semibold text-brand-200 underline-offset-2 hover:underline"
+        onClick={onAction}
+      >
+        {actionLabel}
+      </button>
+      <button aria-label="Dismiss" className="shrink-0 text-slate-400 hover:text-white" onClick={onDismiss}>
+        ✕
+      </button>
     </div>
   );
 }

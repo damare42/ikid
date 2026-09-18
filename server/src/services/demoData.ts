@@ -475,6 +475,41 @@ export function generateDemoData(options: GenerateOptions = {}): DemoDataset {
       isTransfer: false,
     });
 
+    // One double-charged purchase, on purpose.
+    //
+    // Real ledgers have these, and without one the "Find possible duplicates"
+    // screen is permanently empty in the demo — which is where most people meet
+    // the feature, so an empty screen reads as "this doesn't do anything"
+    // rather than "your books are clean".
+    //
+    // It is built as the case the importer genuinely cannot catch: same amount,
+    // next day, and a description the merchant worded differently. Identical
+    // rows can't exist at all — `Transaction.hash` is unique — so a
+    // demonstrable duplicate has to be one the hash legitimately misses. The
+    // two legs are worth exactly as much as each other, so the pair only moves
+    // spending by one leg, and every accounting invariant still holds.
+    if (i === 4) {
+      add({
+        date: ymd(y, m, 12),
+        label: "HOLLOWAY HARDWARE 0421",
+        amount: -128.4,
+        merchant: "Holloway Hardware",
+        category: "Shopping",
+        accountKey: "checking",
+        isTransfer: false,
+      });
+      add({
+        date: ymd(y, m, 13),
+        label: "HOLLOWAY HARDWARE #0421 POS DEBIT",
+        amount: -128.4,
+        merchant: "Holloway Hardware",
+        category: "Shopping",
+        accountKey: "checking",
+        isTransfer: false,
+        notes: "Charged twice — the till retried after a card error.",
+      });
+    }
+
     // Annual tax settling-up, every April.
     if (m === 3) {
       add({

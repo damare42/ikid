@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+**Delete transactions, find duplicates, and undo it**
+
+There was no way to remove a transaction from the UI at all — the API had a
+delete route, nothing called it. Now there's Delete on each row, in the edit
+dialog, and on the bulk bar.
+
+**Undo rather than a confirm.** The server returns the full rows it deleted, and
+the client holds them for ten seconds behind an Undo. That is real undo without
+an `archived` column and every query, total and report in the app learning to
+exclude it. It also beats a dialog: people dismiss confirms reflexively, and a
+confirm does nothing once the thing is actually gone. A single row deletes
+straight away; bulk still asks, because ten rows vanishing at once is harder to
+recognise as a mistake from the list afterwards.
+
+The toast waits ten seconds, not three — the moment you realise you deleted the
+wrong row is the moment after you look at the list again — and its timer stops
+on hover, so reaching for Undo isn't a race.
+
+**Finding them.** Worth knowing first: `Transaction.hash` is `@unique`, so exact
+duplicates cannot exist. Anything duplicated got there one of two ways, and the
+new **Find possible duplicates** view separates them:
+
+- **Imported over a warning.** When someone ticks "import anyway", the row is
+  stored with a `:dup-` suffix on its hash so the unique constraint lets it
+  through. That marker means the app already knows, exactly and for free, which
+  rows were double-entered. No guessing.
+- **Same merchant and amount within three days.** The case the hash genuinely
+  can't see: one charge, two postings, a description the bank reworded.
+
+Three days, not thirty, and merchant has to match. A tool that calls every
+Netflix payment a duplicate gets dismissed unread — and then the one time it's
+right, you click through it anyway. Running an earlier, looser version over a
+year of data paired a $5.98 transit fare with a $5.98 coffee the next day: same
+number, unrelated events, and the offered action is deletion. Erring narrow
+misses some real duplicates, which is the right way to be wrong here.
+
+Groups are ordered certain-first then by amount, largest first, so working down
+the list is working through the part that distorts the numbers most. Nothing is
+deleted automatically and there's no "remove all" — the exact group could
+support one, the near-match group couldn't, and a button that's safe for half
+its input is worse than no button.
+
+**The demo now contains one deliberate double-charge**, because the screen was
+otherwise permanently empty there — and an empty screen reads as "this feature
+does nothing" rather than "your books are clean". Both legs cost the same, so
+every accounting invariant still holds.
+
+Two things the existing guards caught while building it: the planted row used a
+category that isn't in the defaults, and its description — "…PURCHASE" —
+contains "chase", which tripped the real-brand-name tripwire.
+
 **Bulk edit sets the category, not just the account**
 
 Ticking rows in Transactions could only ever do one thing to them: assign an

@@ -11,6 +11,7 @@ import type {
   BudgetStatusDTO, CategoryDTO, GoalDTO, Paginated, TransactionDTO, TransactionQuery,
 } from "@shared/types";
 import { computeGoal } from "@engine/goalMath.js";
+import { findDuplicates } from "@engine/duplicateCore.js";
 import { DemoHttpError, bool, num, route, str } from "./router.js";
 import { db, find, insert, remove } from "./store.js";
 import {
@@ -85,6 +86,55 @@ route("DELETE /api/transactions/:id", ({ params }) => {
   remove("transaction", Number(params.id));
   return { ok: true };
 });
+
+/**
+ * Delete, and hand back what it takes to undo it. Mirrors the server: the rows
+ * travel to the client, which holds them behind an Undo for a few seconds.
+ * Ids only — a filter here would make one request able to empty a ledger.
+ */
+route("POST /api/transactions/bulk-delete", ({ body }) => {
+  const ids = ((body ?? {}) as { ids?: number[] }).ids ?? [];
+  const rows = allTxns().filter((t) => ids.includes(t.id));
+  const restore = rows.map((t) => ({ ...t }));
+  for (const t of rows) remove("transaction", t.id);
+  return { deleted: rows.length, restore };
+});
+
+route("POST /api/transactions/restore", ({ body }) => {
+  const rows = ((body ?? {}) as { rows?: Record<string, unknown>[] }).rows ?? [];
+  let restored = 0;
+  for (const r of rows) {
+    const { id: _id, ...rest } = r;
+    insert("transaction", rest);
+    restored++;
+  }
+  return { restored, skipped: 0 };
+});
+
+/**
+ * Possible duplicates, over the same pure matcher the server uses. Worth the
+ * demo having: it is a feature people will look for, and a screen that says
+ * "not available in the demo" for something this cheap to compute would be
+ * laziness rather than honesty.
+ */
+route("GET /api/transactions/duplicates", () => ({
+  groups: findDuplicates(allTxns().map((t) => ({
+    id: t.id,
+    // ymd(), not String(t.date).slice(0,10): the demo store keeps dates as Date
+    // objects, so stringifying one gives "Wed Feb 12 2025…" and the first ten
+    // characters are a weekday. Every date comparison then quietly became NaN
+    // and the view reported no duplicates at all — the shape of bug this file
+    // exists to prevent, found by checking the demo returned what the raw
+    // dataset did.
+    date: ymd(t.date),
+    description: String(t.description),
+    amount: Number(t.amount),
+    merchant: t.merchantId ? (find("merchant", Number(t.merchantId))?.name as string ?? null) : null,
+    account: t.accountId ? (find("account", Number(t.accountId))?.name as string ?? null) : null,
+    hash: String(t.hash ?? ""),
+    forcedOnImport: false,
+  }))),
+}));
 
 /** Rows a bulk edit touches — ids when given, otherwise everything matching. */
 function bulkTargets(b: { ids?: number[]; filter?: TransactionQuery }) {
