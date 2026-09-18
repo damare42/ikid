@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useChartColors } from "../lib/chartColors";
+import { menuPosition } from "../lib/menuPosition";
 
 export function Card({ title, action, children, className = "" }: {
   title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string;
@@ -257,5 +258,122 @@ export function UndoToast({ message, actionLabel = "Undo", onAction, onDismiss, 
         ✕
       </button>
     </div>
+  );
+}
+
+/**
+ * A "⋯" button that opens a small menu of actions for one row.
+ *
+ * Replaces side-by-side Edit and Delete buttons. Two buttons per row is
+ * twenty-five pairs on a page of transactions, which is a lot of visual weight
+ * for things you do occasionally — and it puts a destructive action
+ * permanently one mis-aimed tap from a routine one.
+ *
+ * The menu is **fixed-positioned and measured from the trigger**, which looks
+ * like over-engineering and isn't. The transactions table lives inside
+ * `overflow-x-auto`, and CSS turns the other axis into `auto` too as soon as
+ * one axis is not `visible` — so an ordinary absolutely-positioned dropdown
+ * gets clipped by the scroll container on the last rows of the table, exactly
+ * where the menu opens downward. Fixed positioning takes it out of that box.
+ *
+ * The cost of `fixed` is that the menu doesn't travel with the page, so it
+ * closes on scroll and on resize rather than drifting away from its row.
+ *
+ * Keyboard and pointer behaviour: Escape closes and returns focus to the
+ * trigger, a click anywhere outside closes, and the first item is focused on
+ * open so the menu is usable without a mouse.
+ */
+export interface RowAction {
+  label: string;
+  onSelect: () => void;
+  /** Renders in the destructive colour and sits after a divider. */
+  destructive?: boolean;
+}
+
+export function RowMenu({ label, actions }: { label: string; actions: RowAction[] }) {
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState<{ top: number; right: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const close = useCallback((returnFocus = true) => {
+    setOpen(false);
+    if (returnFocus) triggerRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (!menuRef.current?.contains(t) && !triggerRef.current?.contains(t)) close(false);
+    };
+    // Scroll and resize invalidate the measurement, and a menu hovering beside
+    // the wrong row is worse than one that closed.
+    const onMove = () => close(false);
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("scroll", onMove, true);
+    window.addEventListener("resize", onMove);
+    menuRef.current?.querySelector("button")?.focus();
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("scroll", onMove, true);
+      window.removeEventListener("resize", onMove);
+    };
+  }, [open, close]);
+
+  function toggle() {
+    if (open) return close();
+    const r = triggerRef.current!.getBoundingClientRect();
+    // The arithmetic — including flipping upward when there is no room below —
+    // lives in lib/menuPosition.ts, where it can be tested. A menu rendered off
+    // the bottom of the window still "works": every handler fires and nothing
+    // errors, there is just nothing to see.
+    setAt(menuPosition(r, { width: window.innerWidth, height: window.innerHeight }, actions.length));
+    setOpen(true);
+  }
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={toggle}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={label}
+        className="grid h-8 w-8 place-items-center rounded-chrome text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+      >
+        <span aria-hidden="true" className="text-lg leading-none">⋯</span>
+      </button>
+      {open && at && (
+        <div
+          ref={menuRef}
+          role="menu"
+          style={{ top: at.top, right: at.right }}
+          className="fixed z-50 min-w-36 rounded-surface border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+        >
+          {actions.map((a, i) => (
+            <div key={a.label}>
+              {a.destructive && i > 0 && (
+                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => { setOpen(false); a.onSelect(); }}
+                className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                  a.destructive ? "text-rose-600 dark:text-rose-400" : ""
+                }`}
+              >
+                {a.label}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   );
 }

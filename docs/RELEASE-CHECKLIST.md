@@ -16,7 +16,7 @@ npm run build          # generate -> server typecheck -> client production build
 
 | Gate | 0.7.0 result |
 | --- | --- |
-| `npm test` | **634 passing**, 34 files |
+| `npm test` | **644 passing**, 35 files |
 | server typecheck | clean |
 | client typecheck | clean |
 | `npm run lint` | 0 errors |
@@ -33,7 +33,7 @@ Run `npm run dev`, then walk:
 1. **Dashboard** loads; month and YTD toggle; click a pie slice → drills into
    Transactions filtered, back arrow returns to the same month.
 2. **Transactions** — search, each filter (incl. ⚠ Unassigned), sort by date and
-   amount, pagination, select rows → bulk set account or category, delete with undo, find duplicates, edit a
+   amount, pagination, select rows → bulk set account or category, delete with undo, find duplicates, the row ⋯ menu (check it isn't clipped on the last row), edit a
    transaction (category / account / merchant / tags), add one manually.
 3. **Import** — drop a CSV, review screen shows duplicates, tick "import anyway"
    on one, commit; Settings → Import History shows it and can rename it.

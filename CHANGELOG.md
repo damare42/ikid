@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+**One row menu instead of Edit and Delete side by side**
+
+Twenty-five rows of two buttons each is a lot of chrome for actions you take
+occasionally — and it leaves a destructive action permanently one mis-aimed tap
+from a routine one. Both now live behind a single "⋯" per row.
+
+The menu is fixed-positioned and measured from its trigger, which looks like
+over-engineering and isn't: the table sits inside `overflow-x-auto`, and CSS
+promotes the other axis to `auto` as soon as one axis isn't `visible`. An
+ordinary absolutely-positioned dropdown is therefore clipped by the scroll
+container on exactly the rows where it opens downward — the last ones on the
+page. It flips upward when there's no room below, closes on Escape, outside
+click, scroll and resize, and returns focus to the trigger.
+
+The geometry lives in `lib/menuPosition.ts` as a pure function, because a menu
+rendered off-screen still "works": every handler fires, nothing throws, there's
+just nothing to see, and you'd only catch it by scrolling to the last row of a
+long table and clicking. A test sweeping every trigger position found an
+off-by-four — with exactly enough room below, the menu didn't flip and the 4px
+gap pushed its last four pixels past the bottom of the window.
+
 **Delete transactions, find duplicates, and undo it**
 
 There was no way to remove a transaction from the UI at all — the API had a

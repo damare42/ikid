@@ -4,7 +4,7 @@ import type { AccountDTO, CategoryDTO, MerchantDTO, Paginated, TransactionDTO } 
 import { api, qs } from "../lib/api";
 import { useFetch } from "../hooks/useFetch";
 import { fmtDate, fmtSigned } from "../lib/format";
-import { Badge, Card, EmptyState, ErrorNote, Modal, Spinner, UndoToast } from "../components/ui";
+import { Badge, Card, EmptyState, ErrorNote, Modal, RowMenu, Spinner, UndoToast } from "../components/ui";
 
 /** Mirrors services/duplicateCore.ts — see there for why the rules are these. */
 interface DuplicateRowDTO {
@@ -544,18 +544,26 @@ export default function Transactions() {
                     <td className="td">{t.category && <Badge color={t.category.color}>{t.category.name}</Badge>}</td>
                     <td className={`td text-right tabular-nums ${t.amount > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>{fmtSigned(t.amount)}</td>
                     <td className="td">
-                      <span className="flex items-center justify-end gap-1">
-                        <button className="btn-ghost !px-2 !py-0.5 text-xs" onClick={() => setEditing(t)}>Edit</button>
-                        {/* Labelled by the row it belongs to, so a screen
-                            reader hears which transaction it would delete
-                            rather than the twenty-fifth "Delete" on the page. */}
-                        <button
-                          className="btn-ghost !px-2 !py-0.5 text-xs text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
-                          aria-label={`Delete ${t.description}, ${fmtSigned(t.amount)} on ${fmtDate(t.date)}`}
-                          onClick={() => deleteRows([t], `${t.description} · ${fmtSigned(t.amount)}`)}
-                        >
-                          Delete
-                        </button>
+                      {/* One trigger, not two buttons. Twenty-five rows of
+                          Edit-and-Delete is a lot of chrome for things you do
+                          occasionally, and it leaves a destructive action
+                          permanently one mis-aimed tap from a routine one.
+
+                          Labelled with the row it belongs to, so a screen
+                          reader hears which transaction the menu is for rather
+                          than the twenty-fifth "Actions" on the page. */}
+                      <span className="flex justify-end">
+                        <RowMenu
+                          label={`Actions for ${t.description}, ${fmtSigned(t.amount)} on ${fmtDate(t.date)}`}
+                          actions={[
+                            { label: "Edit", onSelect: () => setEditing(t) },
+                            {
+                              label: "Delete",
+                              destructive: true,
+                              onSelect: () => deleteRows([t], `${t.description} · ${fmtSigned(t.amount)}`),
+                            },
+                          ]}
+                        />
                       </span>
                     </td>
                   </tr>
