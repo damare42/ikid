@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useChartColors } from "../lib/chartColors";
-import { menuPosition } from "../lib/menuPosition";
+import { createPortal } from "react-dom";
+import { isTriggerVisible, menuPosition } from "../lib/menuPosition";
 
 export function Card({ title, action, children, className = "" }: {
   title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string;
@@ -262,26 +263,38 @@ export function UndoToast({ message, actionLabel = "Undo", onAction, onDismiss, 
 }
 
 /**
- * A "⋯" button that opens a small menu of actions for one row.
+ * A trigger that opens a small menu of actions for one row.
  *
  * Replaces side-by-side Edit and Delete buttons. Two buttons per row is
  * twenty-five pairs on a page of transactions, which is a lot of visual weight
  * for things you do occasionally — and it puts a destructive action
  * permanently one mis-aimed tap from a routine one.
  *
- * The menu is **fixed-positioned and measured from the trigger**, which looks
- * like over-engineering and isn't. The transactions table lives inside
- * `overflow-x-auto`, and CSS turns the other axis into `auto` too as soon as
- * one axis is not `visible` — so an ordinary absolutely-positioned dropdown
- * gets clipped by the scroll container on the last rows of the table, exactly
- * where the menu opens downward. Fixed positioning takes it out of that box.
+ * **The menu is portalled to `document.body`.** The first version rendered it
+ * as a sibling of the trigger, and it opened about two table rows too low —
+ * intermittently, which made it look like a measurement bug. It wasn't. The
+ * table lives inside `.card`, and `.card` runs `animation: rise` on mount,
+ * which animates `transform`. A transformed element becomes the containing
+ * block for `position: fixed` descendants, so for the 0.35s that animation
+ * runs, a "fixed" menu positioned from `getBoundingClientRect()` — viewport
+ * coordinates — is resolved against the *card* instead, landing offset by the
+ * card's distance from the top of the window. Roughly the header plus the page
+ * padding. Roughly two rows.
  *
- * The cost of `fixed` is that the menu doesn't travel with the page, so it
- * closes on scroll and on resize rather than drifting away from its row.
+ * Re-renders restart that animation, so it happened after every refresh, not
+ * just on first load. Portalling out of the card removes the whole class of
+ * problem: nothing between the menu and `<body>` can establish a containing
+ * block, clip it, or trap it in a stacking context. It is also what every
+ * mature menu component does, for exactly these reasons.
  *
- * Keyboard and pointer behaviour: Escape closes and returns focus to the
- * trigger, a click anywhere outside closes, and the first item is focused on
- * open so the menu is usable without a mouse.
+ * Fixed positioning is still what keeps it out of the table's `overflow-x-auto`
+ * wrapper — CSS promotes the other axis to `auto` too, so an absolutely
+ * positioned menu would be clipped on the last rows.
+ *
+ * On scroll the menu follows its trigger rather than closing, and closes only
+ * once the trigger leaves the viewport. Escape closes and returns focus;
+ * outside clicks close; the first item takes focus on open, with
+ * `preventScroll` so opening a menu can never scroll the page under it.
  */
 export interface RowAction {
   label: string;
@@ -301,6 +314,17 @@ export function RowMenu({ label, actions }: { label: string; actions: RowAction[
     if (returnFocus) triggerRef.current?.focus();
   }, []);
 
+  const place = useCallback(() => {
+    const el = triggerRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    if (!isTriggerVisible(r, { width: innerWidth, height: innerHeight })) {
+      setOpen(false);
+      return;
+    }
+    setAt(menuPosition(r, { width: innerWidth, height: innerHeight }, actions.length));
+  }, [actions.length]);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
@@ -308,32 +332,55 @@ export function RowMenu({ label, actions }: { label: string; actions: RowAction[
       const t = e.target as Node;
       if (!menuRef.current?.contains(t) && !triggerRef.current?.contains(t)) close(false);
     };
-    // Scroll and resize invalidate the measurement, and a menu hovering beside
-    // the wrong row is worse than one that closed.
-    const onMove = () => close(false);
     document.addEventListener("keydown", onKey);
     document.addEventListener("mousedown", onDown);
-    window.addEventListener("scroll", onMove, true);
-    window.addEventListener("resize", onMove);
-    menuRef.current?.querySelector("button")?.focus();
+    // Capture, so scrolling the table's own container counts too.
+    window.addEventListener("scroll", place, true);
+    window.addEventListener("resize", place);
+    // preventScroll: without it, focusing an item can scroll an ancestor, and
+    // a menu that stays put while the page moves under it is the same bug this
+    // component already had once.
+    menuRef.current?.querySelector("button")?.focus({ preventScroll: true });
     return () => {
       document.removeEventListener("keydown", onKey);
       document.removeEventListener("mousedown", onDown);
-      window.removeEventListener("scroll", onMove, true);
-      window.removeEventListener("resize", onMove);
+      window.removeEventListener("scroll", place, true);
+      window.removeEventListener("resize", place);
     };
-  }, [open, close]);
+  }, [open, close, place]);
 
   function toggle() {
     if (open) return close();
-    const r = triggerRef.current!.getBoundingClientRect();
-    // The arithmetic — including flipping upward when there is no room below —
-    // lives in lib/menuPosition.ts, where it can be tested. A menu rendered off
-    // the bottom of the window still "works": every handler fires and nothing
-    // errors, there is just nothing to see.
-    setAt(menuPosition(r, { width: window.innerWidth, height: window.innerHeight }, actions.length));
+    place();
     setOpen(true);
   }
+
+  const menu = open && at ? (
+    <div
+      ref={menuRef}
+      role="menu"
+      style={{ top: at.top, right: at.right }}
+      className="fixed z-50 min-w-36 rounded-surface border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+    >
+      {actions.map((a, i) => (
+        <div key={a.label}>
+          {a.destructive && i > 0 && (
+            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => { setOpen(false); a.onSelect(); }}
+            className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800 ${
+              a.destructive ? "text-rose-600 dark:text-rose-400" : ""
+            }`}
+          >
+            {a.label}
+          </button>
+        </div>
+      ))}
+    </div>
+  ) : null;
 
   return (
     <>
@@ -344,36 +391,15 @@ export function RowMenu({ label, actions }: { label: string; actions: RowAction[
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={label}
-        className="grid h-8 w-8 place-items-center rounded-chrome text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+        // A caret, not a bare "⋯". The ellipsis is a conventional overflow
+        // affordance but says nothing about *how* it opens; the caret is the
+        // thing people already read as "a list drops down from here".
+        className="inline-flex h-8 items-center gap-0.5 rounded-chrome px-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-slate-800 dark:hover:text-slate-100"
       >
-        <span aria-hidden="true" className="text-lg leading-none">⋯</span>
+        <span aria-hidden="true" className="text-base leading-none">⋯</span>
+        <span aria-hidden="true" className={`text-[10px] leading-none transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
       </button>
-      {open && at && (
-        <div
-          ref={menuRef}
-          role="menu"
-          style={{ top: at.top, right: at.right }}
-          className="fixed z-50 min-w-36 rounded-surface border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
-        >
-          {actions.map((a, i) => (
-            <div key={a.label}>
-              {a.destructive && i > 0 && (
-                <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
-              )}
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => { setOpen(false); a.onSelect(); }}
-                className={`block w-full px-3 py-2 text-left text-sm hover:bg-slate-100 dark:hover:bg-slate-800 ${
-                  a.destructive ? "text-rose-600 dark:text-rose-400" : ""
-                }`}
-              >
-                {a.label}
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      {menu && createPortal(menu, document.body)}
     </>
   );
 }

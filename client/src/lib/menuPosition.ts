@@ -39,6 +39,21 @@ export interface MenuPosition {
   flipped: boolean;
 }
 
+/**
+ * Whether the trigger is still on screen.
+ *
+ * An open menu follows its trigger while the page scrolls, which is nicer than
+ * closing — but only while there is something to follow. Once the row has
+ * scrolled past, the menu would sit pinned to the top or bottom edge next to an
+ * unrelated row, which is worse than having closed.
+ *
+ * Partially visible counts as visible: a trigger half-hidden under the sticky
+ * header is still the row you were working on.
+ */
+export function isTriggerVisible(trigger: Rect, viewport: Viewport): boolean {
+  return trigger.bottom > 0 && trigger.top < viewport.height;
+}
+
 export function menuPosition(trigger: Rect, viewport: Viewport, itemCount: number): MenuPosition {
   const height = menuHeight(itemCount);
   const roomBelow = viewport.height - trigger.bottom;

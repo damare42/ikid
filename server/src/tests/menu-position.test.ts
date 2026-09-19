@@ -11,7 +11,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
-  MENU_MARGIN, menuHeight, menuPosition,
+  MENU_MARGIN, isTriggerVisible, menuHeight, menuPosition,
 } from "../../../client/src/lib/menuPosition.js";
 
 /** A trigger 32px tall, `fromBottom` pixels above the bottom of the viewport. */
@@ -102,5 +102,29 @@ describe("height", () => {
     const fourDoesNot = menuPosition(trigger(110), laptop, 4);
     expect(twoFits.flipped).toBe(false);
     expect(fourDoesNot.flipped).toBe(true);
+  });
+});
+
+describe("following the trigger while the page scrolls", () => {
+  // The menu used to close on any scroll. It now moves with its row, which is
+  // only right while the row is still on screen — pinned beside an unrelated
+  // row it would be worse than closed.
+  const vp = { width: 1440, height: 900 };
+
+  it("stays open for a trigger anywhere in view", () => {
+    expect(isTriggerVisible({ top: 0, bottom: 32, right: 100 }, vp)).toBe(true);
+    expect(isTriggerVisible({ top: 868, bottom: 900, right: 100 }, vp)).toBe(true);
+  });
+
+  it("counts a partly hidden trigger as visible", () => {
+    // Half under the sticky header, or half off the bottom. Still the row you
+    // were working on.
+    expect(isTriggerVisible({ top: -16, bottom: 16, right: 100 }, vp)).toBe(true);
+    expect(isTriggerVisible({ top: 890, bottom: 922, right: 100 }, vp)).toBe(true);
+  });
+
+  it("closes once the trigger has scrolled away entirely", () => {
+    expect(isTriggerVisible({ top: -64, bottom: -32, right: 100 }, vp)).toBe(false);
+    expect(isTriggerVisible({ top: 940, bottom: 972, right: 100 }, vp)).toBe(false);
   });
 });

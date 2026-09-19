@@ -67,6 +67,14 @@
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: none; }
 }
+/* Note for anyone putting a `position: fixed` element inside a card: for the
+   0.35s this runs, the card has a real transform, and a transformed element
+   becomes the containing block for fixed descendants. A fixed child positioned
+   from getBoundingClientRect() therefore lands offset by the card's distance
+   from the top of the viewport — about two table rows — and only while the
+   animation is running, which makes it look intermittent. That is exactly what
+   happened to the row-action menu; it now portals to <body>. See
+   components/ui.tsx. */
 .card { animation: rise 0.35s ease both; }
 
 @keyframes growUp { from { transform: scaleY(0); } to { transform: scaleY(1); } }

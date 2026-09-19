@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+**Fix: the row menu opened about two rows too low**
+
+Reported as intermittent, which is what made it interesting. The placement
+arithmetic was right — measured in a real browser against a copy of the app's
+shell, the menu landed 4px under its trigger in every variant.
+
+The cause was one line of CSS. `.card` runs `animation: rise` on mount, and
+`rise` animates `transform`. A transformed element becomes the containing block
+for its `position: fixed` descendants, so for the 0.35s that animation runs, a
+menu positioned from `getBoundingClientRect()` — viewport coordinates — is
+resolved against the *card* instead of the window, landing offset by the card's
+distance from the top of the viewport. The sticky header plus the page padding.
+About two table rows.
+
+And re-renders restart the animation, so it happened after every refresh rather
+than only on first load — hence "sometimes".
+
+The menu now portals to `document.body`, which is what mature menu components
+do and for this exact reason: nothing between it and the root can establish a
+containing block, clip it, or trap it in a stacking context. Fixed positioning
+still does the job it was chosen for, keeping the menu out of the table's
+`overflow-x-auto` wrapper.
+
+While in there: the menu now follows its trigger as you scroll instead of
+closing, and closes only once the row leaves the viewport; focus is set with
+`preventScroll`, so opening a menu can't scroll the page under it; and the
+trigger gained a caret, since "⋯" says there is more but not that it opens
+downward.
+
+The hazard is noted in `index.css` next to the animation, because the next
+`position: fixed` thing placed inside a card will hit it too.
+
 **One row menu instead of Edit and Delete side by side**
 
 Twenty-five rows of two buttons each is a lot of chrome for actions you take
