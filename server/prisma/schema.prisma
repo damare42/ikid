@@ -30,9 +30,33 @@ model Category {
 }
 
 model Merchant {
-  id           Int           @id @default(autoincrement())
-  name         String        @unique
+  id           Int             @id @default(autoincrement())
+  name         String          @unique
   transactions Transaction[]
+  aliases      MerchantAlias[]
+}
+
+/// Names that should resolve to an existing merchant on import.
+///
+/// Without this, a merge only lasted until the next statement. The built-in
+/// brand list is applied every time a merchant name is upserted, so "WM
+/// SUPERCENTER" has always landed on "Walmart" — but a merge the *user*
+/// performed was a one-off rewrite of existing rows, and the next import
+/// happily recreated "Maleda Market" beside the "Maleda" it had just been
+/// folded into. That asymmetry is the whole bug: brands stayed merged, your
+/// own shops did not.
+///
+/// Rows are only ever written by an actual merge, so this records decisions
+/// someone made rather than guesses the app is making on its own.
+model MerchantAlias {
+  id         Int      @id @default(autoincrement())
+  /// The name as it arrives from a statement, upper-cased for matching.
+  alias      String   @unique
+  merchantId Int
+  merchant   Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@index([merchantId])
 }
 
 model Tag {

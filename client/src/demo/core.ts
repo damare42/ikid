@@ -12,6 +12,7 @@ import type {
 } from "@shared/types";
 import { computeGoal } from "@engine/goalMath.js";
 import { findDuplicates } from "@engine/duplicateCore.js";
+import { computeMerchantGroups } from "@engine/merchantCore.js";
 import { DemoHttpError, bool, num, route, str } from "./router.js";
 import { db, find, insert, remove } from "./store.js";
 import {
@@ -235,7 +236,43 @@ route("POST /api/merchants/merge", ({ body }) => {
   return { ok: true, targetId };
 });
 
-route("POST /api/merchants/normalize", () => ({ groups: 0, merchantsTouched: 0 }));
+/**
+ * Auto-merge, over the same pure grouping the server uses.
+ *
+ * This was a stub returning zero, so the demo's "Auto-merge" button reported
+ * success and did nothing — the drift this codebase keeps producing. The
+ * grouping is pure and the demo holds every merchant in memory, so there is
+ * nothing here the demo genuinely cannot do.
+ */
+route("POST /api/merchants/normalize", () => {
+  const counts = new Map<number, number>();
+  for (const t of allTxns()) {
+    const id = t.merchantId as number | null;
+    if (id != null) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const merchants = db().merchant.map((m) => ({
+    id: m.id as number,
+    name: String(m.name),
+    transactionCount: counts.get(m.id as number) ?? 0,
+  }));
+
+  const groups = computeMerchantGroups(merchants);
+  let merchantsTouched = 0;
+  const applied: { target: string; from: string[] }[] = [];
+  for (const [target, ids] of groups) {
+    const from = merchants.filter((m) => ids.includes(m.id)).map((m) => m.name);
+    let keep = find("merchant", ids[0]);
+    const named = ids.map((id) => find("merchant", id)).find((m) => m && String(m.name) === target);
+    if (named) keep = named;
+    if (!keep) continue;
+    keep.name = target;
+    for (const t of allTxns()) if (ids.includes(t.merchantId as number)) t.merchantId = keep.id;
+    for (const id of ids) if (id !== keep.id) remove("merchant", id);
+    merchantsTouched += ids.length;
+    applied.push({ target, from });
+  }
+  return { groups: applied.length, merchantsTouched, applied };
+});
 
 route("GET /api/accounts", () => {
   const totals = new Map<number, number>();

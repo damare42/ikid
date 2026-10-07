@@ -2,6 +2,57 @@
 
 ## Unreleased
 
+**Fix: merchant variants of your own shops wouldn't stay merged**
+
+"Walmart", "WAL-MART" and "WM SUPERCENTER" have always collapsed into one
+merchant; "Maleda Market" and "Maleda" didn't. Two separate causes, both fixed.
+
+**1. The city/state stripper was eating the merchant's name.** `extractMerchant`
+removed a trailing city and state code with `[A-Z .]+` for the city — and a
+character class containing a space matches *across* words, so it deleted
+everything between the first word and the state:
+
+    HOME DEPOT ATLANTA GA          ->  "Home"
+    TRADER JOES DECATUR GA         ->  "Trader"
+    WHOLE FOODS MARKET ATLANTA GA  ->  "Whole"
+    MALEDA MARKET ATLANTA GA       ->  "Maleda"
+
+That is how one shop becomes two merchants: the same store arrives as "Maleda
+Market" on a line without a city and "Maleda" on one with it. It had also
+quietly disabled every brand alias needing more than one word, since
+`^HOME DEPOT` cannot match "Home".
+
+Now it takes one city word, and a second only when the first is the tail of a
+famously two-word city ("SANDY SPRINGS", "NEW YORK"), with a short list of
+business words — MARKET, GRILL, PHARMACY — that are never a city in that
+position. Erring short leaves a stray city word occasionally, which is visible
+and fixable; erring long deletes the merchant's own name and looks like correct
+output, which is how "Home Depot" became "Home" and stayed that way.
+
+**2. Merges didn't survive the next import.** The brand list is applied on every
+merchant upsert, so Walmart could never come apart. A merge *you* performed only
+rewrote existing rows — so the next statement containing "MALEDA MARKET" found
+no merchant by that name and created it again, right beside the one it had just
+been folded into. The merge appeared to work and then silently came undone.
+
+Merges are now remembered: a new `MerchantAlias` table records each source name
+against the target, and merchant lookup consults it before anything else. Your
+own merges now behave exactly like the built-in brand list. Only actual merges
+write rows there, so it records decisions rather than guesses.
+
+**Merged merchants are named after the spelling you see most**, not the shortest
+one — "Maleda Market" over "Maleda" when that's what the statements say. The
+shortest name is still what decides things *belong* together, which is a
+different question from what to call the result. Brand groups keep the brand
+name, or the usage rule would relabel Walmart as "WM Supercenter".
+
+Existing data: press **Auto-merge similar** in Settings → Merchants once after
+upgrading. It'll combine what's already split and remember it.
+
+Also, the demo's Auto-merge was a stub that returned zero and reported success.
+It runs the real grouping now — the pure half moved to `merchantCore.ts` so the
+demo can import it without dragging Prisma into the bundle.
+
 **Fix: the row menu opened about two rows too low**
 
 Reported as intermittent, which is what made it interesting. The placement

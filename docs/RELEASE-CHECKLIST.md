@@ -16,7 +16,7 @@ npm run build          # generate -> server typecheck -> client production build
 
 | Gate | 0.7.0 result |
 | --- | --- |
-| `npm test` | **647 passing**, 35 files |
+| `npm test` | **665 passing**, 35 files |
 | server typecheck | clean |
 | client typecheck | clean |
 | `npm run lint` | 0 errors |

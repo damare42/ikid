@@ -5,7 +5,7 @@
 import { prisma } from "../lib/prisma.js";
 import type { Prisma } from "@prisma/client";
 import type { TransactionQuery } from "../../../shared/types.js";
-import { canonicalMerchantName } from "../services/merchantService.js";
+import { aliasKey, canonicalMerchantName } from "../services/merchantCore.js";
 
 export const TRANSACTION_INCLUDE = {
   category: true,
@@ -100,8 +100,29 @@ export const merchantRepo = {
       orderBy: { name: "asc" },
       include: { _count: { select: { transactions: true } } },
     }),
-  /** New merchants are stored under their canonical brand name. */
-  upsertByName: (name: string) => {
+  /**
+   * Resolve an incoming merchant name to a merchant row.
+   *
+   * Order matters:
+   *   1. A **remembered alias** — a merge someone actually performed. This
+   *      comes first because it is a decision, and a decision should outrank a
+   *      built-in guess about the same name.
+   *   2. The **brand list**, which maps the chain variants ("WM SUPERCENTER",
+   *      "WAL-MART") onto one name.
+   *   3. Otherwise the name as extracted.
+   *
+   * Step 1 is what was missing. Brands survived every import because step 2
+   * runs on every upsert; a user's own merge rewrote existing rows and nothing
+   * else, so the next statement recreated the variant it had just been folded
+   * into.
+   */
+  upsertByName: async (name: string) => {
+    const alias = await prisma.merchantAlias.findUnique({
+      where: { alias: aliasKey(name) },
+      include: { merchant: true },
+    });
+    if (alias) return alias.merchant;
+
     const canonical = canonicalMerchantName(name);
     return prisma.merchant.upsert({
       where: { name: canonical },

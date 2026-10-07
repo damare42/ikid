@@ -94,12 +94,15 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
         action={
           <button
             className="btn-ghost !py-1 text-xs"
-            title='Merge variants automatically, e.g. "Ipic Atlanta" + "Ipic Atlanta Boca Raton" → "IPIC", "Zara Usa" → "Zara", "WM Supercenter" → "Walmart"'
+            title='Merge variants automatically, e.g. "Ipic Atlanta" + "Ipic Atlanta Boca Raton" → "IPIC", "Maleda Market" + "Maleda" → "Maleda Market", "WM Supercenter" → "Walmart". Merges are remembered, so future imports land on the merged merchant.'
             onClick={async () => {
               const r = await api.post<{ groups: number; merchantsTouched: number }>("/api/merchants/normalize");
               setMsg(
                 r.groups > 0
-                  ? `Auto-merge: combined ${r.merchantsTouched} merchant variants into ${r.groups} merchants.`
+                  // Worth saying "and remembered": until now a merge lasted
+                  // until the next statement re-created the variant, which is
+                  // the behaviour people will be expecting.
+                  ? `Auto-merge: combined ${r.merchantsTouched} merchant variants into ${r.groups} merchants, and remembered them for future imports.`
                   : "Auto-merge: nothing to combine — merchants already look clean.",
               );
               refreshMerchants();

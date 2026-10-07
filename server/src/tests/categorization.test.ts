@@ -49,3 +49,63 @@ describe("isTransferDescription", () => {
     expect(isTransferDescription("KROGER #688", kw)).toBe(false);
   });
 });
+
+/**
+ * Trailing city + state.
+ *
+ * The old regex used `[A-Z .]+` for the city, and a character class containing
+ * a space matches across words — so it deleted everything between the first
+ * word and the state code:
+ *
+ *     HOME DEPOT ATLANTA GA  ->  "Home"
+ *
+ * That is how one shop becomes several merchants: the same store arrives as
+ * "Maleda Market" on a line without a city and "Maleda" on one with it, and
+ * then sits in the list twice. It also silently disabled every brand alias
+ * needing more than one word, because `^HOME DEPOT` cannot match "Home".
+ */
+describe("stripping the trailing city and state", () => {
+  const cases: [string, string][] = [
+    ["KROGER ATLANTA GA", "Kroger"],
+    ["HOME DEPOT ATLANTA GA", "Home Depot"],
+    ["TRADER JOES DECATUR GA", "Trader Joes"],
+    ["WHOLE FOODS MARKET ATLANTA GA", "Whole Foods Market"],
+    ["STATE FARM INSURANCE BLOOMINGTON IL", "State Farm Insurance"],
+    ["MALEDA MARKET ATLANTA GA", "Maleda Market"],
+  ];
+  for (const [raw, want] of cases) {
+    it(`keeps the merchant in "${raw}"`, () => {
+      expect(extractMerchant(raw)).toBe(want);
+    });
+  }
+
+  it("takes a second word for a two-word city", () => {
+    expect(extractMerchant("MALEDA MARKET SANDY SPRINGS GA")).toBe("Maleda Market");
+    expect(extractMerchant("KROGER NEW YORK NY")).toBe("Kroger");
+  });
+
+  it("does not mistake a business word for a city", () => {
+    // "MALEDA MARKET GA" is a shop in Georgia, not a shop called Maleda in a
+    // town called Market. Without this the city rule eats the word that
+    // distinguishes the merchant.
+    expect(extractMerchant("MALEDA MARKET GA")).toBe("Maleda Market");
+    expect(extractMerchant("KROGER FUEL GA")).toBe("Kroger Fuel");
+  });
+
+  it("leaves a description with no state code alone", () => {
+    expect(extractMerchant("MALEDA MARKET")).toBe("Maleda Market");
+    expect(extractMerchant("SQ *MALEDA MARKET")).toBe("Maleda Market");
+  });
+
+  it("collapses the Maleda variants onto one name", () => {
+    // The whole point: these four statement formats are one merchant, and
+    // after the fix they extract to the same string without needing a merge.
+    const names = new Set([
+      "MALEDA MARKET",
+      "SQ *MALEDA MARKET",
+      "MALEDA MARKET ATLANTA GA",
+      "POS PURCHASE MALEDA MARKET",
+    ].map(extractMerchant));
+    expect([...names]).toEqual(["Maleda Market"]);
+  });
+});
