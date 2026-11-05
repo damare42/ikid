@@ -51,7 +51,30 @@ export default function DemoBanner() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!data?.isDemo) return null;
+  if (!data) return null;
+  // Browser version holding the visitor's own data: no demo strip, but still
+  // say so if nothing is being saved.
+  if (!data.isDemo) return <StorageWarning storage={data.browserStorage} standalone />;
+
+  async function startOwn() {
+    if (
+      !confirm(
+        "Remove the demo data and start with an empty Ikid of your own? Your data will be kept in this browser only — nothing is uploaded.",
+      )
+    )
+      return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post("/api/demo/start-own");
+      window.location.hash = "#/";
+      window.location.reload();
+    } catch (e) {
+      setError((e as Error).message);
+      setBusy(false);
+      refresh();
+    }
+  }
 
   async function reset() {
     if (!confirm("Regenerate the demo data from its seed? Anything you changed in this profile will be replaced.")) return;
@@ -86,25 +109,43 @@ export default function DemoBanner() {
         </span>
         <DetailToggle profile={data.profile} range={data.range} storage={data.browserStorage} />
         <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={reset} disabled={busy}>
-          {busy ? "Regenerating…" : "↺ Reset"}
+          {busy ? "Working…" : "↺ Reset"}
         </button>
+        {data.browserStorage && (
+          <button className="btn-primary shrink-0 !py-1 text-xs" onClick={startOwn} disabled={busy}>
+            Start with my own data →
+          </button>
+        )}
       </div>
       {error && (
         <div className="mx-auto mt-2 w-full max-w-[1200px]">
           <ErrorNote message={error} />
         </div>
       )}
-      {data.browserStorage && (!data.browserStorage.enabled || data.browserStorage.error) && (
-        // Said out loud, because the alternative is someone spending an
-        // evening entering budgets and finding them gone on reload.
-        <p role="alert" className="mx-auto mt-1 w-full max-w-[1200px] text-[13px] font-bold text-slate-700 dark:text-slate-300">
-          ⚠ Changes aren't being saved in this browser
-          {data.browserStorage.error ? ` (${data.browserStorage.error})` : " (browser storage is unavailable here, e.g. a private window)"}
-          {" "}— they'll be lost when you close or reload the page.
-        </p>
-      )}
+      <StorageWarning storage={data.browserStorage} />
     </div>
   );
+}
+
+/**
+ * Said out loud, because the alternative is someone spending an evening
+ * entering budgets and finding them gone on reload. Renders nothing on an
+ * install (no `storage`) or while saving works.
+ */
+function StorageWarning({ storage, standalone = false }: {
+  storage?: BrowserStorageStatus; standalone?: boolean;
+}) {
+  if (!storage || (storage.enabled && !storage.error)) return null;
+  const text = (
+    <p role="alert" className="mx-auto mt-1 w-full max-w-[1200px] text-[13px] font-bold text-slate-700 dark:text-slate-300">
+      ⚠ Changes aren't being saved in this browser
+      {storage.error ? ` (${storage.error})` : " (browser storage is unavailable here, e.g. a private window)"}
+      {" "}— they'll be lost when you close or reload the page.
+    </p>
+  );
+  return standalone ? (
+    <div className="no-print border-l-2 border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">{text}</div>
+  ) : text;
 }
 
 /**
@@ -200,10 +241,13 @@ export function DemoModeCard({ onMessage }: { onMessage?: (m: string) => void } 
     // With accounts enabled the server refuses to switch profiles at all, so
     // the only available destination is this profile — which the server will
     // still refuse unless it is empty.
-    const target = data.authEnabled ? "current" : "demo";
+    const inBrowser = data.browserStorage != null;
+    const target = data.authEnabled || inBrowser ? "current" : "demo";
     if (
       !confirm(
-        target === "demo"
+        inBrowser
+          ? "Fill this browser with two years of invented demo data? This only works while it holds nothing of your own."
+          : target === "demo"
           ? 'Create (or refresh) the separate "demo" profile and switch to it? Your own data stays where it is.'
           : "Fill this profile with generated demo data? This only works while the profile is empty.",
       )
@@ -255,7 +299,9 @@ export function DemoModeCard({ onMessage }: { onMessage?: (m: string) => void } 
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600 dark:text-slate-400">
             <li>
-              {data.authEnabled ? (
+              {data.browserStorage ? (
+                <>Goes into this browser, and only while it holds nothing of your own.</>
+              ) : data.authEnabled ? (
                 <>Goes into this profile, and only while it is completely empty.</>
               ) : (
                 <>
@@ -264,10 +310,14 @@ export function DemoModeCard({ onMessage }: { onMessage?: (m: string) => void } 
                 </>
               )}
             </li>
-            <li>Delete it any time by switching profiles; reset it from the demo banner.</li>
+            <li>
+              {data.browserStorage
+                ? <>Remove it any time with <b>Start with my own data</b> in the demo banner.</>
+                : <>Delete it any time by switching profiles; reset it from the demo banner.</>}
+            </li>
           </ul>
 
-          {!data.canLoadHere && data.authEnabled && (
+          {!data.canLoadHere && (data.authEnabled || data.browserStorage) && (
             <p className="mt-3 border-l-2 border-amber-600 bg-amber-50 py-2 pl-4 pr-3 text-sm text-slate-700 dark:border-amber-300 dark:bg-slate-800 dark:text-slate-300">
               <b className="text-amber-800 dark:text-amber-300">Not available here.</b>{" "}
               {data.blockedReason}
@@ -278,7 +328,7 @@ export function DemoModeCard({ onMessage }: { onMessage?: (m: string) => void } 
             <button
               className="btn-primary"
               onClick={load}
-              disabled={busy || (data.authEnabled && !data.canLoadHere)}
+              disabled={busy || ((data.authEnabled || data.browserStorage != null) && !data.canLoadHere)}
             >
               {busy ? "Generating…" : "Explore with demo data"}
             </button>

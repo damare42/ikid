@@ -338,6 +338,25 @@ export function ready(): Promise<void> {
   return seeded;
 }
 
+/**
+ * Clear everything and keep only the default categories and rules — the same
+ * starting point `npm start` gives a fresh install. This is "start with my
+ * own data": the generated world is gone, and nothing in the store is marked
+ * as demo, so the banner disappears.
+ */
+export async function startEmpty(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  await pendingSave;
+  seeded = (async () => {
+    store = EMPTY();
+    nextId = 0;
+    seedCategoriesAndRules();
+  })();
+  await seeded;
+  await writeNow();
+}
+
 /** Throw the world away and rebuild it — what the "Reset demo" button does. */
 export async function reset(): Promise<void> {
   if (saveTimer) clearTimeout(saveTimer);

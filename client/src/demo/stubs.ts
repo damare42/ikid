@@ -7,7 +7,8 @@
  * claim, not an apology.
  */
 import { DemoHttpError, route } from "./router.js";
-import { db, persistStatus, reset } from "./store.js";
+import { DEMO_GENERATED_AT_KEY, DEMO_MARKER_KEY, DEMO_SEED } from "@shared/demo";
+import { db, persistStatus, reset, startEmpty } from "./store.js";
 import { allTxns } from "./data.js";
 
 const CANNOT = (what: string, why: string) => () => {
@@ -99,24 +100,72 @@ route("POST /api/imports/commit", CANNOT("Importing a statement", "the demo come
 
 // ---------- demo self-management ----------
 
-route("GET /api/demo/status", () => ({
-  isDemo: true,
-  profile: "demo",
-  seed: 20260101,
-  generatedAt: new Date().toISOString(),
-  range: null,
-  authEnabled: false,
-  canLoadHere: false,
-  blockedReason: "You're already in the demo.",
-  counts: { transactions: allTxns().length },
-  browserStorage: persistStatus(),
-}));
+/**
+ * The browser version holds one dataset, and it is either the generated demo
+ * or the visitor's own. The marker is the same settings row the installed
+ * app's `loadDemoInto` writes, so "is this demo data?" has one answer in both.
+ */
+const isDemoData = (): boolean =>
+  db().setting.some((s) => s.key === DEMO_MARKER_KEY && s.value === "1");
+
+/** Anything the visitor would lose. Categories and rules are defaults, so they don't count. */
+const holdsOwnData = (): boolean => {
+  const d = db();
+  return !isDemoData() &&
+    (d.transaction.length + d.account.length + d.budget.length + d.goal.length + d.asset.length + d.import.length) > 0;
+};
+
+route("GET /api/demo/status", () => {
+  const demo = isDemoData();
+  const ownData = holdsOwnData();
+  const d = db();
+  return {
+    isDemo: demo,
+    profile: demo ? "demo" : "this browser",
+    seed: demo ? DEMO_SEED : null,
+    generatedAt: (d.setting.find((s) => s.key === DEMO_GENERATED_AT_KEY)?.value as string) ?? null,
+    range: null,
+    authEnabled: false,
+    canLoadHere: !demo && !ownData,
+    blockedReason: demo
+      ? "You're already looking at demo data."
+      : ownData
+        ? "This browser already holds your own data. Demo data only loads into an empty browser, so nothing of yours is ever written over."
+        : null,
+    demoProfileExists: demo,
+    counts: {
+      transactions: allTxns().length, accounts: d.account.length, assets: d.asset.length,
+      goals: d.goal.length, budgets: d.budget.length, imports: d.import.length,
+    },
+    browserStorage: persistStatus(),
+  };
+});
 
 route("POST /api/demo/reset", async () => {
+  // Reset regenerates the demo. Pointed at someone's own data it would replace
+  // it with invented numbers, so it is refused rather than trusted to the UI.
+  if (!isDemoData()) throw new DemoHttpError(400, "Reset only applies to demo data — this browser holds your own.");
   await reset();
   return { ok: true, counts: { transactions: allTxns().length } };
 });
 
-route("POST /api/demo/load", () => {
-  throw new DemoHttpError(400, "You're already in the demo.");
+route("POST /api/demo/load", async () => {
+  if (isDemoData()) throw new DemoHttpError(400, "You're already looking at demo data.");
+  if (holdsOwnData()) {
+    throw new DemoHttpError(400, "This browser already holds your own data, so demo data won't be loaded over it.");
+  }
+  await reset();
+  return {
+    profile: "demo",
+    seed: DEMO_SEED,
+    note: "Loaded two years of invented demo data.",
+    counts: { transactions: allTxns().length },
+  };
+});
+
+/** "Start with my own data": wipe the demo, keep the default categories and rules. */
+route("POST /api/demo/start-own", async () => {
+  if (holdsOwnData()) throw new DemoHttpError(400, "This browser already holds your own data.");
+  await startEmpty();
+  return { ok: true };
 });

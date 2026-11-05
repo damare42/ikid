@@ -13,3 +13,4 @@ import "./stubs.js";
 export { handle, DemoHttpError } from "./router.js";
 export { flush, persistStatus, ready, reset, setPersistBackend } from "./store.js";
 export { memoryBackend, SNAPSHOT_VERSION } from "./persist.js";
+export { startEmpty } from "./store.js";
