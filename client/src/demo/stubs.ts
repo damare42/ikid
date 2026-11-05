@@ -7,7 +7,7 @@
  * claim, not an apology.
  */
 import { DemoHttpError, route } from "./router.js";
-import { db, reset } from "./store.js";
+import { db, persistStatus, reset } from "./store.js";
 import { allTxns } from "./data.js";
 
 const CANNOT = (what: string, why: string) => () => {
@@ -38,7 +38,7 @@ route("GET /api/profiles", () => ({
   profiles: [{ name: "demo", id: "demo0000", active: true, size: 0 }],
 }));
 route("POST /api/profiles", CANNOT("Creating a profile", "each profile is a separate database file on your computer."));
-route("POST /api/profiles/rename", CANNOT("Renaming", "the demo profile is regenerated on every reload."));
+route("POST /api/profiles/rename", CANNOT("Renaming", "the browser version has a single profile."));
 route("POST /api/profiles/activate", CANNOT("Switching profiles", "the demo only has one."));
 
 // ---------- admin / analytics collection ----------
@@ -87,7 +87,7 @@ route("GET /api/settings/export.json", () => ({
   },
 }));
 
-route("POST /api/settings/import.json", CANNOT("Importing", "the demo regenerates itself on reload, so an import wouldn't survive."));
+route("POST /api/settings/import.json", CANNOT("Importing", "restoring an export in the browser version isn't built yet."));
 
 // ---------- statement import ----------
 
@@ -109,6 +109,7 @@ route("GET /api/demo/status", () => ({
   canLoadHere: false,
   blockedReason: "You're already in the demo.",
   counts: { transactions: allTxns().length },
+  browserStorage: persistStatus(),
 }));
 
 route("POST /api/demo/reset", async () => {

@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**The browser version now remembers what you do**
+
+The in-browser app used to live in memory only: reload, and everything you'd
+changed was regenerated away. It now saves to the browser's own storage
+(IndexedDB) after every change and picks up where you left off — no server, no
+account, nothing sent anywhere. First step towards a version anyone can use
+from a link without installing anything.
+
+- Saves are debounced into one atomic write and flushed when the tab is hidden.
+- Snapshots are versioned; an incompatible one is ignored, not misread.
+- Open tabs pick up each other's saves; ↺ Reset clears the saved copy too.
+- If the browser can't store data (private window, quota), the banner says so
+  instead of letting changes vanish silently.
+
 **Fix: merchant variants of your own shops wouldn't stay merged**
 
 "Walmart", "WAL-MART" and "WM SUPERCENTER" have always collapsed into one

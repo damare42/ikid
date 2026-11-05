@@ -14,7 +14,8 @@ requests to an in-browser router instead of `fetch`:
 
 ```
 client/src/demo/
-  store.ts     in-memory tables + the seeding pass
+  store.ts     in-memory tables + the seeding pass, saved after every change
+  persist.ts   IndexedDB snapshot: load on start, save, versioning
   router.ts    "METHOD /api/path" → handler
   data.ts      query helpers (what the repository layer does on the server)
   core.ts      transactions, categories, budgets, goals, settings, imports
@@ -48,6 +49,25 @@ Three deliberate choices, in order of how much they matter:
    investment. The demo imports them rather than restating them. A drifting
    copy of *those* is what would make the demo disagree with the product about
    the only thing it exists to demonstrate.
+
+## It remembers
+
+Changes are saved to this browser's IndexedDB after every request that can
+change data (debounced into one write, flushed when the tab is hidden), and
+loaded on the next visit — so a goal added yesterday is still there today. The
+generator only runs on the first visit and on **↺ Reset**. Nothing is sent
+anywhere; the data lives in this browser for this site.
+
+- **One whole-store snapshot**, so a save is atomic.
+- **Versioned** (`SNAPSHOT_VERSION`): a snapshot from an incompatible build is
+  ignored and the world regenerated, rather than loaded into code that no
+  longer understands it.
+- **Other tabs** pick up a newer save on their next request. Two tabs editing
+  at once is last-writer-wins for the whole store.
+- **Where storage is unavailable or a save fails** (private window, quota),
+  the banner says changes aren't being kept. The session still works in memory.
+- **Limits:** clearing site data deletes it, and a browser may evict it under
+  disk pressure (we ask for durable storage once the first save lands).
 
 ## What the demo refuses to fake
 

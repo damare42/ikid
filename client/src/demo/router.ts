@@ -5,7 +5,7 @@
  * are registered against "METHOD /api/path" and may use `:params`, so the
  * routing table reads like the Express one it stands in for.
  */
-import { ready } from "./store.js";
+import { ready, scheduleSave } from "./store.js";
 
 export interface DemoRequest {
   method: string;
@@ -73,7 +73,14 @@ export async function handle(method: string, url: string, body: unknown): Promis
   if (!found) throw new DemoHttpError(404, `Not available in the demo: ${method} ${path}`);
 
   await new Promise((r) => setTimeout(r, 60));
-  return found.handler({ method, path, query, params: found.params, body });
+  try {
+    return await found.handler({ method, path, query, params: found.params, body });
+  } finally {
+    // Anything but a read may have changed the store. Saving on a failed
+    // request too is deliberate: a handler can mutate and then throw, and
+    // the store should be persisted as it actually is, not as it was.
+    if (method !== "GET") scheduleSave();
+  }
 }
 
 // ---------- helpers shared by the handler modules ----------

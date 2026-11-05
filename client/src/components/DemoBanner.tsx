@@ -23,7 +23,7 @@
  *              slate-950 on amber-300  8.93:1   chip
  */
 import { useEffect, useRef, useState } from "react";
-import type { DemoLoadResultDTO, DemoStatusDTO } from "@shared/demo";
+import type { BrowserStorageStatus, DemoLoadResultDTO, DemoStatusDTO } from "@shared/demo";
 import { api } from "../lib/api";
 import { useFetch } from "../hooks/useFetch";
 import { Card, ErrorNote, Spinner } from "./ui";
@@ -84,7 +84,7 @@ export default function DemoBanner() {
         <span className="min-w-0 flex-1 text-[13px] font-bold text-amber-800 dark:text-amber-300">
           None of these numbers are real.
         </span>
-        <DetailToggle profile={data.profile} range={data.range} />
+        <DetailToggle profile={data.profile} range={data.range} storage={data.browserStorage} />
         <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={reset} disabled={busy}>
           {busy ? "Regenerating…" : "↺ Reset"}
         </button>
@@ -93,6 +93,15 @@ export default function DemoBanner() {
         <div className="mx-auto mt-2 w-full max-w-[1200px]">
           <ErrorNote message={error} />
         </div>
+      )}
+      {data.browserStorage && (!data.browserStorage.enabled || data.browserStorage.error) && (
+        // Said out loud, because the alternative is someone spending an
+        // evening entering budgets and finding them gone on reload.
+        <p role="alert" className="mx-auto mt-1 w-full max-w-[1200px] text-[13px] font-bold text-slate-700 dark:text-slate-300">
+          ⚠ Changes aren't being saved in this browser
+          {data.browserStorage.error ? ` (${data.browserStorage.error})` : " (browser storage is unavailable here, e.g. a private window)"}
+          {" "}— they'll be lost when you close or reload the page.
+        </p>
       )}
     </div>
   );
@@ -119,8 +128,8 @@ export default function DemoBanner() {
  * The short close delay is belt and braces for the gap between the icon and
  * the panel, and it keeps the panel reachable with the pointer.
  */
-function DetailToggle({ profile, range }: {
-  profile: string; range?: { from: string; to: string } | null;
+function DetailToggle({ profile, range, storage }: {
+  profile: string; range?: { from: string; to: string } | null; storage?: BrowserStorageStatus;
 }) {
   const [open, setOpen] = useState(false);
   const closeTimer = useRef<number | undefined>(undefined);
@@ -158,7 +167,19 @@ function DetailToggle({ profile, range }: {
           You are in the <b>{profile}</b> profile, filled with invented accounts and made-up
           merchants generated on this machine
           {range && <> covering {range.from} to {range.to}</>}
-          . Your own data is in a separate database file and is untouched.
+          .{" "}
+          {storage ? (
+            storage.enabled ? (
+              <>
+                Changes you make are saved in this browser only — never sent anywhere — and are still
+                here next time you open this page. Clearing site data, or <b>↺ Reset</b>, removes them.
+              </>
+            ) : (
+              <>This browser can't store data for this page, so changes last until you reload.</>
+            )
+          ) : (
+            <>Your own data is in a separate database file and is untouched.</>
+          )}
         </p>
       )}
     </>

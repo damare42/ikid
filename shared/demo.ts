@@ -63,6 +63,20 @@ export interface DemoStatusDTO {
   demoProfileExists: boolean;
   /** True when accounts are enabled, which disables profile switching. */
   authEnabled: boolean;
+  /**
+   * Browser build only: whether this session is being kept in the browser's
+   * own storage. Absent on the server, where the data is a database file.
+   */
+  browserStorage?: BrowserStorageStatus;
+}
+
+export interface BrowserStorageStatus {
+  /** False where IndexedDB is unavailable — changes last until reload. */
+  enabled: boolean;
+  /** ISO timestamp of the last successful save, or null if none yet. */
+  lastSavedAt: string | null;
+  /** Why the last save or load failed, if it did. */
+  error: string | null;
 }
 
 /**
