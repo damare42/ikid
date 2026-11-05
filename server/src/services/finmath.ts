@@ -4,11 +4,13 @@
  * (Per PRINCIPLES.md rule 2: every number here must be reproducible.)
  */
 
+import { addMonths, monthKeyOf, today } from "./calendar.js";
+
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
-function ymFrom(offsetMonths: number, from = new Date()): string {
-  const d = new Date(from.getFullYear(), from.getMonth() + offsetMonths, 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+/** `YYYY-MM`, `offsetMonths` from the month it is now where the user is. */
+function ymFrom(offsetMonths: number, now = new Date()): string {
+  return monthKeyOf(addMonths(today(now), offsetMonths));
 }
 
 /** Standard amortized monthly payment. */

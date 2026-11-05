@@ -21,12 +21,10 @@ import { DemoHttpError, num, route, str } from "./router.js";
 import { db, find, insert, remove } from "./store.js";
 import { allTxns, asDate, categoryDTO, latestDate, merchantDTO, round2, ymd } from "./data.js";
 import { categoryBreakdown, monthlySeries } from "./analytics.js";
+import { addMonths, endOfDay, monthKeyOf, today as todayDate, ymdOf } from "@engine/calendar.js";
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
+/** Today where the user is, `YYYY-MM-DD`. */
+const today = () => ymdOf(todayDate());
 
 // ---------------------------------------------------------------------------
 // Net worth
@@ -83,12 +81,12 @@ route("GET /api/networth/summary", () => {
 
 route("GET /api/networth/history", ({ query }) => {
   const months = num(query, "months") ?? 24;
-  const now = new Date();
+  const now = todayDate();
   const points: NetWorthPoint[] = [];
   for (let i = months - 1; i >= 0; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i + 1, 0); // month end
-    const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-    const cutoff = ymd(d);
+    const start = addMonths(now, -i);
+    const key = monthKeyOf(start);
+    const cutoff = ymd(new Date(addMonths(start, 1).getTime() - 1)); // month end
     let assets = 0;
     let liabilities = 0;
     for (const a of db().asset) {
@@ -179,11 +177,10 @@ route("GET /api/bills", ({ query }) => {
   for (const g of byMerchant.values()) g.charges.sort((a, b) => a.date.localeCompare(b.date));
 
   // Six whole months of surplus, excluding the running month.
-  const now = new Date();
+  const now = todayDate();
   const monthly: { month: string; income: number; expenses: number }[] = [];
   for (let i = 6; i >= 1; i--) {
-    const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-    const key = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+    const key = monthKeyOf(addMonths(now, -i));
     let income = 0;
     let expenses = 0;
     for (const t of allTxns()) {
@@ -344,8 +341,7 @@ route("POST /api/retirement/simulate", ({ body }) => ({
 
 route("GET /api/retirement/prefill", () => {
   // Annual spending from the last twelve whole months, same idea as the server.
-  const now = new Date();
-  const from = new Date(now.getFullYear(), now.getMonth() - 12, 1);
+  const from = addMonths(todayDate(), -12);
   let spending = 0;
   const months = new Set<string>();
   for (const t of allTxns()) {
@@ -385,8 +381,8 @@ function demoProfile(windowMonths = 12): Profile {
   const series = monthlySeries(Math.min(25, windowMonths + 1));
   const averages = profileAverages(series);
   const now = latestDate();
-  const from = new Date(now.getFullYear(), now.getMonth() - averages.monthsOfData, 1);
-  const housing = categoryBreakdown(from, now)
+  const from = addMonths(now, -averages.monthsOfData);
+  const housing = categoryBreakdown(from, endOfDay(now))
     .filter((c) => ["housing", "rent", "mortgage"].includes(c.name.toLowerCase()))
     .reduce((s, c) => s + c.total, 0);
   const liquid = db().goal.reduce((s, g) => s + ((g.currentSaved as number) ?? 0), 0);

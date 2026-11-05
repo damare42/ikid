@@ -13,6 +13,7 @@ import type {
 import { computeGoal } from "@engine/goalMath.js";
 import { findDuplicates } from "@engine/duplicateCore.js";
 import { aliasKey, computeMerchantGroups } from "@engine/merchantCore.js";
+import { daysInMonth as monthDays, monthKey, monthKeyOf, today, yearMonthOf } from "@engine/calendar.js";
 import { DemoHttpError, bool, num, route, str } from "./router.js";
 import { db, find, insert, remove, type Row } from "./store.js";
 import {
@@ -368,18 +369,18 @@ route("DELETE /api/rules/:id", ({ params }) => {
 // ---------------------------------------------------------------------------
 
 route("GET /api/budgets", ({ query }) => {
-  const now = latestDate();
-  const year = num(query, "year") ?? now.getFullYear();
-  const month = num(query, "month") ?? now.getMonth() + 1;
+  const [latestYear, latestMonth] = yearMonthOf(latestDate());
+  const year = num(query, "year") ?? latestYear;
+  const month = num(query, "month") ?? latestMonth;
   const from = `${year}-${String(month).padStart(2, "0")}-01`;
-  const daysInMonth = new Date(year, month, 0).getDate();
+  const daysInMonth = monthDays(year, month);
   const to = `${year}-${String(month).padStart(2, "0")}-${String(daysInMonth).padStart(2, "0")}`;
 
   // Pro-rate the forecast by how far through the month we are — but only when
   // this *is* the running month, otherwise a finished month would be scaled up.
-  const real = new Date();
-  const isCurrent = real.getFullYear() === year && real.getMonth() + 1 === month;
-  const daysElapsed = isCurrent ? Math.max(1, real.getDate()) : daysInMonth;
+  const real = today();
+  const isCurrent = monthKeyOf(real) === monthKey(year, month);
+  const daysElapsed = isCurrent ? Math.max(1, real.getUTCDate()) : daysInMonth;
 
   const out: BudgetStatusDTO[] = [];
   for (const b of db().budget) {

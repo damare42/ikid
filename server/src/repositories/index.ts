@@ -6,6 +6,7 @@ import { prisma } from "../lib/prisma.js";
 import type { Prisma } from "@prisma/client";
 import type { TransactionQuery } from "../../../shared/types.js";
 import { aliasKey, canonicalMerchantName } from "../services/merchantCore.js";
+import { dayOf, endOfDay } from "../services/calendar.js";
 
 export const TRANSACTION_INCLUDE = {
   category: true,
@@ -33,8 +34,11 @@ export const transactionRepo = {
     if (q.cleared !== undefined) where.cleared = q.cleared;
     if (q.from || q.to) {
       where.date = {};
-      if (q.from) where.date.gte = new Date(q.from);
-      if (q.to) where.date.lte = new Date(q.to + "T23:59:59");
+      // Calendar days, UTC like the stored dates (services/calendar.ts). The
+      // "to" bound used to be local 23:59:59, which west of UTC is already
+      // the next day — filtering to 31 October also showed 1 November.
+      if (q.from) where.date.gte = dayOf(q.from);
+      if (q.to) where.date.lte = endOfDay(dayOf(q.to));
     }
     if (q.minAmount != null || q.maxAmount != null) {
       // filter on magnitude regardless of sign

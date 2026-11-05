@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+**Fix: transactions on the 1st counted toward the previous month (west of UTC)**
+
+Dates are stored as calendar days at UTC midnight, but month windows were
+built in local time. In the Americas, every transaction on the 1st (salary,
+rent) fell into the previous month, and the next month's 1st fell into
+this one. A test month with $1,000 salary on 1 October showed October as
+$0 income in New York. East of UTC, the previous month's last day leaked in
+instead. CI runs in UTC, where the two agree, so nothing caught it.
+
+- Affected: the dashboard, monthly, weekly and yearly series, the month
+  breakdown, the spending plan, budgets, insights, the heatmap, net-worth
+  history, goal deadlines (a 1 April deadline read as March), and the
+  transaction list's "to" date filter (filtering to 31 October also showed
+  1 November). Both the installed app and the browser version were affected.
+- All calendar arithmetic now goes through `server/src/services/calendar.ts`,
+  in UTC. Local time is read in exactly one place: "today" is the date where
+  the user is.
+- Net-worth values are now stored as calendar days too. They used to be local
+  noon, or the moment of saving, which on a western evening was already
+  tomorrow.
+- A lint rule rejects local-time date getters and `new Date(y, m, d)` in
+  server code and the browser engine. `month-boundaries.test.ts` runs both
+  apps in New York, Los Angeles, Kiritimati (UTC+14) and UTC.
+- Your data is unchanged and needs no migration: stored dates were already
+  correct, only how they were grouped was wrong.
+
 **The browser version: start with your own data, and import statements**
 
 - **Start with my own data** clears the demo to an empty Ikid (default
