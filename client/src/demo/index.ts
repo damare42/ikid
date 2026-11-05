@@ -8,9 +8,11 @@
 import "./core.js";
 import "./analytics.js";
 import "./planning.js";
+import "./imports.js";
 import "./stubs.js";
 
 export { handle, DemoHttpError } from "./router.js";
 export { flush, persistStatus, ready, reset, setPersistBackend } from "./store.js";
 export { memoryBackend, SNAPSHOT_VERSION } from "./persist.js";
 export { startEmpty } from "./store.js";
+export { pdfTextWith, setPdfTextExtractor } from "./imports.js";

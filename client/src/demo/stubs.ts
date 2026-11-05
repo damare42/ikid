@@ -7,7 +7,8 @@
  * claim, not an apology.
  */
 import { DemoHttpError, route } from "./router.js";
-import { DEMO_GENERATED_AT_KEY, DEMO_MARKER_KEY, DEMO_SEED } from "@shared/demo";
+import { DEMO_GENERATED_AT_KEY, DEMO_SEED } from "@shared/demo";
+import { isDemoData } from "./imports.js";
 import { db, persistStatus, reset, startEmpty } from "./store.js";
 import { allTxns } from "./data.js";
 
@@ -90,23 +91,7 @@ route("GET /api/settings/export.json", () => ({
 
 route("POST /api/settings/import.json", CANNOT("Importing", "restoring an export in the browser version isn't built yet."));
 
-// ---------- statement import ----------
-
-route("POST /api/imports/preview", CANNOT(
-  "Importing a statement",
-  "the demo is pre-filled with two years of generated history so you can see the result without uploading anything.",
-));
-route("POST /api/imports/commit", CANNOT("Importing a statement", "the demo comes pre-filled."));
-
 // ---------- demo self-management ----------
-
-/**
- * The browser version holds one dataset, and it is either the generated demo
- * or the visitor's own. The marker is the same settings row the installed
- * app's `loadDemoInto` writes, so "is this demo data?" has one answer in both.
- */
-const isDemoData = (): boolean =>
-  db().setting.some((s) => s.key === DEMO_MARKER_KEY && s.value === "1");
 
 /** Anything the visitor would lose. Categories and rules are defaults, so they don't count. */
 const holdsOwnData = (): boolean => {

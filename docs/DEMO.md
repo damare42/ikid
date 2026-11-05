@@ -16,6 +16,7 @@ requests to an in-browser router instead of `fetch`:
 client/src/demo/
   store.ts     in-memory tables + the seeding pass, saved after every change
   persist.ts   IndexedDB snapshot: load on start, save, versioning
+  imports.ts   CSV/PDF statement import, parsed in the tab (pdf.js for PDFs)
   router.ts    "METHOD /api/path" → handler
   data.ts      query helpers (what the repository layer does on the server)
   core.ts      transactions, categories, budgets, goals, settings, imports
@@ -69,10 +70,29 @@ anywhere; the data lives in this browser for this site.
 - **Limits:** clearing site data deletes it, and a browser may evict it under
   disk pressure (we ask for durable storage once the first save lands).
 
+## Your own data, and statements
+
+**Start with my own data** (in the demo banner, and in the import dialog)
+clears the generated world down to the default categories and rules — the
+same starting point a fresh install has. From then on it's the visitor's own
+Ikid, in their browser: the banner disappears, and reset/load-demo are refused
+so nothing can regenerate over it.
+
+Statement import works there for real. The file is read inside the tab — the
+text for a CSV, pdf.js for a PDF — and never uploaded. Parsing, categorising,
+merchant extraction and duplicate flagging are the server's own code
+(`server/src/services/importCore.ts`, lifted out of importService for this);
+only the commit is reimplemented against the in-memory tables. Merchant
+aliases are kept too, so a merge stays merged on the next statement.
+
+pdf.js (~1.4 MB worker) is fetched from the same site only when a PDF is
+dropped. It can be slow on PDFs that embed a full TrueType font — ~18 s for a
+macOS-generated test statement — so the dialog says so while it works.
+
 ## What the demo refuses to fake
 
-Backups explain there is no database file. Statement import explains the demo
-comes pre-filled. The planner's local-AI panel explains that Ollama runs on
+Backups explain there is no database file. Statement import refuses to mix a
+real statement into the generated demo and offers a clean start instead. The planner's local-AI panel explains that Ollama runs on
 your own machine and a web page can't reach it — while the deterministic
 scenario engine still answers, because it's pure. Never a fake success, never
 a silent failure.

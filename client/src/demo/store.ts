@@ -34,6 +34,8 @@ export interface DemoStore {
   account: Row[];
   category: Row[];
   merchant: Row[];
+  /** Names merged into a merchant, so the next import lands on it (see merchantRepo.upsertByName). */
+  merchantAlias: Row[];
   tag: Row[];
   transaction: Row[];
   rule: Row[];
@@ -48,7 +50,7 @@ export interface DemoStore {
 }
 
 const EMPTY = (): DemoStore => ({
-  account: [], category: [], merchant: [], tag: [], transaction: [], rule: [],
+  account: [], category: [], merchant: [], merchantAlias: [], tag: [], transaction: [], rule: [],
   budget: [], goal: [], asset: [], assetSnapshot: [], import: [], setting: [],
   savedCalculation: [], conversation: [],
 });

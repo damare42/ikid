@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**The browser version: start with your own data, and import statements**
+
+- **Start with my own data** clears the demo to an empty Ikid (default
+  categories and rules), saved in the browser. Reset and load-demo refuse to
+  run over your own data.
+- **Statement import works in the browser.** CSV and PDF files are read inside
+  the tab and never uploaded. Preview uses the server's own parsing,
+  categorisation and duplicate detection, now shared as `importCore.ts`; PDFs
+  are read with pdf.js, which a test checks gives the same rows as the
+  server's pdf-parse on a real PDF. Learned rules and merchant merges carry
+  over to later imports, as on the server.
+- Import into the generated demo is refused, so a real statement never mixes
+  with invented transactions.
+
 **The browser version now remembers what you do**
 
 The in-browser app used to live in memory only: reload, and everything you'd

@@ -12,9 +12,9 @@ import type {
 } from "@shared/types";
 import { computeGoal } from "@engine/goalMath.js";
 import { findDuplicates } from "@engine/duplicateCore.js";
-import { computeMerchantGroups } from "@engine/merchantCore.js";
+import { aliasKey, computeMerchantGroups } from "@engine/merchantCore.js";
 import { DemoHttpError, bool, num, route, str } from "./router.js";
-import { db, find, insert, remove } from "./store.js";
+import { db, find, insert, remove, type Row } from "./store.js";
 import {
   accountDTO, allTxns, asDate, categoryDTO, isExpense, latestDate, merchantDTO,
   queryTxns, round2, sumAmount, txnDTO, ymd,
@@ -224,15 +224,34 @@ route("PATCH /api/merchants/:id", ({ params, body }) => {
   return merchantDTO(m.id);
 });
 
+/**
+ * Merge `sourceIds` into `target` the way merchantService.mergeMerchants does:
+ * re-point transactions and existing aliases, delete the sources, and remember
+ * every name involved — so the next imported statement lands on the merged
+ * merchant instead of recreating the variant.
+ */
+function mergeInto(target: Row, sourceIds: number[], names: string[]): void {
+  const sources = new Set(sourceIds.filter((id) => id !== target.id));
+  for (const t of allTxns()) if (sources.has(t.merchantId as number)) t.merchantId = target.id;
+  for (const a of db().merchantAlias) if (sources.has(a.merchantId as number)) a.merchantId = target.id;
+  for (const id of sources) remove("merchant", id);
+  for (const alias of new Set(names.concat(String(target.name)).map(aliasKey))) {
+    const existing = db().merchantAlias.find((a) => a.alias === alias);
+    if (existing) existing.merchantId = target.id;
+    else insert("merchantAlias", { alias, merchantId: target.id });
+  }
+}
+
 route("POST /api/merchants/merge", ({ body }) => {
   const b = (body ?? {}) as { ids?: number[]; name?: string };
   const ids = b.ids ?? [];
   if (ids.length < 2) throw new DemoHttpError(400, "Pick at least two merchants to merge");
   const targetId = ids[0];
   const target = find("merchant", targetId);
-  if (target && b.name) target.name = b.name;
-  for (const t of allTxns()) if (ids.includes(t.merchantId as number)) t.merchantId = targetId;
-  for (const id of ids.slice(1)) remove("merchant", id);
+  if (!target) throw new DemoHttpError(404, "Merchant not found");
+  const names = ids.map((id) => find("merchant", id)?.name).filter(Boolean).map(String);
+  if (b.name) target.name = b.name;
+  mergeInto(target, ids, names);
   return { ok: true, targetId };
 });
 
@@ -266,8 +285,7 @@ route("POST /api/merchants/normalize", () => {
     if (named) keep = named;
     if (!keep) continue;
     keep.name = target;
-    for (const t of allTxns()) if (ids.includes(t.merchantId as number)) t.merchantId = keep.id;
-    for (const id of ids) if (id !== keep.id) remove("merchant", id);
+    mergeInto(keep, ids, from);
     merchantsTouched += ids.length;
     applied.push({ target, from });
   }
