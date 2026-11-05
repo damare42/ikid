@@ -138,3 +138,16 @@ describe("browser persistence", () => {
     expect(persistStatus().enabled).toBe(false);
   }, 30_000);
 });
+
+describe("what counts as a change", () => {
+  it("the page-view ping doesn't re-save the whole store", async () => {
+    const backend = memoryBackend();
+    setPersistBackend(backend);
+    await ready();
+    await flush();
+    const before = backend.saves;
+    await handle("POST", "/api/track", { event: "view" });
+    await flush();
+    expect(backend.saves).toBe(before);
+  }, 30_000);
+});

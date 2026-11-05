@@ -201,12 +201,20 @@ export interface PersistStatus {
   enabled: boolean;
   lastSavedAt: string | null;
   error: string | null;
+  lastExportAt: string | null;
 }
+
+/**
+ * When this browser last produced a backup. A settings row so it's kept with
+ * the data; left out of the export file itself (see backup.ts).
+ */
+export const LAST_EXPORT_KEY = "browserLastExportAt";
 
 export const persistStatus = (): PersistStatus => ({
   enabled: backend != null,
   lastSavedAt,
   error: saveError,
+  lastExportAt: (store.setting.find((s) => s.key === LAST_EXPORT_KEY)?.value as string) ?? null,
 });
 
 async function writeNow(): Promise<void> {

@@ -15,6 +15,14 @@
   over to later imports, as on the server.
 - Import into the generated demo is refused, so a real statement never mixes
   with invented transactions.
+- **Backup and restore in the browser.** "Download a backup" saves the same
+  lossless JSON export an install makes, and it restores (merge or replace)
+  in the browser or in an install. Previously the browser's export link
+  pointed at a server that isn't there, and its export was partial. A strip
+  reminds you when you have data and no backup in the last 30 days. The
+  `.db` controls are hidden in the browser, where there is no database file.
+- The browser version no longer re-saves everything on every page view (the
+  usage ping counted as a change).
 
 **The browser version now remembers what you do**
 

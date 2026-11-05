@@ -77,6 +77,8 @@ export interface BrowserStorageStatus {
   lastSavedAt: string | null;
   /** Why the last save or load failed, if it did. */
   error: string | null;
+  /** ISO timestamp of the last JSON backup downloaded from this browser. */
+  lastExportAt: string | null;
 }
 
 /**

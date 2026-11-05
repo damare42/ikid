@@ -54,7 +54,9 @@ route("GET /api/admin/users", () => {
 route("GET /api/admin/config", () => ({ allowSignups: false }));
 // Usage tracking is a local file on a real install; here it goes nowhere,
 // which is the correct behaviour rather than a stub.
-route("POST /api/track", () => ({ ok: true }));
+// Fired on every page view. Without `saves: false` it counted as a write and
+// re-saved the whole store every few seconds while someone just browsed.
+route("POST /api/track", () => ({ ok: true }), { saves: false });
 
 // ---------- database file operations ----------
 
@@ -63,33 +65,6 @@ route("GET /api/settings/backups", () => []);
 route("POST /api/settings/restore", CANNOT("Restoring", "there is no database file in a web page."));
 route("POST /api/settings/restore-upload", CANNOT("Restoring", "there is no database file in a web page."));
 
-/**
- * The JSON export is the one data operation that *should* work — it proves the
- * no-lock-in claim, and everything it needs is already in memory.
- */
-route("GET /api/settings/export.json", () => ({
-  format: "ikid-export",
-  version: 1,
-  exportedAt: new Date().toISOString(),
-  profile: "demo",
-  note: "Generated sample data from the ikid demo — not anybody's real finances.",
-  counts: { transactions: allTxns().length, accounts: db().account.length },
-  data: {
-    accounts: db().account.map((a) => ({ name: a.name, type: a.type, currency: a.currency ?? "USD" })),
-    categories: db().category.map((c) => ({ name: c.name, type: c.type, color: c.color })),
-    merchants: db().merchant.map((m) => ({ name: m.name })),
-    transactions: allTxns().map((t) => ({
-      date: String(t.date instanceof Date ? t.date.toISOString().slice(0, 10) : t.date).slice(0, 10),
-      description: t.description,
-      amount: t.amount,
-      hash: t.hash,
-      isTransfer: Boolean(t.isTransfer),
-      cleared: Boolean(t.cleared),
-    })),
-  },
-}));
-
-route("POST /api/settings/import.json", CANNOT("Importing", "restoring an export in the browser version isn't built yet."));
 
 // ---------- demo self-management ----------
 

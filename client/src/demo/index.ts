@@ -9,6 +9,7 @@ import "./core.js";
 import "./analytics.js";
 import "./planning.js";
 import "./imports.js";
+import "./backup.js";
 import "./stubs.js";
 
 export { handle, DemoHttpError } from "./router.js";
@@ -16,3 +17,4 @@ export { flush, persistStatus, ready, reset, setPersistBackend } from "./store.j
 export { memoryBackend, SNAPSHOT_VERSION } from "./persist.js";
 export { startEmpty } from "./store.js";
 export { pdfTextWith, setPdfTextExtractor } from "./imports.js";
+export { restore, rawSnapshot, LAST_EXPORT_KEY } from "./backup.js";

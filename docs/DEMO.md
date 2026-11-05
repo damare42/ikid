@@ -17,6 +17,7 @@ client/src/demo/
   store.ts     in-memory tables + the seeding pass, saved after every change
   persist.ts   IndexedDB snapshot: load on start, save, versioning
   imports.ts   CSV/PDF statement import, parsed in the tab (pdf.js for PDFs)
+  backup.ts    lossless JSON export + restore (merge/replace), same format as an install
   router.ts    "METHOD /api/path" → handler
   data.ts      query helpers (what the repository layer does on the server)
   core.ts      transactions, categories, budgets, goals, settings, imports
@@ -89,9 +90,25 @@ pdf.js (~1.4 MB worker) is fetched from the same site only when a PDF is
 dropped. It can be slow on PDFs that embed a full TrueType font — ~18 s for a
 macOS-generated test statement — so the dialog says so while it works.
 
+## Backup
+
+Browser storage is one "clear site data" away from gone, so the JSON export is
+the browser version's backup, and it's the real one: the installed app's
+lossless `ikid-export` document, built by the server's `toExportDocument` and
+restored with the same merge/replace rules as `importExport`, validated by the
+same `parseExportDocument`. A browser backup restores into an install and the
+other way round. A test checks the round trip is exact.
+
+When the browser holds the visitor's own transactions and hasn't produced a
+backup in 30 days (or ever), a strip under the top bar says so with a
+one-click download. The time of the last backup is a settings row that's kept
+out of the export file, since it describes the browser rather than the data.
+Restoring over the demo needs **replace all**; merging a backup into invented
+data is refused.
+
 ## What the demo refuses to fake
 
-Backups explain there is no database file. Statement import refuses to mix a
+The `.db` backup controls are hidden: there is no database file. Statement import refuses to mix a
 real statement into the generated demo and offers a clean start instead. The planner's local-AI panel explains that Ollama runs on
 your own machine and a web page can't reach it — while the deterministic
 scenario engine still answers, because it's pure. Never a fake success, never

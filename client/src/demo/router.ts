@@ -32,16 +32,18 @@ interface Route {
   method: string;
   segments: string[];
   handler: DemoHandler;
+  /** False for a non-GET that never changes data (see `handle`). */
+  saves: boolean;
 }
 
 const routes: Route[] = [];
 
-export function route(spec: string, handler: DemoHandler): void {
+export function route(spec: string, handler: DemoHandler, opts: { saves?: boolean } = {}): void {
   const [method, path] = spec.split(" ");
-  routes.push({ method, segments: path.split("/").filter(Boolean), handler });
+  routes.push({ method, segments: path.split("/").filter(Boolean), handler, saves: opts.saves ?? method !== "GET" });
 }
 
-function match(method: string, path: string): { handler: DemoHandler; params: Record<string, string> } | null {
+function match(method: string, path: string): { handler: DemoHandler; params: Record<string, string>; saves: boolean } | null {
   const parts = path.split("/").filter(Boolean);
   for (const r of routes) {
     if (r.method !== method || r.segments.length !== parts.length) continue;
@@ -52,7 +54,7 @@ function match(method: string, path: string): { handler: DemoHandler; params: Re
       if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(parts[i]);
       else if (seg !== parts[i]) { ok = false; break; }
     }
-    if (ok) return { handler: r.handler, params };
+    if (ok) return { handler: r.handler, params, saves: r.saves };
   }
   return null;
 }
@@ -79,7 +81,7 @@ export async function handle(method: string, url: string, body: unknown): Promis
     // Anything but a read may have changed the store. Saving on a failed
     // request too is deliberate: a handler can mutate and then throw, and
     // the store should be persisted as it actually is, not as it was.
-    if (method !== "GET") scheduleSave();
+    if (found.saves) scheduleSave();
   }
 }
 

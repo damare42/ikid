@@ -1,6 +1,8 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import type { CategoryDTO, RuleDTO, SettingsDTO, ImportDTO, AccountDTO, MerchantDTO } from "@shared/types";
-import { api } from "../lib/api";
+import { api, IS_DEMO } from "../lib/api";
+import { DATA_CHANGED_EVENT, announceDataChanged, downloadBrowserBackup } from "../lib/browserBackup";
+import type { DemoStatusDTO } from "@shared/demo";
 import { useFetch } from "../hooks/useFetch";
 import { setCurrency } from "../lib/format";
 import { Badge, Card, ErrorNote, Spinner } from "../components/ui";
@@ -199,7 +201,9 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
         <PortableData onMessage={setMsg} onError={setError} />
       </Card>
 
-      <Card title="Database">
+      {/* The browser version has no database file — the JSON export above is
+          its backup, and the card above says so. */}
+      {!IS_DEMO && <Card title="Database">
         <div className="flex flex-wrap gap-2">
           <button className="btn-primary" onClick={backup}>Backup database</button>
           <a className="btn-ghost" href="/api/settings/export" download>Export .db file</a>
@@ -223,7 +227,7 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
         <p className="mt-2 text-xs text-slate-500">
           Everything lives in <code>database/ikid.db</code> on this machine. Backups are written to <code>database/backups/</code>.
         </p>
-      </Card>
+      </Card>}
     </div>
   );
 }
@@ -242,6 +246,21 @@ function PortableData({ onMessage, onError }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const { data: demoStatus, refresh: refreshStatus } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
+  const lastExportAt = demoStatus?.browserStorage?.lastExportAt ?? null;
+  useEffect(() => {
+    window.addEventListener(DATA_CHANGED_EVENT, refreshStatus);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, refreshStatus);
+  }, [refreshStatus]);
+
+  async function exportInBrowser() {
+    onError("");
+    try {
+      await downloadBrowserBackup();
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  }
 
   async function importJson(file: File, mode: "merge" | "replace") {
     setBusy(true);
@@ -255,6 +274,7 @@ function PortableData({ onMessage, onError }: {
         form,
       );
       setSummary(r.summary);
+      announceDataChanged();
       onMessage(
         `Imported ${r.summary.transactions} transaction(s)` +
           (r.summary.duplicateTransactions
@@ -288,9 +308,13 @@ function PortableData({ onMessage, onError }: {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        <a className="btn-primary" href="/api/settings/export.json" download>
-          Export everything as JSON
-        </a>
+        {IS_DEMO ? (
+          <button className="btn-primary" onClick={exportInBrowser}>Download a backup (JSON)</button>
+        ) : (
+          <a className="btn-primary" href="/api/settings/export.json" download>
+            Export everything as JSON
+          </a>
+        )}
         <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
           {busy ? "Importing…" : "Import JSON (merge)"}
           <input type="file" accept=".json,application/json" className="hidden" onChange={pick("merge")} />
@@ -314,6 +338,17 @@ function PortableData({ onMessage, onError }: {
               ))}
           </tbody>
         </table>
+      )}
+
+      {IS_DEMO && (
+        <p className="border-l-2 border-amber-600 bg-amber-50 py-2 pl-4 pr-3 text-sm text-slate-700 dark:border-amber-300 dark:bg-slate-800 dark:text-slate-300">
+          <b>This file is your backup.</b> Your data lives only in this browser, on this device —
+          clearing site data or browsing history removes it. Download a backup now and then, and
+          restore it with <b>replace all</b> here, in another browser, or in an installed Ikid.{" "}
+          <span className="text-slate-500 dark:text-slate-400">
+            Last backup: {lastExportAt ? new Date(lastExportAt).toLocaleString() : "never"}.
+          </span>
+        </p>
       )}
 
       <p className="text-xs text-slate-500">
