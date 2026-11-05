@@ -1,3 +1,7 @@
+// Browser storage APIs. Named explicitly because this file is also
+// typechecked by the server workspace (its tests import the in-browser API),
+// whose tsconfig has no DOM lib.
+/// <reference lib="dom" />
 /**
  * Keeps the in-browser store across reloads.
  *
