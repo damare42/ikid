@@ -64,12 +64,37 @@ describe("the generated world", () => {
     expect(summary.income).toBeGreaterThan(0);
     expect(summary.spending).toBeGreaterThan(0);
     // netSavings must be exactly income - spending, or the dashboard is
-    // internally inconsistent.
+    // internally inconsistent. This holds on any month, finished or not.
     expect(summary.netSavings).toBeCloseTo(summary.income - summary.spending, 2);
-    // A demo where you spend more than you earn every month sells nothing, and
-    // one saving 90% is not believable.
-    expect(summary.savingsRate).toBeGreaterThan(0);
-    expect(summary.savingsRate).toBeLessThan(0.75);
+  });
+
+  it("generates a plausible year — earning more than you spend, but not absurdly", async () => {
+    // Deliberately measured over *completed* months.
+    //
+    // This assertion used to run on whatever month the dashboard opened on,
+    // which is usually the current, partial one — and the sign of a partial
+    // month depends on what day you look. The demo pays salary on the 15th and
+    // the last day of the month, so between those two dates income is half a
+    // month while spending has accrued for two or three weeks, and the savings
+    // rate is legitimately negative. The test passed early in the month and
+    // failed in the middle of it, which is a property of the calendar rather
+    // than of the data.
+    //
+    // The claim worth protecting is about the generated world: a demo where
+    // you outspend your income every month sells nothing, and one saving 90%
+    // is not believable. That is a statement about finished months.
+    const months = (await get("/api/analytics/monthly?months=13")) as {
+      month: string; income: number; expenses: number; savings: number;
+    }[];
+    const current = new Date().toISOString().slice(0, 7);
+    const complete = months.filter((m) => m.month < current);
+    expect(complete.length).toBeGreaterThan(3);
+
+    for (const m of complete) {
+      expect(m.savings, `${m.month} spent more than it earned`).toBeGreaterThan(0);
+      const rate = m.savings / m.income;
+      expect(rate, `${m.month} saved an implausible share`).toBeLessThan(0.75);
+    }
   });
 
   it("regenerates identically — the same demo for every visitor", async () => {
