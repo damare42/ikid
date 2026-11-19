@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+**Adding an investment account asks for the quarter, not a single number**
+
+The new-account form now has an **Opening quarter** block — beginning balance,
+contributed, ending balance — so an account arrives with a history rather than
+one figure and a prompt to come back later. The quarter defaults to the one
+that most recently closed and the growth figure updates as you type, which is
+what makes the "Contributed" box feel like it's for something rather than
+paperwork.
+
+**Units and price per unit moved below, under "Optional detail."** They were
+first and the balance was a footnote, which is backwards: a 401(k) statement
+gives you a dollar figure, not a share count, so share tracking is the
+exception. Fill them in and the ending balance is derived from them; leave them
+blank and the balances are enough.
+
 **Fix: an investment account could only be added as $0**
 
 The new-asset form hid the value box whenever units were available — which is

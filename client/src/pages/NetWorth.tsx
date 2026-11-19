@@ -33,6 +33,28 @@ const ACCOUNT_TYPES = [
   { value: "brokerage", label: "Taxable brokerage" },
 ] as const;
 
+/**
+ * The most recent quarter that has finished, and the few before it.
+ *
+ * Mirrors lastClosedQuarter() in services/quarterCore.ts. A quarter you are
+ * standing in has no closing balance yet, so it is never offered.
+ */
+function lastClosedQuarterKey(): string {
+  const now = new Date();
+  const q = Math.floor(now.getUTCMonth() / 3) + 1; // current quarter, 1-4
+  return q === 1 ? `${now.getUTCFullYear() - 1}-Q4` : `${now.getUTCFullYear()}-Q${q - 1}`;
+}
+
+function recentClosedQuarters(count = 4): string[] {
+  const out: string[] = [];
+  let [y, q] = lastClosedQuarterKey().split("-Q").map(Number);
+  for (let i = 0; i < count; i++) {
+    out.push(`${y}-Q${q}`);
+    if (q === 1) { q = 4; y -= 1; } else q -= 1;
+  }
+  return out;
+}
+
 const ACCOUNT_TYPE_LABEL: Record<string, string> =
   Object.fromEntries(ACCOUNT_TYPES.map((t) => [t.value, t.label]));
 
@@ -325,6 +347,13 @@ function AssetForm({ asset, side, onClose, onSaved }: {
   const [units, setUnits] = useState(asset?.units != null ? String(asset.units) : "");
   const [unitPrice, setUnitPrice] = useState(asset?.unitPrice != null ? String(asset.unitPrice) : "");
   const [accountType, setAccountType] = useState(asset?.accountType ?? "");
+  // The opening quarter, captured while adding the account. Recording where it
+  // started and where it ended is the whole point of tracking an investment
+  // quarterly, and asking for it here means a new account arrives with a
+  // history instead of a single number and a prompt to come back later.
+  const [quarter, setQuarter] = useState(lastClosedQuarterKey());
+  const [beginning, setBeginning] = useState("");
+  const [contributed, setContributed] = useState("");
   const [ratePct, setRatePct] = useState(asset?.ratePct != null ? String(asset.ratePct) : "");
   const [monthlyPayment, setMonthlyPayment] = useState(asset?.monthlyPayment != null ? String(asset.monthlyPayment) : "");
   const [notes, setNotes] = useState(asset?.notes ?? "");
@@ -334,6 +363,8 @@ function AssetForm({ asset, side, onClose, onSaved }: {
   const showUnits = kind === "investment";
   const showLoan = isLiability;
   const unitsValue = (Number(units) || 0) * (Number(unitPrice) || 0);
+  const closingValue = unitsValue > 0 ? unitsValue : Number(value) || 0;
+  const openingGrowth = closingValue - (Number(beginning) || 0) - (Number(contributed) || 0);
 
   async function save() {
     setError(null);
@@ -352,8 +383,23 @@ function AssetForm({ asset, side, onClose, onSaved }: {
       if (asset) {
         await api.patch(`/api/networth/assets/${asset.id}`, body);
       } else {
-        body.value = showUnits && unitsValue > 0 ? Math.round(unitsValue * 100) / 100 : Number(value) || 0;
-        await api.post("/api/networth/assets", body);
+        body.value = showUnits ? Math.round(closingValue * 100) / 100 : Number(value) || 0;
+        const created = await api.post<AssetDTO>("/api/networth/assets", body);
+        // Seed the opening quarter when there is one to seed. Two calls rather
+        // than one fatter create endpoint: both paths are already tested, and
+        // an asset that exists without its first quarter is recoverable — the
+        // Investments card will simply ask for it.
+        // closingValue, not `value`: a holding entered as units × price
+        // leaves the balance box empty, and gating on it would silently skip
+        // the quarter for exactly those accounts.
+        if (showUnits && closingValue > 0) {
+          await api.post(`/api/networth/assets/${created.id}/quarters`, {
+            quarter,
+            beginning: Number(beginning) || 0,
+            contributed: Number(contributed) || 0,
+            closing: closingValue,
+          });
+        }
       }
       onSaved();
     } catch (e: any) {
@@ -383,26 +429,13 @@ function AssetForm({ asset, side, onClose, onSaved }: {
               {kinds.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
             </select>
           </div>
-          {/* Shown for investments too.
-              It used to be hidden whenever units were available, leaving a
-              footnote labelled "Or starting value" tucked under Units/shares
-              as the only way to enter a balance — and a 401(k) statement gives
-              you a dollar figure, not a share count, so the ordinary case was
-              being served by the fallback. */}
-          {!asset && (
+          {/* Investments get their balances in the quarter block below, where
+              the opening figure sits beside the closing one. Everything else
+              has a single current value and asks for it here. */}
+          {!asset && !showUnits && (
             <div>
               <label className="label">{isLiability ? "Balance owed ($)" : "Current value ($)"}</label>
-              <input
-                type="number" step="any" className="input w-full"
-                value={unitsValue > 0 ? String(unitsValue) : value}
-                disabled={unitsValue > 0}
-                onChange={(e) => setValue(e.target.value)}
-              />
-              {unitsValue > 0 && (
-                <div className="mt-1 text-xs text-slate-400">
-                  Worked out from units × price below.
-                </div>
-              )}
+              <input type="number" step="any" className="input w-full" value={value} onChange={(e) => setValue(e.target.value)} />
             </div>
           )}
         </div>
@@ -424,15 +457,73 @@ function AssetForm({ asset, side, onClose, onSaved }: {
           </div>
         )}
 
+        {showUnits && !asset && (
+          <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span className="text-[12px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                Opening quarter
+              </span>
+              <select
+                className="input !py-0.5 ml-auto !w-auto text-xs"
+                value={quarter}
+                aria-label="Which quarter"
+                onChange={(e) => setQuarter(e.target.value)}
+              >
+                {recentClosedQuarters().map((q) => <option key={q} value={q}>{q}</option>)}
+              </select>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div>
+                <label className="label">Beginning balance ($)</label>
+                <input type="number" step="any" className="input w-full" value={beginning} onChange={(e) => setBeginning(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Contributed ($)</label>
+                <input type="number" step="any" className="input w-full" value={contributed} onChange={(e) => setContributed(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Ending balance ($)</label>
+                <input
+                  type="number" step="any" className="input w-full"
+                  value={unitsValue > 0 ? String(unitsValue) : value}
+                  disabled={unitsValue > 0}
+                  onChange={(e) => setValue(e.target.value)}
+                />
+              </div>
+            </div>
+            {/* The answer the three boxes exist to produce, shown as they are
+                filled in — otherwise "Contributed" reads as paperwork. */}
+            {closingValue > 0 && (
+              <div className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                The market {openingGrowth >= 0 ? "added" : "took"}{" "}
+                <b className={openingGrowth < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"}>
+                  {fmtMoney(Math.abs(openingGrowth))}
+                </b>{" "}
+                over {quarter}.
+              </div>
+            )}
+            {unitsValue > 0 && (
+              <div className="mt-1 text-xs text-slate-400">Ending balance comes from units × price below.</div>
+            )}
+          </div>
+        )}
+
         {showUnits && (
           <div className="grid grid-cols-2 gap-2">
+            <div className="col-span-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+              Optional detail
+            </div>
             <div>
-              <label className="label">Units / shares (optional)</label>
+              <label className="label">Units / shares</label>
               <input type="number" step="any" className="input w-full" value={units} onChange={(e) => setUnits(e.target.value)} />
             </div>
             <div>
               <label className="label">Price per unit ($)</label>
               <input type="number" step="any" className="input w-full" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} />
+            </div>
+            <div className="col-span-2 text-xs text-slate-400">
+              Only for a holding you track by share count. A 401(k) statement gives you a balance,
+              not a number of shares — leave these blank and the balances above are enough.
             </div>
           </div>
         )}
