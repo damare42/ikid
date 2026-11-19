@@ -17,8 +17,13 @@ import {
   fallbackReply, parseStatsIntent, parseWindowMonths, profileAverages, runScenario,
   statsFromSeries, type Profile,
 } from "@engine/scenarios.js";
+import {
+  compareQuarters, lastClosedQuarter, missingQuarters, plannerBalances, previousQuarter,
+  quarterPerformance, quarterRange, summariseQuarters,
+  type InvestmentAccountType, type QuarterKey,
+} from "@engine/quarterCore.js";
 import { DemoHttpError, num, route, str } from "./router.js";
-import { db, find, insert, remove } from "./store.js";
+import { db, find, insert, remove, type Row } from "./store.js";
 import { allTxns, asDate, categoryDTO, latestDate, merchantDTO, round2, ymd } from "./data.js";
 import { categoryBreakdown, monthlySeries } from "./analytics.js";
 import { addMonths, endOfDay, monthKeyOf, today as todayDate, ymdOf } from "@engine/calendar.js";
@@ -49,6 +54,7 @@ function assetDTO(a: Record<string, unknown>): AssetDTO {
     icon: (a.icon as string) ?? "💰",
     units: (a.units as number | null) ?? null,
     unitPrice: (a.unitPrice as number | null) ?? null,
+    accountType: (a.accountType as string | null) ?? null,
     ratePct: (a.ratePct as number | null) ?? null,
     monthlyPayment: (a.monthlyPayment as number | null) ?? null,
     notes: (a.notes as string | null) ?? null,
@@ -118,14 +124,19 @@ route("POST /api/networth/assets", ({ body }) => {
     isLiability: Boolean(b.isLiability),
     icon: b.icon ?? "💰",
     units: b.units ?? null, unitPrice: b.unitPrice ?? null,
+    accountType: b.accountType ?? null,
     ratePct: b.ratePct ?? null, monthlyPayment: b.monthlyPayment ?? null,
     notes: b.notes ?? null,
   });
-  insert("assetSnapshot", {
-    assetId: created.id,
-    date: new Date(String(b.date ?? today())),
-    value: Number(b.value ?? 0),
-  });
+  // Same rule as the server: a zero opening value is a placeholder, not a
+  // fact, and it would outrank anything back-filled afterwards.
+  if (Number(b.value ?? 0) !== 0) {
+    insert("assetSnapshot", {
+      assetId: created.id,
+      date: new Date(String(b.date ?? today())),
+      value: Number(b.value ?? 0),
+    });
+  }
   return assetDTO(created);
 });
 
@@ -490,5 +501,113 @@ route("POST /api/planner/chat", ({ body }) => {
     reply: fallbackReply(profile, OLLAMA_REASON),
     lines: [],
     chart: null,
+  };
+});
+
+
+// ---------------------------------------------------------------------------
+// Quarterly investment tracking
+// ---------------------------------------------------------------------------
+//
+// Mirrors routes/networth.ts over services/quarterCore.ts. Written alongside
+// the server rather than after it, because drift between the two is this
+// codebase's recurring bug and the maths here is the whole feature.
+
+function quartersFor(assetId: number) {
+  return db().investmentQuarter
+    .filter((q) => Number(q.assetId) === assetId)
+    .map((q) => ({
+      quarter: String(q.quarter) as QuarterKey,
+      beginning: Number(q.beginning),
+      contributed: Number(q.contributed),
+      closing: Number(q.closing),
+    }))
+    .sort((a, b) => compareQuarters(a.quarter, b.quarter));
+}
+
+function accountQuarters(a: Row) {
+  const entries = quartersFor(a.id as number);
+  return {
+    assetId: a.id as number,
+    name: String(a.name),
+    accountType: (a.accountType as string | null) ?? null,
+    quarters: entries.map(quarterPerformance),
+    totals: summariseQuarters(entries),
+    missing: missingQuarters(entries.map((e) => e.quarter), { maxBack: 4 }),
+  };
+}
+
+route("GET /api/networth/investments", () =>
+  db().asset.filter((a) => a.kind === "investment").map(accountQuarters));
+
+route("GET /api/networth/assets/:id/quarters", ({ params }) => {
+  const a = find("asset", Number(params.id));
+  if (!a) throw new DemoHttpError(404, "Not found");
+  return accountQuarters(a);
+});
+
+route("POST /api/networth/assets/:id/quarters", ({ params, body }) => {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const assetId = Number(params.id);
+  const a = find("asset", assetId);
+  if (!a) throw new DemoHttpError(404, "Not found");
+  const quarter = String(b.quarter) as QuarterKey;
+  if (!/^\d{4}-Q[1-4]$/.test(quarter)) throw new DemoHttpError(400, 'Expected a quarter like "2026-Q1"');
+  if (compareQuarters(quarter, lastClosedQuarter()) > 0) {
+    throw new DemoHttpError(400, `${quarter} hasn't finished yet — record it once the quarter closes.`);
+  }
+
+  // Same rule as the server: an opening balance that a previous quarter
+  // already fixed is derived, never retyped, or the series grows an invisible
+  // discontinuity.
+  const prior = db().investmentQuarter.find(
+    (q) => Number(q.assetId) === assetId && q.quarter === previousQuarter(quarter));
+  const beginning = prior ? Number(prior.closing) : Number(b.beginning ?? 0);
+  const contributed = Number(b.contributed ?? 0);
+  const closing = Number(b.closing ?? 0);
+
+  const existing = db().investmentQuarter.find(
+    (q) => Number(q.assetId) === assetId && q.quarter === quarter);
+  if (existing) Object.assign(existing, { beginning, contributed, closing });
+  else insert("investmentQuarter", { assetId, quarter, beginning, contributed, closing });
+
+  // Net worth is built from snapshots, so the quarter has to leave one behind
+  // or the two screens disagree about the same account.
+  const { to } = quarterRange(quarter);
+  const date = new Date(`${to}T12:00:00.000Z`);
+  const snap = db().assetSnapshot.find(
+    (s) => Number(s.assetId) === assetId && ymd(s.date) === to);
+  if (snap) snap.value = Math.abs(closing);
+  else insert("assetSnapshot", { assetId, date, value: Math.abs(closing) });
+
+  // Corrections ripple forward into every later opening balance.
+  let prevClosing = closing;
+  for (const q of quartersFor(assetId).filter((q) => compareQuarters(q.quarter, quarter) > 0)) {
+    const row = db().investmentQuarter.find(
+      (r) => Number(r.assetId) === assetId && r.quarter === q.quarter)!;
+    row.beginning = prevClosing;
+    prevClosing = Number(row.closing);
+  }
+
+  return quarterPerformance({ quarter, beginning, contributed, closing });
+});
+
+route("GET /api/networth/investments/retirement-prefill", () => {
+  const tagged = db().asset.filter((a) => a.kind === "investment" && a.accountType);
+  const accounts = tagged.map((a) => {
+    const entries = quartersFor(a.id as number);
+    const totals = summariseQuarters(entries);
+    const snaps = snapshotsFor(a.id as number);
+    return {
+      name: String(a.name),
+      type: a.accountType as InvestmentAccountType,
+      balance: entries.length ? totals.balance : round2(snaps.at(-1)?.value ?? 0),
+      contributed: entries.length ? totals.contributed : undefined,
+    };
+  });
+  return {
+    accounts: accounts.map((a) => ({ name: a.name, type: a.type, balance: a.balance })),
+    balances: plannerBalances(accounts),
+    available: accounts.length > 0,
   };
 });

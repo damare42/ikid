@@ -163,12 +163,51 @@ model Asset {
   // investment holdings (optional): value = units × unitPrice
   units          Float?
   unitPrice      Float?
+  /// For kind = "investment": 401k | rollover-ira | roth | hsa | rsu | brokerage.
+  /// Null on everything else, and on investments added before this existed.
+  /// Drives the quarterly view and prefills the retirement planner's buckets —
+  /// the tax treatment is the reason these are different accounts at all.
+  accountType    String?
   // liability terms (optional): enables payoff projections
   ratePct        Float?
   monthlyPayment Float?
   notes          String?
   createdAt      DateTime        @default(now())
   snapshots      AssetSnapshot[]
+  quarters       InvestmentQuarter[]
+}
+
+/// One quarter of an investment account: where it started, what you put in,
+/// where it ended.
+///
+/// Exists because a balance alone cannot answer "how am I doing". An account
+/// that went from 94,000 to 102,400 looks like an 8,400 gain and may be a
+/// 2,400 gain on top of 6,000 of your own payroll deferrals. Storing the
+/// contribution separately is the only way the app can tell the difference,
+/// and the difference is the whole question.
+///
+/// Quarterly rather than monthly because these numbers come off a statement
+/// you have to go and fetch. Asking monthly gets you stale entries or invented
+/// ones; four times a year is a chore people finish.
+model InvestmentQuarter {
+  id        Int      @id @default(autoincrement())
+  assetId   Int
+  asset     Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  /// "2026-Q1". Sorts correctly as a string within a year, and the helpers in
+  /// services/quarterCore.ts handle ordering across years.
+  quarter   String
+  /// Balance at the start. Derived from the previous quarter's close when
+  /// there is one, so the series cannot silently develop a gap.
+  beginning Float
+  /// Money added during the quarter. Negative for a withdrawal.
+  contributed Float  @default(0)
+  /// Balance at the end.
+  closing   Float
+  notes     String?
+  updatedAt DateTime @updatedAt
+
+  @@unique([assetId, quarter])
+  @@index([assetId])
 }
 
 model AssetSnapshot {

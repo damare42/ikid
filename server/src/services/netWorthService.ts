@@ -35,6 +35,7 @@ function toDTO(a: any): AssetDTO {
     icon: a.icon,
     units: a.units,
     unitPrice: a.unitPrice,
+    accountType: a.accountType ?? null,
     ratePct: a.ratePct,
     monthlyPayment: a.monthlyPayment,
     notes: a.notes,
@@ -120,6 +121,7 @@ export interface CreateAssetInput {
   icon?: string;
   units?: number | null;
   unitPrice?: number | null;
+  accountType?: string | null;
   ratePct?: number | null;
   monthlyPayment?: number | null;
   notes?: string | null;
@@ -134,10 +136,23 @@ export async function createAsset(input: CreateAssetInput): Promise<AssetDTO> {
       icon: input.icon || DEFAULT_ICONS[input.kind] || "💰",
       units: input.units ?? null,
       unitPrice: input.unitPrice ?? null,
+      // Only meaningful on investments; storing it elsewhere would make the
+      // retirement prefill pick up a car.
+      accountType: input.kind === "investment" ? (input.accountType ?? null) : null,
       ratePct: input.ratePct ?? null,
       monthlyPayment: input.monthlyPayment ?? null,
       notes: input.notes ?? null,
-      snapshots: { create: { value: Math.abs(input.value), date: today() } },
+      // A zero opening value writes no snapshot.
+      //
+      // A snapshot asserts "this was worth X on this date", and a zero dated
+      // today is almost always a placeholder rather than a fact — you are
+      // adding an account you already hold and intend to fill in. It also
+      // outranks everything you then back-fill: the asset's displayed value is
+      // its latest snapshot, so today's placeholder zero beats last quarter's
+      // real balance and the account reads as empty.
+      ...(input.value === 0
+        ? {}
+        : { snapshots: { create: { value: Math.abs(input.value), date: today() } } }),
     },
     include: { snapshots: { orderBy: { date: "desc" }, take: 2 } },
   });

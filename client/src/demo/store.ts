@@ -43,6 +43,7 @@ export interface DemoStore {
   goal: Row[];
   asset: Row[];
   assetSnapshot: Row[];
+  investmentQuarter: Row[];
   import: Row[];
   setting: Row[];
   savedCalculation: Row[];
@@ -51,7 +52,7 @@ export interface DemoStore {
 
 const EMPTY = (): DemoStore => ({
   account: [], category: [], merchant: [], merchantAlias: [], tag: [], transaction: [], rule: [],
-  budget: [], goal: [], asset: [], assetSnapshot: [], import: [], setting: [],
+  budget: [], goal: [], asset: [], assetSnapshot: [], investmentQuarter: [], import: [], setting: [],
   savedCalculation: [], conversation: [],
 });
 

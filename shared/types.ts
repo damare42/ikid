@@ -200,6 +200,8 @@ export interface AssetDTO {
   icon: string;
   units: number | null;
   unitPrice: number | null;
+  /** Investment accounts only: 401k | rollover-ira | roth | hsa | rsu | brokerage. */
+  accountType: string | null;
   ratePct: number | null;
   monthlyPayment: number | null;
   notes: string | null;

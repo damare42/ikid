@@ -2,6 +2,60 @@
 
 ## Unreleased
 
+**Investments: what you put in, and what the market did**
+
+A balance cannot answer "how am I doing". An account that went from $94,000 to
+$102,400 looks like an $8,400 gain and may be a $2,400 gain on top of $6,000 of
+your own payroll deferrals — and a net-worth screen that doesn't separate the
+two flatters you in the same direction every quarter of a rising market.
+
+Investment assets can now carry an **account type** — 401(k)/403(b), rollover
+IRA, Roth, HSA, RSU, or taxable brokerage — and a **quarterly record**: opening
+balance, what you contributed, closing balance. The app derives the rest.
+
+Quarterly on purpose. These numbers come off a statement you have to go and
+fetch; asking monthly gets you stale entries or invented ones, and four times a
+year is a chore people finish. Nothing nags you in between — the prompt only
+appears once a quarter has actually closed, and never for the quarter you're
+standing in, whose closing balance doesn't exist yet.
+
+Three storage rules keep a series honest, each with a test:
+
+- **The opening balance is carried, never retyped.** A quarter's open and the
+  previous quarter's close are the same moment; letting them differ puts an
+  invisible discontinuity in the series that no screen can explain. Only an
+  account's first quarter asks.
+- **Correcting a quarter moves every later opening balance with it**, or fixing
+  a typo in Q1 leaves Q2 opening at the old number — the same discontinuity by
+  another route.
+- **A quarter writes a net-worth snapshot**, so the Investments view and the
+  net-worth chart can't disagree about the same account.
+
+Returns use Modified Dietz — contributions are credited with half a quarter of
+exposure, because payroll deferrals arrive across the quarter rather than on day
+one. Counting them as present throughout understates the return; counting them
+as absent overstates it.
+
+**The Retirement planner can start from these balances.** Its four buckets are
+the same four tax treatments, which is why the account types are what they are.
+It's offered as a button rather than applied on load: those inputs may have been
+tuned deliberately for a what-if, and overwriting that silently has no undo.
+Roth *basis* comes from recorded contributions, not the balance — the bridge
+planner spends basis before 59½ and can't touch the earnings, so using the
+balance would overstate what's reachable early.
+
+Also fixed while building this: **creating an asset with a zero value no longer
+writes a snapshot.** A snapshot asserts "this was worth nothing on this date",
+which is usually a placeholder rather than a fact — and because an asset shows
+its latest snapshot, today's placeholder zero outranked every balance you then
+back-filled. You'd add a 401(k), record last quarter, and net worth would still
+read zero.
+
+Investment balances already only move when a snapshot exists — net-worth history
+carries the last known value forward rather than interpolating — so quarterly
+updates don't invent month-to-month movement in between.
+
+
 **Fix: transactions on the 1st counted toward the previous month (west of UTC)**
 
 Dates are stored as calendar days at UTC midnight, but month windows were
