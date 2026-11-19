@@ -383,10 +383,26 @@ function AssetForm({ asset, side, onClose, onSaved }: {
               {kinds.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
             </select>
           </div>
-          {!asset && !showUnits && (
+          {/* Shown for investments too.
+              It used to be hidden whenever units were available, leaving a
+              footnote labelled "Or starting value" tucked under Units/shares
+              as the only way to enter a balance — and a 401(k) statement gives
+              you a dollar figure, not a share count, so the ordinary case was
+              being served by the fallback. */}
+          {!asset && (
             <div>
               <label className="label">{isLiability ? "Balance owed ($)" : "Current value ($)"}</label>
-              <input type="number" step="any" className="input w-full" value={value} onChange={(e) => setValue(e.target.value)} />
+              <input
+                type="number" step="any" className="input w-full"
+                value={unitsValue > 0 ? String(unitsValue) : value}
+                disabled={unitsValue > 0}
+                onChange={(e) => setValue(e.target.value)}
+              />
+              {unitsValue > 0 && (
+                <div className="mt-1 text-xs text-slate-400">
+                  Worked out from units × price below.
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -418,18 +434,6 @@ function AssetForm({ asset, side, onClose, onSaved }: {
               <label className="label">Price per unit ($)</label>
               <input type="number" step="any" className="input w-full" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} />
             </div>
-            {!asset && (
-              <div className="col-span-2">
-                {unitsValue > 0 ? (
-                  <div className="text-sm text-slate-500">Starting value: <b className="tabular-nums">{fmtMoney(unitsValue)}</b></div>
-                ) : (
-                  <>
-                    <label className="label">Or starting value ($)</label>
-                    <input type="number" step="any" className="input w-full" value={value} onChange={(e) => setValue(e.target.value)} />
-                  </>
-                )}
-              </div>
-            )}
           </div>
         )}
 

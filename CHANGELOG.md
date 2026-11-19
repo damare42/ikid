@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**Fix: an investment account could only be added as $0**
+
+The new-asset form hid the value box whenever units were available — which is
+always, for investments — leaving a footnote labelled "Or starting value"
+tucked under Units/shares as the only way to enter a balance. Units are marked
+optional and a 401(k) statement gives you a dollar figure rather than a share
+count, so the ordinary case was being served by the fallback, and anyone who
+didn't notice it added the account as empty.
+
+"Current value ($)" is now a first-class field for investments too. Units and
+price stay below as optional detail: fill them in and the value is worked out
+from them and the box says so, otherwise you type the balance.
+
 **Investments: what you put in, and what the market did**
 
 A balance cannot answer "how am I doing". An account that went from $94,000 to
