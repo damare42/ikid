@@ -80,6 +80,8 @@ netWorthRouter.post("/assets/:id/quarters", asyncHandler(async (req, res) => {
       beginning: z.number().nullable().optional(),
       contributed: z.number(),
       closing: z.number().min(0),
+      // RSU accounts only; reported beside the balance, never inside it.
+      unvested: z.number().min(0).nullable().optional(),
       notes: z.string().max(500).nullable().optional(),
     }),
     req.body,

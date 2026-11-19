@@ -354,6 +354,7 @@ function AssetForm({ asset, side, onClose, onSaved }: {
   const [quarter, setQuarter] = useState(lastClosedQuarterKey());
   const [beginning, setBeginning] = useState("");
   const [contributed, setContributed] = useState("");
+  const [unvested, setUnvested] = useState("");
   const [ratePct, setRatePct] = useState(asset?.ratePct != null ? String(asset.ratePct) : "");
   const [monthlyPayment, setMonthlyPayment] = useState(asset?.monthlyPayment != null ? String(asset.monthlyPayment) : "");
   const [notes, setNotes] = useState(asset?.notes ?? "");
@@ -364,6 +365,8 @@ function AssetForm({ asset, side, onClose, onSaved }: {
   const showLoan = isLiability;
   const unitsValue = (Number(units) || 0) * (Number(unitPrice) || 0);
   const closingValue = unitsValue > 0 ? unitsValue : Number(value) || 0;
+  // Only RSU grants have a vesting schedule; asking anyone else is noise.
+  const isRsu = accountType === "rsu";
   const openingGrowth = closingValue - (Number(beginning) || 0) - (Number(contributed) || 0);
 
   async function save() {
@@ -398,6 +401,7 @@ function AssetForm({ asset, side, onClose, onSaved }: {
             beginning: Number(beginning) || 0,
             contributed: Number(contributed) || 0,
             closing: closingValue,
+            unvested: isRsu && unvested !== "" ? Number(unvested) || 0 : null,
           });
         }
       }
@@ -482,7 +486,7 @@ function AssetForm({ asset, side, onClose, onSaved }: {
                 <input type="number" step="any" className="input w-full" value={contributed} onChange={(e) => setContributed(e.target.value)} />
               </div>
               <div>
-                <label className="label">Ending balance ($)</label>
+                <label className="label">{isRsu ? "Vested at end ($)" : "Ending balance ($)"}</label>
                 <input
                   type="number" step="any" className="input w-full"
                   value={unitsValue > 0 ? String(unitsValue) : value}
@@ -491,6 +495,21 @@ function AssetForm({ asset, side, onClose, onSaved }: {
                 />
               </div>
             </div>
+
+            {/* Unvested is recorded but never added in. A grant you have not
+                vested is conditional on still being there when it does — the
+                balances above are what is actually yours. */}
+            {isRsu && (
+              <div className="mt-2">
+                <label className="label">Still unvested ($)</label>
+                <input type="number" step="any" className="input w-full" value={unvested}
+                  onChange={(e) => setUnvested(e.target.value)} />
+                <div className="mt-1 text-xs text-slate-400">
+                  Tracked and shown separately — not counted in net worth, and not used by the
+                  Retirement planner. It isn't yours until it vests.
+                </div>
+              </div>
+            )}
             {/* The answer the three boxes exist to produce, shown as they are
                 filled in — otherwise "Contributed" reads as paperwork. */}
             {closingValue > 0 && (
@@ -569,6 +588,10 @@ interface QuarterRow {
   beginning: number;
   contributed: number;
   closing: number;
+  /** RSU accounts: value still unvested. Never part of `closing`. */
+  unvested?: number;
+  /** How much became yours this quarter. Null when it can't be worked out. */
+  vested: number | null;
   growth: number;
   returnPct: number | null;
 }
@@ -577,7 +600,7 @@ interface AccountQuarters {
   name: string;
   accountType: string | null;
   quarters: QuarterRow[];
-  totals: { contributed: number; growth: number; balance: number; contributedShare: number | null };
+  totals: { contributed: number; growth: number; balance: number; contributedShare: number | null; unvested: number };
   missing: string[];
 }
 
@@ -694,6 +717,11 @@ function InvestmentQuarters() {
                     {a.totals.growth >= 0 ? "" : "−"}{fmtMoney(Math.abs(a.totals.growth))} from the market
                     {a.totals.contributedShare != null &&
                       <> ({Math.round(a.totals.contributedShare * 100)}% your own money)</>}.
+                    {/* "plus", not part of the total. The wording is the
+                        whole point: this is a promise, not a balance. */}
+                    {a.totals.unvested > 0 && (
+                      <> Plus <b>{fmtMoney(a.totals.unvested)}</b> unvested, not counted above.</>
+                    )}
                   </p>
                 </>
               )}
@@ -727,8 +755,12 @@ function QuarterForm({ account, quarter, onClose, onSaved }: {
   const [beginning, setBeginning] = useState(prior ? String(prior.closing) : "");
   const [contributed, setContributed] = useState("");
   const [closing, setClosing] = useState("");
+  // Carried forward as a starting point: unvested usually shrinks gradually,
+  // so last quarter's figure is a better default than an empty box.
+  const [unvested, setUnvested] = useState(prior?.unvested != null ? String(prior.unvested) : "");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const isRsu = account.accountType === "rsu";
 
   const growth =
     (Number(closing) || 0) - (Number(beginning) || 0) - (Number(contributed) || 0);
@@ -742,6 +774,7 @@ function QuarterForm({ account, quarter, onClose, onSaved }: {
         beginning: prior ? undefined : Number(beginning) || 0,
         contributed: Number(contributed) || 0,
         closing: Number(closing) || 0,
+        unvested: isRsu && unvested !== "" ? Number(unvested) || 0 : null,
       });
       onSaved();
     } catch (e: any) {
@@ -775,10 +808,21 @@ function QuarterForm({ account, quarter, onClose, onSaved }: {
           </div>
         </div>
         <div>
-          <label className="label">Balance at the end</label>
+          <label className="label">{isRsu ? "Vested at the end" : "Balance at the end"}</label>
           <input type="number" step="any" className="input w-full" value={closing}
             onChange={(e) => setClosing(e.target.value)} />
         </div>
+
+        {isRsu && (
+          <div>
+            <label className="label">Still unvested</label>
+            <input type="number" step="any" className="input w-full" value={unvested}
+              onChange={(e) => setUnvested(e.target.value)} />
+            <div className="mt-1 text-xs text-slate-400">
+              Shown separately, never added to your net worth — it isn't yours until it vests.
+            </div>
+          </div>
+        )}
 
         {/* Shown live, because it is the answer the three inputs exist to
             produce and seeing it move is what makes the contribution box feel

@@ -9,8 +9,8 @@ import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../lib/errors.js";
 import {
   INVESTMENT_ACCOUNT_TYPES, compareQuarters, lastClosedQuarter, missingQuarters,
-  plannerBalances, previousQuarter, quarterOf, quarterPerformance, quarterRange,
-  summariseQuarters,
+  performanceSeries, plannerBalances, previousQuarter, quarterOf, quarterPerformance,
+  quarterRange, summariseQuarters,
   type InvestmentAccountType, type QuarterKey, type QuarterPerformance,
   type SeriesTotals,
 } from "./quarterCore.js";
@@ -31,7 +31,10 @@ export interface QuarterInput {
   /** Omit to take the previous quarter's closing balance. */
   beginning?: number | null;
   contributed: number;
+  /** Vested value only, for an RSU account. */
   closing: number;
+  /** RSU accounts: value still unvested at the end of the quarter. */
+  unvested?: number | null;
   notes?: string | null;
 }
 
@@ -82,6 +85,7 @@ export async function recordQuarter(assetId: number, input: QuarterInput) {
       beginning,
       contributed: r2(input.contributed),
       closing: r2(input.closing),
+      unvested: input.unvested == null ? null : r2(input.unvested),
       notes: input.notes ?? null,
     },
     create: {
@@ -90,10 +94,13 @@ export async function recordQuarter(assetId: number, input: QuarterInput) {
       beginning,
       contributed: r2(input.contributed),
       closing: r2(input.closing),
+      unvested: input.unvested == null ? null : r2(input.unvested),
       notes: input.notes ?? null,
     },
   });
 
+  // row.closing, never closing + unvested. This is the line that keeps a
+  // promise out of net worth.
   await syncSnapshot(assetId, quarter, row.closing);
 
   // Correcting a quarter moves every later opening balance with it, or the
@@ -167,6 +174,7 @@ export async function accountQuarters(assetId: number): Promise<AccountQuarters>
       beginning: q.beginning,
       contributed: q.contributed,
       closing: q.closing,
+      unvested: q.unvested ?? undefined,
     }))
     .sort((a, b) => compareQuarters(a.quarter, b.quarter));
 
@@ -174,7 +182,7 @@ export async function accountQuarters(assetId: number): Promise<AccountQuarters>
     assetId: asset.id,
     name: asset.name,
     accountType: (asset.accountType as InvestmentAccountType | null) ?? null,
-    quarters: entries.map(quarterPerformance),
+    quarters: performanceSeries(entries),
     totals: summariseQuarters(entries),
     missing: missingQuarters(entries.map((e) => e.quarter), {
       since: quarterOf(asset.createdAt.toISOString().slice(0, 10)),
@@ -211,6 +219,7 @@ export async function retirementPrefill() {
       quarter: q.quarter as QuarterKey,
       beginning: q.beginning,
       contributed: q.contributed,
+      // Vested only. The planner must never see the unvested figure.
       closing: q.closing,
     }));
     const totals = summariseQuarters(entries);

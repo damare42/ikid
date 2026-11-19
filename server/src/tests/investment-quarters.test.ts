@@ -166,3 +166,81 @@ describe("what needs filling in", () => {
     expect(acct.missing).not.toContain(thisQuarter);
   });
 });
+
+/**
+ * Unvested RSUs, through the whole stack.
+ *
+ * Two totals must never contain this number: net worth, and the retirement
+ * planner's brokerage bucket. Unvested shares vanish if you leave, so counting
+ * them as a balance overstates what you have, and letting the bridge spend
+ * them is the sharper version of the same mistake — that calculation decides
+ * whether you can retire early.
+ */
+describe("unvested shares stay out of the totals", () => {
+  it("net worth counts the vested value only", async () => {
+    // Measured as a delta: the demo profile already holds assets, and an
+    // absolute total would be asserting their value rather than this one's.
+    const before = ((await get("/api/networth/summary")) as { totalAssets: number }).totalAssets;
+
+    const id = await newAccount("rsu");
+    await post(`/api/networth/assets/${id}/quarters`, {
+      quarter: "2025-Q1", beginning: 0, contributed: 0, closing: 20_000, unvested: 80_000,
+    });
+
+    const assets = (await get("/api/networth/assets")) as { id: number; value: number }[];
+    expect(assets.find((a) => a.id === id)!.value).toBe(20_000);
+
+    const after = ((await get("/api/networth/summary")) as { totalAssets: number }).totalAssets;
+    // Net worth moved by the vested value alone. The 80,000 promise is nowhere
+    // in it — had it been folded in, this would read 100,000.
+    expect(after - before).toBeCloseTo(20_000, 2);
+  });
+
+  it("the retirement planner never sees it", async () => {
+    const id = await newAccount("rsu");
+    await post(`/api/networth/assets/${id}/quarters`, {
+      quarter: "2025-Q1", beginning: 0, contributed: 0, closing: 20_000, unvested: 80_000,
+    });
+    const p = (await get("/api/networth/investments/retirement-prefill")) as {
+      balances: { brokerage: number };
+    };
+    expect(p.balances.brokerage).toBe(20_000);
+  });
+
+  it("reports it alongside, so it isn't simply lost", async () => {
+    const id = await newAccount("rsu");
+    await post(`/api/networth/assets/${id}/quarters`, {
+      quarter: "2025-Q1", beginning: 0, contributed: 0, closing: 20_000, unvested: 80_000,
+    });
+    const acct = (await get(`/api/networth/assets/${id}/quarters`)) as Acct & {
+      totals: { unvested: number };
+    };
+    expect(acct.totals.unvested).toBe(80_000);
+  });
+
+  it("works out what vested between quarters", async () => {
+    const id = await newAccount("rsu");
+    await post(`/api/networth/assets/${id}/quarters`, {
+      quarter: "2025-Q1", beginning: 0, contributed: 0, closing: 20_000, unvested: 80_000,
+    });
+    await post(`/api/networth/assets/${id}/quarters`, {
+      quarter: "2025-Q2", contributed: 0, closing: 45_000, unvested: 60_000,
+    });
+    const acct = (await get(`/api/networth/assets/${id}/quarters`)) as Acct & {
+      quarters: { vested: number | null }[];
+    };
+    expect(acct.quarters[0].vested).toBeNull();   // nothing before it to compare
+    expect(acct.quarters[1].vested).toBe(20_000);
+  });
+
+  it("leaves non-RSU accounts untouched by any of this", async () => {
+    const id = await newAccount("401k");
+    await post(`/api/networth/assets/${id}/quarters`, {
+      quarter: "2025-Q1", beginning: 0, contributed: 10_000, closing: 11_000,
+    });
+    const acct = (await get(`/api/networth/assets/${id}/quarters`)) as Acct & {
+      totals: { unvested: number };
+    };
+    expect(acct.totals.unvested).toBe(0);
+  });
+});

@@ -19,7 +19,7 @@ import {
 } from "@engine/scenarios.js";
 import {
   compareQuarters, lastClosedQuarter, missingQuarters, plannerBalances, previousQuarter,
-  quarterPerformance, quarterRange, summariseQuarters,
+  performanceSeries, quarterPerformance, quarterRange, summariseQuarters,
   type InvestmentAccountType, type QuarterKey,
 } from "@engine/quarterCore.js";
 import { DemoHttpError, num, route, str } from "./router.js";
@@ -521,6 +521,7 @@ function quartersFor(assetId: number) {
       beginning: Number(q.beginning),
       contributed: Number(q.contributed),
       closing: Number(q.closing),
+      unvested: q.unvested == null ? undefined : Number(q.unvested),
     }))
     .sort((a, b) => compareQuarters(a.quarter, b.quarter));
 }
@@ -531,7 +532,7 @@ function accountQuarters(a: Row) {
     assetId: a.id as number,
     name: String(a.name),
     accountType: (a.accountType as string | null) ?? null,
-    quarters: entries.map(quarterPerformance),
+    quarters: performanceSeries(entries),
     totals: summariseQuarters(entries),
     missing: missingQuarters(entries.map((e) => e.quarter), { maxBack: 4 }),
   };
@@ -565,11 +566,12 @@ route("POST /api/networth/assets/:id/quarters", ({ params, body }) => {
   const beginning = prior ? Number(prior.closing) : Number(b.beginning ?? 0);
   const contributed = Number(b.contributed ?? 0);
   const closing = Number(b.closing ?? 0);
+  const unvested = b.unvested == null ? undefined : Number(b.unvested);
 
   const existing = db().investmentQuarter.find(
     (q) => Number(q.assetId) === assetId && q.quarter === quarter);
-  if (existing) Object.assign(existing, { beginning, contributed, closing });
-  else insert("investmentQuarter", { assetId, quarter, beginning, contributed, closing });
+  if (existing) Object.assign(existing, { beginning, contributed, closing, unvested });
+  else insert("investmentQuarter", { assetId, quarter, beginning, contributed, closing, unvested });
 
   // Net worth is built from snapshots, so the quarter has to leave one behind
   // or the two screens disagree about the same account.
@@ -577,6 +579,7 @@ route("POST /api/networth/assets/:id/quarters", ({ params, body }) => {
   const date = new Date(`${to}T12:00:00.000Z`);
   const snap = db().assetSnapshot.find(
     (s) => Number(s.assetId) === assetId && ymd(s.date) === to);
+  // closing, never closing + unvested — unvested shares are not net worth.
   if (snap) snap.value = Math.abs(closing);
   else insert("assetSnapshot", { assetId, date, value: Math.abs(closing) });
 
@@ -589,7 +592,8 @@ route("POST /api/networth/assets/:id/quarters", ({ params, body }) => {
     prevClosing = Number(row.closing);
   }
 
-  return quarterPerformance({ quarter, beginning, contributed, closing });
+  const prevUnvested = prior?.unvested == null ? undefined : Number(prior.unvested);
+  return quarterPerformance({ quarter, beginning, contributed, closing, unvested }, prevUnvested);
 });
 
 route("GET /api/networth/investments/retirement-prefill", () => {

@@ -201,8 +201,16 @@ model InvestmentQuarter {
   beginning Float
   /// Money added during the quarter. Negative for a withdrawal.
   contributed Float  @default(0)
-  /// Balance at the end.
+  /// Balance at the end. For an RSU account this is the *vested* value only.
   closing   Float
+  /// RSU accounts: value still unvested at the end of the quarter.
+  ///
+  /// Stored beside the balance rather than inside it. Unvested shares are a
+  /// promise conditional on still being employed when they vest — leaving
+  /// erases them — so counting them as a balance overstates net worth, and
+  /// letting them reach the retirement bridge would have it spending money
+  /// that may never arrive.
+  unvested  Float?
   notes     String?
   updatedAt DateTime @updatedAt
 

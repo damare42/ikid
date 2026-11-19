@@ -85,17 +85,39 @@ export function lastClosedQuarter(today: Date = new Date()): QuarterKey {
 
 export interface QuarterEntry {
   quarter: QuarterKey;
-  /** Balance at the start of the quarter. */
+  /** Balance at the start of the quarter. Vested only, for an RSU account. */
   beginning: number;
   /** Money you added during the quarter. Negative for withdrawals. */
   contributed: number;
-  /** Balance at the end of the quarter. */
+  /** Balance at the end of the quarter. Vested only, for an RSU account. */
   closing: number;
+  /**
+   * RSU accounts: the value still unvested at the end of the quarter.
+   *
+   * Deliberately kept out of `closing` rather than folded into it. Unvested
+   * shares are a promise conditional on still being employed on a future date
+   * — leave, and they evaporate. Counting them as a balance overstates net
+   * worth, and letting them reach the retirement bridge is worse: the bridge
+   * exists to work out what you can actually spend before 59½, and shares you
+   * may never receive are the last thing that belongs in it.
+   *
+   * Tracked rather than ignored, because the amount and its direction of
+   * travel are worth seeing. Reported next to the balance, never inside it.
+   */
+  unvested?: number;
 }
 
 export interface QuarterPerformance extends QuarterEntry {
   /** Closing − beginning − contributed. What the market did, in dollars. */
   growth: number;
+  /**
+   * How much became yours this quarter — the fall in unvested value, where
+   * that fall isn't explained by the price moving.
+   *
+   * Null when the previous quarter's unvested figure isn't known, because
+   * "unvested went from unknown to 40,000" supports no conclusion at all.
+   */
+  vested: number | null;
   /**
    * Growth as a fraction of the money that was actually at risk.
    *
@@ -113,12 +135,17 @@ export interface QuarterPerformance extends QuarterEntry {
   returnPct: number | null;
 }
 
-export function quarterPerformance(e: QuarterEntry): QuarterPerformance {
+export function quarterPerformance(e: QuarterEntry, previousUnvested?: number): QuarterPerformance {
+  // Growth is computed on the vested balance alone. Unvested value moving
+  // with the share price is not a gain you have made; it is a bigger promise.
   const growth = r2(e.closing - e.beginning - e.contributed);
   const exposed = e.beginning + e.contributed / 2;
   return {
     ...e,
     growth,
+    vested: previousUnvested != null && e.unvested != null
+      ? r2(Math.max(0, previousUnvested - e.unvested))
+      : null,
     returnPct: exposed > 0 ? r2((growth / exposed) * 100) : null,
   };
 }
@@ -126,10 +153,15 @@ export function quarterPerformance(e: QuarterEntry): QuarterPerformance {
 export interface SeriesTotals {
   contributed: number;
   growth: number;
-  /** Closing balance of the most recent quarter in the series. */
+  /** Closing balance of the most recent quarter. Vested only. */
   balance: number;
   /** What share of the balance you put in yourself, 0–1. */
   contributedShare: number | null;
+  /**
+   * Unvested value at the most recent quarter. Reported beside `balance`,
+   * never summed into it — see QuarterEntry.unvested.
+   */
+  unvested: number;
 }
 
 /**
@@ -148,11 +180,14 @@ export function summariseQuarters(entries: QuarterEntry[]): SeriesTotals {
     contributed = r2(contributed + e.contributed);
     growth = r2(growth + p.growth);
   }
-  const balance = sorted.length ? sorted[sorted.length - 1].closing : 0;
+
+  const last = sorted.length ? sorted[sorted.length - 1] : null;
+  const balance = last ? last.closing : 0;
   return {
     contributed,
     growth,
     balance,
+    unvested: last?.unvested ?? 0,
     // Four decimals, not two. `r2` rounds money to cents; applied to a 0–1
     // ratio it quantises the answer to whole percentage points, so 15.65%
     // reads back as 16%. Shares and dollars do not share a rounding rule.
@@ -268,4 +303,17 @@ export function plannerBalances(
     }
   }
   return out;
+}
+
+/**
+ * A series with each quarter's performance, threading the previous quarter's
+ * unvested figure through so `vested` can be worked out.
+ *
+ * A standalone helper because every caller needs it and doing it inline is how
+ * one of them ends up passing nothing and silently reporting `vested: null`
+ * forever.
+ */
+export function performanceSeries(entries: QuarterEntry[]): QuarterPerformance[] {
+  const sorted = [...entries].sort((a, b) => compareQuarters(a.quarter, b.quarter));
+  return sorted.map((e, i) => quarterPerformance(e, i > 0 ? sorted[i - 1].unvested : undefined));
 }

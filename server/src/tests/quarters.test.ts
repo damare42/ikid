@@ -11,7 +11,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ACCOUNT_TYPE_LABELS, INVESTMENT_ACCOUNT_TYPES, PLANNER_BUCKET,
-  compareQuarters, lastClosedQuarter, missingQuarters, plannerBalances,
+  compareQuarters, lastClosedQuarter, missingQuarters, performanceSeries, plannerBalances,
   previousQuarter, quarterOf, quarterPerformance, quarterRange,
   summariseQuarters, type QuarterKey,
 } from "../services/quarterCore.js";
@@ -138,7 +138,7 @@ describe("totals across quarters", () => {
 
   it("is empty-safe", () => {
     expect(summariseQuarters([])).toEqual({
-      contributed: 0, growth: 0, balance: 0, contributedShare: null,
+      contributed: 0, growth: 0, balance: 0, contributedShare: null, unvested: 0,
     });
   });
 });
@@ -233,5 +233,86 @@ describe("timezones", () => {
     for (const day of ["2026-01-01", "2026-03-31", "2026-07-01", "2026-12-31"]) {
       expect(quarterOf(day)).toBe(quarterOf(new Date(`${day}T00:00:00Z`)));
     }
+  });
+});
+
+/**
+ * Unvested RSUs.
+ *
+ * The distinction is not bookkeeping. Unvested shares are a promise
+ * conditional on still being employed on a future date — leave, and they
+ * evaporate. Counting them as a balance overstates net worth; letting them
+ * reach the retirement bridge is worse, because that calculation exists to
+ * work out what you can actually spend before 59½.
+ *
+ * So these tests are mostly about a number *not* appearing somewhere.
+ */
+describe("unvested shares", () => {
+  const q = (p: Partial<QuarterKeyEntry> = {}): QuarterKeyEntry => ({
+    quarter: "2026-Q1" as QuarterKey, beginning: 50_000, contributed: 0, closing: 60_000, ...p,
+  });
+  type QuarterKeyEntry = Parameters<typeof quarterPerformance>[0];
+
+  it("is never added to the closing balance", () => {
+    const totals = summariseQuarters([q({ closing: 60_000, unvested: 40_000 })]);
+    expect(totals.balance).toBe(60_000);
+    expect(totals.unvested).toBe(40_000);
+  });
+
+  it("does not count as growth", () => {
+    // A bigger promise is not a gain you have made.
+    const a = quarterPerformance(q({ closing: 60_000, unvested: 10_000 }));
+    const b = quarterPerformance(q({ closing: 60_000, unvested: 90_000 }));
+    expect(a.growth).toBe(b.growth);
+  });
+
+  it("reports what became yours as the fall in unvested value", () => {
+    const p = quarterPerformance(q({ unvested: 30_000 }), 40_000);
+    expect(p.vested).toBe(10_000);
+  });
+
+  it("says nothing rather than guessing when last quarter's figure is unknown", () => {
+    // "Unvested went from unknown to 40,000" supports no conclusion.
+    expect(quarterPerformance(q({ unvested: 40_000 })).vested).toBeNull();
+    expect(quarterPerformance(q({ unvested: undefined }), 40_000).vested).toBeNull();
+  });
+
+  it("never reports negative vesting when a new grant lands", () => {
+    // Unvested going *up* is a fresh grant, not negative vesting.
+    const p = quarterPerformance(q({ unvested: 90_000 }), 40_000);
+    expect(p.vested).toBe(0);
+  });
+
+  it("carries the latest unvested figure, not a running sum", () => {
+    // It is a balance at a moment, not a flow. Summing it across quarters
+    // would invent an enormous number out of the same shares counted repeatedly.
+    const totals = summariseQuarters([
+      q({ quarter: "2026-Q1" as QuarterKey, unvested: 40_000 }),
+      q({ quarter: "2026-Q2" as QuarterKey, beginning: 60_000, closing: 70_000, unvested: 30_000 }),
+    ]);
+    expect(totals.unvested).toBe(30_000);
+  });
+
+  it("is zero for accounts that have none", () => {
+    expect(summariseQuarters([q()]).unvested).toBe(0);
+  });
+});
+
+describe("a performance series threads the previous quarter through", () => {
+  it("works out vesting for every quarter after the first", () => {
+    const series = performanceSeries([
+      { quarter: "2026-Q1", beginning: 0, contributed: 0, closing: 10_000, unvested: 90_000 },
+      { quarter: "2026-Q2", beginning: 10_000, contributed: 0, closing: 35_000, unvested: 65_000 },
+      { quarter: "2026-Q3", beginning: 35_000, contributed: 0, closing: 60_000, unvested: 40_000 },
+    ]);
+    expect(series.map((s) => s.vested)).toEqual([null, 25_000, 25_000]);
+  });
+
+  it("sorts before pairing, so input order can't invent vesting", () => {
+    const entries = [
+      { quarter: "2026-Q2" as QuarterKey, beginning: 10_000, contributed: 0, closing: 35_000, unvested: 65_000 },
+      { quarter: "2026-Q1" as QuarterKey, beginning: 0, contributed: 0, closing: 10_000, unvested: 90_000 },
+    ];
+    expect(performanceSeries(entries).map((s) => s.vested)).toEqual([null, 25_000]);
   });
 });

@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+**RSUs: vested and unvested are tracked apart**
+
+An RSU account now records how much is **still unvested** alongside the vested
+balance, each quarter — matching what an equity portal shows.
+
+Unvested is **never added to anything**. Not net worth, not the retirement
+planner. Unvested shares are a promise conditional on still being employed when
+they vest; leave, and they're gone. Counting them as a balance overstates what
+you have, and letting them reach the retirement bridge is the sharper version of
+the same mistake — that calculation is deciding whether you can afford to stop
+working, and shares you may never receive are the last thing that belongs in it.
+
+It's shown rather than hidden: "Plus $80,000 unvested, not counted above." The
+wording is the feature.
+
+Two smaller things fall out of the split:
+
+- **Growth is computed on the vested balance only.** Unvested value rising with
+  the share price is a bigger promise, not a gain you've made.
+- **The quarter reports what actually vested** — the fall in unvested value —
+  and says nothing rather than guessing when the previous quarter's figure is
+  unknown. A new grant landing (unvested going *up*) reports zero vested, not
+  negative.
+
+The fields only appear on accounts tagged RSU, and the labels change with them
+("Vested at end" rather than "Ending balance").
+
 **Adding an investment account asks for the quarter, not a single number**
 
 The new-account form now has an **Opening quarter** block — beginning balance,
