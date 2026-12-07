@@ -100,12 +100,13 @@ transactionsRouter.post(
 );
 
 /**
- * Bulk-assign (or clear) the account for many transactions at once — either an
- * explicit list of ids, or everything matching a filter (e.g. all Unassigned).
- * accountId null unassigns.
+ * Bulk edits — either an explicit list of ids, or everything matching a filter
+ * (e.g. all Unassigned, or every row of a search). Null clears the field.
+ *
+ * Two routes share this shape because the selection semantics are the same and
+ * getting "select all 1,400 matching" right once is enough.
  */
-const assignSchema = z.object({
-  accountId: z.number().nullable(),
+const bulkTargetSchema = {
   ids: z.array(z.number()).optional(),
   filter: z
     .object({
@@ -120,7 +121,26 @@ const assignSchema = z.object({
       maxAmount: z.number().optional(),
     })
     .optional(),
-});
+};
+
+const assignSchema = z.object({ accountId: z.number().nullable(), ...bulkTargetSchema });
+const categorizeSchema = z.object({ categoryId: z.number().nullable(), ...bulkTargetSchema });
+
+/**
+ * Which rows a bulk edit touches.
+ *
+ * An explicit id list wins when it is non-empty. An empty list is not "no
+ * filter, fall through to everything" — it is a selection of nothing, and
+ * falling through would rewrite the user's entire ledger from a stray click.
+ */
+function bulkWhere(body: { ids?: number[]; filter?: Parameters<typeof transactionRepo.buildWhere>[0] }) {
+  if (body.ids) {
+    if (body.ids.length === 0) throw new ApiError(400, "No transactions selected.");
+    return { id: { in: body.ids } };
+  }
+  if (body.filter) return transactionRepo.buildWhere(body.filter);
+  throw new ApiError(400, "Provide transaction ids or a filter.");
+}
 
 transactionsRouter.post(
   "/assign-account",
@@ -130,16 +150,65 @@ transactionsRouter.post(
       const account = await prisma.account.findUnique({ where: { id: body.accountId } });
       if (!account) throw new ApiError(404, "Account not found");
     }
-    let where;
-    if (body.ids && body.ids.length > 0) {
-      where = { id: { in: body.ids } };
-    } else if (body.filter) {
-      where = transactionRepo.buildWhere(body.filter);
-    } else {
-      throw new ApiError(400, "Provide transaction ids or a filter to assign.");
-    }
-    const result = await prisma.transaction.updateMany({ where, data: { accountId: body.accountId } });
+    const result = await prisma.transaction.updateMany({
+      where: bulkWhere(body),
+      data: { accountId: body.accountId },
+    });
     res.json({ updated: result.count });
+  }),
+);
+
+/**
+ * Bulk-categorize. categoryId null clears the category.
+ *
+ * Two deliberate differences from editing one transaction:
+ *
+ * **No rule learning.** A single edit remembers merchant → category and applies
+ * it to future imports, which is right when you have looked at the one row in
+ * front of you. Doing it from a bulk selection writes a rule for every distinct
+ * merchant in that selection, so one careless drag teaches the importer a dozen
+ * wrong associations that then apply silently, forever, to data that doesn't
+ * exist yet. The blast radius is far larger than the action looks, and the
+ * damage is close to invisible. Edit one row when you want the rule.
+ *
+ * **isTransfer still follows the category type.** This one *is* copied, because
+ * not copying it is a correctness bug rather than a policy choice: transfer-type
+ * categories (Transfers, Savings) are excluded from income and spending, and a
+ * transaction sitting in Transfers while still counted as spending is
+ * double-counted in every total on the dashboard.
+ *
+ * Note the asymmetry, which matches what a single edit does: moving rows *into*
+ * a transfer category sets the flag, but moving them into an ordinary category
+ * does not clear it. The flag is also set by hand and by transfer detection, so
+ * clearing it here would silently undo those — and a bulk recategorize is not
+ * evidence that a transaction stopped being a transfer.
+ */
+transactionsRouter.post(
+  "/assign-category",
+  asyncHandler(async (req, res) => {
+    const body = parse(categorizeSchema, req.body);
+    let category = null;
+    if (body.categoryId != null) {
+      category = await prisma.category.findUnique({ where: { id: body.categoryId } });
+      if (!category) throw new ApiError(404, "Category not found");
+    }
+    const where = bulkWhere(body);
+    const result = await prisma.transaction.updateMany({
+      where,
+      data: { categoryId: body.categoryId },
+    });
+
+    // Set the transfer flag where the new category is a transfer type and the
+    // row isn't flagged yet. Never the reverse — see the note above.
+    let flagged = 0;
+    if (category?.type === "transfer") {
+      const sync = await prisma.transaction.updateMany({
+        where: { AND: [where, { isTransfer: false }] },
+        data: { isTransfer: true },
+      });
+      flagged = sync.count;
+    }
+    res.json({ updated: result.count, flagged });
   }),
 );
 
@@ -222,6 +291,150 @@ transactionsRouter.delete(
   asyncHandler(async (req, res) => {
     await transactionRepo.delete(Number(req.params.id));
     res.json({ ok: true });
+  }),
+);
+
+/**
+ * Everything a deleted row needs to come back exactly as it was — including its
+ * hash, so a restored transaction is identical to the one that was removed and
+ * still collides with a re-import of the same charge the way it used to.
+ */
+const restoreRowSchema = z.object({
+  date: z.string(),
+  description: z.string(),
+  amount: z.number(),
+  balance: z.number().nullable(),
+  type: z.string(),
+  refNumber: z.string().nullable(),
+  notes: z.string().nullable(),
+  hash: z.string(),
+  isTransfer: z.boolean(),
+  cleared: z.boolean(),
+  categoryId: z.number().nullable(),
+  merchantId: z.number().nullable(),
+  accountId: z.number().nullable(),
+  importId: z.number().nullable(),
+  tagIds: z.array(z.number()),
+});
+type RestoreRow = z.infer<typeof restoreRowSchema>;
+
+function toRestoreRow(t: {
+  date: Date; description: string; amount: number; balance: number | null; type: string;
+  refNumber: string | null; notes: string | null; hash: string; isTransfer: boolean;
+  cleared: boolean; categoryId: number | null; merchantId: number | null;
+  accountId: number | null; importId: number | null; tags?: { id: number }[];
+}): RestoreRow {
+  return {
+    date: t.date.toISOString(),
+    description: t.description,
+    amount: t.amount,
+    balance: t.balance,
+    type: t.type,
+    refNumber: t.refNumber,
+    notes: t.notes,
+    hash: t.hash,
+    isTransfer: t.isTransfer,
+    cleared: t.cleared,
+    categoryId: t.categoryId,
+    merchantId: t.merchantId,
+    accountId: t.accountId,
+    importId: t.importId,
+    tagIds: (t.tags ?? []).map((g) => g.id),
+  };
+}
+
+/**
+ * Delete transactions, and hand back everything needed to undo it.
+ *
+ * Deletion is the only irreversible thing this app offers, and the reason to
+ * offer it — clearing out duplicates — is exactly the situation where being
+ * wrong is easy: two rows that look identical on screen, and only one of them
+ * should go. So the response carries the full rows back to the client, which
+ * holds them for a few seconds behind an Undo. That is real undo without a
+ * schema migration, an `archived` flag, and every query, total and report in
+ * the app learning to exclude it.
+ *
+ * Ids only, deliberately. The bulk *edit* routes accept a filter so that
+ * "select all 1,400 matching" doesn't have to send 1,400 ids; applying that to
+ * deletion would make a single request capable of emptying a ledger, and the
+ * convenience isn't worth the shape of that mistake.
+ */
+transactionsRouter.post(
+  "/bulk-delete",
+  asyncHandler(async (req, res) => {
+    const body = parse(z.object({ ids: z.array(z.number()).min(1).max(500) }), req.body);
+    const rows = await prisma.transaction.findMany({
+      where: { id: { in: body.ids } },
+      include: { tags: { select: { id: true } } },
+    });
+    await prisma.transaction.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } });
+    res.json({ deleted: rows.length, restore: rows.map(toRestoreRow) });
+  }),
+);
+
+/**
+ * Put deleted rows back. Ids are not preserved — the old ones are gone — but
+ * every field a person can see is, so the restored row is the same transaction
+ * as far as the app and its totals are concerned.
+ *
+ * Restoring something that is already there is not an error: an Undo clicked
+ * twice, or a page restored from two tabs, should end with the row present
+ * rather than with a failure. Rows that collide on hash are skipped and
+ * counted.
+ */
+transactionsRouter.post(
+  "/restore",
+  asyncHandler(async (req, res) => {
+    const body = parse(z.object({ rows: z.array(restoreRowSchema).min(1).max(500) }), req.body);
+    let restored = 0;
+    let skipped = 0;
+    for (const r of body.rows) {
+      const { tagIds, date, ...rest } = r;
+      try {
+        await prisma.transaction.create({
+          data: {
+            ...rest,
+            date: new Date(date),
+            ...(tagIds.length ? { tags: { connect: tagIds.map((id) => ({ id })) } } : {}),
+          },
+        });
+        restored++;
+      } catch (e: unknown) {
+        if ((e as { code?: string })?.code !== "P2002") throw e;
+        skipped++; // already back
+      }
+    }
+    res.json({ restored, skipped });
+  }),
+);
+
+/**
+ * Transactions that may be the same charge recorded twice.
+ *
+ * The grouping logic is in services/duplicateCore.ts, which explains why exact
+ * duplicates can't exist in the first place and why the near-match window is as
+ * narrow as it is.
+ */
+transactionsRouter.get(
+  "/duplicates",
+  asyncHandler(async (_req, res) => {
+    const { findDuplicates } = await import("../services/duplicateCore.js");
+    const txns = await prisma.transaction.findMany({
+      include: { merchant: { select: { name: true } }, account: { select: { name: true } } },
+      orderBy: { date: "desc" },
+    });
+    res.json({
+      groups: findDuplicates(txns.map((t) => ({
+        id: t.id,
+        date: t.date.toISOString().slice(0, 10),
+        description: t.description,
+        amount: t.amount,
+        merchant: t.merchant?.name ?? null,
+        account: t.account?.name ?? null,
+        hash: t.hash,
+        forcedOnImport: false,
+      }))),
+    });
   }),
 );
 

@@ -4,7 +4,25 @@ import type { AccountDTO, CategoryDTO, MerchantDTO, Paginated, TransactionDTO } 
 import { api, qs } from "../lib/api";
 import { useFetch } from "../hooks/useFetch";
 import { fmtDate, fmtSigned } from "../lib/format";
-import { Badge, Card, EmptyState, ErrorNote, Modal } from "../components/ui";
+import { Badge, Card, EmptyState, ErrorNote, Modal, RowMenu, Spinner, UndoToast } from "../components/ui";
+
+/** Mirrors services/duplicateCore.ts — see there for why the rules are these. */
+interface DuplicateRowDTO {
+  id: number;
+  date: string;
+  description: string;
+  amount: number;
+  merchant: string | null;
+  account: string | null;
+  forcedOnImport: boolean;
+}
+interface DuplicateGroupDTO {
+  reason: "imported-over-warning" | "same-amount-near-date";
+  explanation: string;
+  confidence: "exact" | "likely";
+  amount: number;
+  rows: DuplicateRowDTO[];
+}
 
 export default function Transactions() {
   const [params] = useSearchParams();
@@ -27,11 +45,21 @@ export default function Transactions() {
   // Opens automatically when a filter arrives from a URL — a chart drilling
   // into a category shouldn't leave the reason for the filtered list hidden.
   const [filtersOpen, setFiltersOpen] = useState(false);
-  // Bulk account assignment
+  // Bulk edit. `bulkField` picks which column Apply writes to; `bulkValue` is
+  // the chosen id, "none" to clear, or "" for nothing picked yet. Two fields
+  // behind one picker rather than two dropdowns side by side, because the bar
+  // has to survive a 375px screen and a third field shouldn't cost a redesign.
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [selectAllMatching, setSelectAllMatching] = useState(false);
-  const [bulkAccount, setBulkAccount] = useState("");
+  const [bulkField, setBulkField] = useState<"account" | "category">("account");
+  const [bulkValue, setBulkValue] = useState("");
   const [assigning, setAssigning] = useState(false);
+  // Rows the server just deleted, held for the length of the Undo toast. The
+  // database doesn't remember them — this is the only copy, so navigating away
+  // ends the undo window. That is the trade for not adding an `archived`
+  // column and teaching every query, total and report to exclude it.
+  const [undo, setUndo] = useState<{ message: string; rows: unknown[] } | null>(null);
+  const [showDuplicates, setShowDuplicates] = useState(false);
 
   // Keep filters in sync when navigating here from a chart click or top-bar search.
   useEffect(() => {
@@ -109,21 +137,87 @@ export default function Transactions() {
   const selectionCount = selectAllMatching ? (data?.total ?? 0) : selected.size;
 
   async function applyAssign() {
-    if (!bulkAccount) return;
+    if (!bulkValue) return;
+
+    // "Select all matching" is one click, and the next click can rewrite every
+    // row behind the current filter. Ticking 30 boxes is a decision you made 30
+    // times; this is a decision you made once, about a number you may not have
+    // read. There is no undo, and category is what every report is built from.
+    //
+    // Only this path asks. Explicitly ticked rows don't, because a confirm on
+    // the ordinary case is the kind of dialog people learn to dismiss without
+    // reading, which would cost the warning its meaning here.
+    if (selectAllMatching) {
+      const what = bulkField === "account" ? "account" : "category";
+      const to = bulkValue === "none"
+        ? (bulkField === "account" ? "unassigned" : "no category")
+        : (bulkField === "account"
+          ? accounts?.find((a) => String(a.id) === bulkValue)?.name
+          : categories?.find((c) => String(c.id) === bulkValue)?.name) ?? bulkValue;
+      const ok = window.confirm(
+        `Set the ${what} of all ${selectionCount} matching transactions to ${to}?\n\n` +
+        "This can't be undone.",
+      );
+      if (!ok) return;
+    }
+
     setAssigning(true);
-    const accountId = bulkAccount === "none" ? null : Number(bulkAccount);
+    const id = bulkValue === "none" ? null : Number(bulkValue);
+    // Whole-selection edits go as a filter, not 1,400 ids in a request body.
+    const target = selectAllMatching ? { filter: filterObject() } : { ids: [...selected] };
     try {
-      await api.post<{ updated: number }>("/api/transactions/assign-account",
-        selectAllMatching
-          ? { accountId, filter: filterObject() }
-          : { accountId, ids: [...selected] });
+      if (bulkField === "account") {
+        await api.post<{ updated: number }>("/api/transactions/assign-account", { accountId: id, ...target });
+      } else {
+        await api.post<{ updated: number; flagged: number }>(
+          "/api/transactions/assign-category", { categoryId: id, ...target });
+      }
       setSelected(new Set());
       setSelectAllMatching(false);
-      setBulkAccount("");
+      setBulkValue("");
       refresh();
     } finally {
       setAssigning(false);
     }
+  }
+
+  /**
+   * Delete rows, then hold what came back behind an Undo.
+   *
+   * The server returns the full rows it removed, so undo is a restore call
+   * rather than anything the database has to remember. That is why this is the
+   * one destructive action in the app that doesn't need a confirm for a single
+   * row: the undo *is* the safety, and it is a better one than a dialog, which
+   * people dismiss reflexively and which doesn't help at all once the thing is
+   * actually gone.
+   *
+   * Bulk still confirms. Ten rows disappearing at once is harder to recognise
+   * as a mistake from the list afterwards, and the toast names a count rather
+   * than a transaction you can check.
+   */
+  async function deleteRows(rows: TransactionDTO[], label: string) {
+    if (rows.length === 0) return;
+    if (rows.length > 1) {
+      const ok = window.confirm(`Delete ${rows.length} transactions?\n\nYou can undo this for a few seconds afterwards.`);
+      if (!ok) return;
+    }
+    const res = await api.post<{ deleted: number; restore: unknown[] }>(
+      "/api/transactions/bulk-delete", { ids: rows.map((r) => r.id) });
+    setSelected(new Set());
+    setSelectAllMatching(false);
+    setUndo({
+      message: rows.length === 1 ? `Deleted ${label}` : `Deleted ${res.deleted} transactions`,
+      rows: res.restore,
+    });
+    refresh();
+  }
+
+  async function undoDelete() {
+    if (!undo) return;
+    const rows = undo.rows;
+    setUndo(null);
+    await api.post("/api/transactions/restore", { rows });
+    refresh();
   }
 
   function toggleSort(col: "date" | "amount") {
@@ -295,6 +389,20 @@ export default function Transactions() {
             </div>
           </div>
         )}
+
+        {/* Inside the filter fold, not on the toolbar.
+            Duplicate-hunting is housekeeping you do occasionally, not a thing
+            you come to this page for — and the toolbar has already been cut
+            once for taking 45% of a phone screen before showing a single
+            transaction. Putting it here costs one tap for the people who want
+            it and nothing for everyone else. */}
+        {filtersOpen && (
+          <div className="mt-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+            <button className="btn-ghost text-xs" onClick={() => setShowDuplicates(true)}>
+              🔍 Find possible duplicates
+            </button>
+          </div>
+        )}
       </Card>
 
       {error && <ErrorNote message={error} />}
@@ -312,7 +420,7 @@ export default function Transactions() {
         </Card>
       ) : (
         <Card>
-          {/* Bulk account-assignment bar */}
+          {/* Bulk edit bar */}
           {selectionCount > 0 ? (
             <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-sm dark:bg-brand-900/20">
               <span className="font-medium">{selectionCount} selected</span>
@@ -321,26 +429,74 @@ export default function Transactions() {
                   Select all {data.total} matching
                 </button>
               )}
-              <span className="ml-auto flex items-center gap-2">
-                <span className="text-slate-500">Assign to</span>
-                <select className="input !py-1" value={bulkAccount} onChange={(e) => setBulkAccount(e.target.value)}>
-                  <option value="">Choose account…</option>
-                  {accounts?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                  <option value="none">— Unassign —</option>
+              <span className="ml-auto flex flex-wrap items-center gap-2">
+                <span className="text-slate-500">Set</span>
+                <select
+                  className="input !py-1"
+                  value={bulkField}
+                  aria-label="Field to change"
+                  // Changing the field clears the value: the ids in the two
+                  // lists are unrelated, so a leftover selection would point at
+                  // whatever account happens to share a category's id.
+                  onChange={(e) => { setBulkField(e.target.value as "account" | "category"); setBulkValue(""); }}
+                >
+                  <option value="account">Account</option>
+                  <option value="category">Category</option>
                 </select>
-                <button className="btn-primary !py-1 text-xs" disabled={!bulkAccount || assigning} onClick={applyAssign}>
-                  {assigning ? "Assigning…" : "Apply"}
+                <span className="text-slate-500">to</span>
+                {bulkField === "account" ? (
+                  <select className="input !py-1" aria-label="Account" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
+                    <option value="">Choose account…</option>
+                    {accounts?.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    <option value="none">— Unassign —</option>
+                  </select>
+                ) : (
+                  <select className="input !py-1" aria-label="Category" value={bulkValue} onChange={(e) => setBulkValue(e.target.value)}>
+                    <option value="">Choose category…</option>
+                    {categories?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    <option value="none">— Clear category —</option>
+                  </select>
+                )}
+                <button className="btn-primary !py-1 text-xs" disabled={!bulkValue || assigning} onClick={applyAssign}>
+                  {assigning ? "Applying…" : "Apply"}
                 </button>
+                {/* Delete only ever works on rows you ticked, never on
+                    "all matching" — the edit routes take a filter so a
+                    1,400-row change doesn't need 1,400 ids, but giving
+                    deletion that same shortcut makes one request able to empty
+                    a ledger. */}
+                {!selectAllMatching && (
+                  <button
+                    className="btn-ghost !py-1 text-xs text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                    onClick={() => deleteRows(
+                      (data?.items ?? []).filter((t) => selected.has(t.id)),
+                      `${selected.size} transactions`,
+                    )}
+                  >
+                    Delete
+                  </button>
+                )}
                 <button className="btn-ghost !py-1 text-xs" onClick={() => { setSelected(new Set()); setSelectAllMatching(false); }}>
                   Clear
                 </button>
               </span>
+              {/* Single edits remember merchant → category for future imports;
+                  bulk deliberately doesn't, because one careless selection
+                  would teach the importer a dozen wrong rules that then apply
+                  silently to data that doesn't exist yet. Worth one line —
+                  behaviour that differs from the obvious neighbouring case
+                  should say so rather than surprise someone later. */}
+              {bulkField === "category" && bulkValue && bulkValue !== "none" && (
+                <span className="w-full text-xs text-slate-500">
+                  Sets the category on these {selectionCount} only — no rule is saved for future imports.
+                </span>
+              )}
             </div>
           ) : (
             <div className="mb-2 text-sm text-slate-500">
               {data?.total ?? 0} transactions
               {accountFilter === "none" && (data?.total ?? 0) > 0 && (
-                <span className="ml-2 text-xs text-amber-600">— tick rows to assign them to an account</span>
+                <span className="ml-2 text-xs text-amber-600">— tick rows to set their account or category in bulk</span>
               )}
             </div>
           )}
@@ -388,7 +544,27 @@ export default function Transactions() {
                     <td className="td">{t.category && <Badge color={t.category.color}>{t.category.name}</Badge>}</td>
                     <td className={`td text-right tabular-nums ${t.amount > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>{fmtSigned(t.amount)}</td>
                     <td className="td">
-                      <button className="btn-ghost !px-2 !py-0.5 text-xs" onClick={() => setEditing(t)}>Edit</button>
+                      {/* One trigger, not two buttons. Twenty-five rows of
+                          Edit-and-Delete is a lot of chrome for things you do
+                          occasionally, and it leaves a destructive action
+                          permanently one mis-aimed tap from a routine one.
+
+                          Labelled with the row it belongs to, so a screen
+                          reader hears which transaction the menu is for rather
+                          than the twenty-fifth "Actions" on the page. */}
+                      <span className="flex justify-end">
+                        <RowMenu
+                          label={`Actions for ${t.description}, ${fmtSigned(t.amount)} on ${fmtDate(t.date)}`}
+                          actions={[
+                            { label: "Edit", onSelect: () => setEditing(t) },
+                            {
+                              label: "Delete",
+                              destructive: true,
+                              onSelect: () => deleteRows([t], `${t.description} · ${fmtSigned(t.amount)}`),
+                            },
+                          ]}
+                        />
+                      </span>
                     </td>
                   </tr>
                 ))}
@@ -417,6 +593,26 @@ export default function Transactions() {
           categories={categories}
           onClose={() => setEditing(null)}
           onSaved={() => { setEditing(null); refresh(); }}
+          onDelete={() => {
+            const t = editing;
+            setEditing(null);
+            void deleteRows([t], `${t.description} · ${fmtSigned(t.amount)}`);
+          }}
+        />
+      )}
+
+      {showDuplicates && (
+        <DuplicatesDialog
+          onClose={() => setShowDuplicates(false)}
+          onDeleted={(msg, rows) => { setUndo({ message: msg, rows }); refresh(); }}
+        />
+      )}
+
+      {undo && (
+        <UndoToast
+          message={undo.message}
+          onAction={undoDelete}
+          onDismiss={() => setUndo(null)}
         />
       )}
     </div>
@@ -603,11 +799,12 @@ function AddDialog({ categories, onClose, onSaved }: {
   );
 }
 
-function EditDialog({ txn, categories, onClose, onSaved }: {
+function EditDialog({ txn, categories, onClose, onSaved, onDelete }: {
   txn: TransactionDTO;
   categories: CategoryDTO[];
   onClose: () => void;
   onSaved: () => void;
+  onDelete: () => void;
 }) {
   const [categoryId, setCategoryId] = useState<number | "">(txn.category?.id ?? "");
   const [accountId, setAccountId] = useState<number | "">(txn.account?.id ?? "");
@@ -686,10 +883,123 @@ function EditDialog({ txn, categories, onClose, onSaved }: {
           <input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} />
           Learn: apply this category to future imports from this merchant
         </label>
-        <div className="flex justify-end gap-2 pt-2">
-          <button className="btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn-primary" onClick={save} disabled={saving}>{saving ? "Saving…" : "Save"}</button>
+        <div className="flex items-center gap-2 pt-2">
+          {/* Left, away from Save. The destructive action shares a dialog with
+              the one people came here to press, and muscle memory aims at the
+              right-hand side. */}
+          <button
+            className="btn-ghost text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+            onClick={onDelete}
+          >
+            Delete
+          </button>
+          <span className="ml-auto flex gap-2">
+            <button className="btn-ghost" onClick={onClose}>Cancel</button>
+            <button className="btn-primary" onClick={save} disabled={saving}>{saving ? "Saving…" : "Save"}</button>
+          </span>
         </div>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Possible duplicates, grouped.
+ *
+ * The reason this exists as its own view rather than a filter on the table:
+ * duplicates are only meaningful in pairs. A flat list of suspect rows makes
+ * you hold the comparison in your head and work out which of two near-identical
+ * lines is the copy. Grouped, with the reason printed above each group, the
+ * comparison is done for you and the decision is the only thing left.
+ *
+ * Nothing here deletes automatically, and there is no "remove all duplicates"
+ * button. The exact group could support one; the near-match group could not,
+ * and a single button that is safe for half its input is worse than no button.
+ */
+function DuplicatesDialog({ onClose, onDeleted }: {
+  onClose: () => void;
+  onDeleted: (message: string, rows: unknown[]) => void;
+}) {
+  const { data, loading, error, refresh } = useFetch<{ groups: DuplicateGroupDTO[] }>(
+    "/api/transactions/duplicates");
+  const [busy, setBusy] = useState<number | null>(null);
+
+  async function remove(row: DuplicateRowDTO) {
+    setBusy(row.id);
+    try {
+      const res = await api.post<{ deleted: number; restore: unknown[] }>(
+        "/api/transactions/bulk-delete", { ids: [row.id] });
+      onDeleted(`Deleted ${row.description} · ${fmtSigned(row.amount)}`, res.restore);
+      refresh();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const groups = data?.groups ?? [];
+
+  return (
+    <Modal title="Possible duplicates" onClose={onClose} wide>
+      <div className="space-y-4">
+        {loading && <Spinner />}
+        {error && <ErrorNote message={error} />}
+
+        {!loading && groups.length === 0 && (
+          <EmptyState
+            icon="✓"
+            title="No duplicates found"
+            hint="Exact duplicates can't be imported twice — the app rejects them. This looks for the two kinds that get through: rows you imported over a duplicate warning, and the same amount charged again within a few days."
+          />
+        )}
+
+        {groups.map((g, i) => (
+          <div key={i} className="rounded-surface border border-slate-200 p-3 dark:border-slate-800">
+            <div className="mb-2 flex flex-wrap items-baseline gap-2">
+              <span className="font-semibold tabular-nums">{fmtSigned(g.amount)}</span>
+              <span className={`rounded-chrome px-1.5 py-0.5 text-[12px] font-semibold ${
+                g.confidence === "exact"
+                  ? "bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-200"
+                  : "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
+              }`}>
+                {g.confidence === "exact" ? "Certain" : "Worth checking"}
+              </span>
+            </div>
+            {/* The reason, in words, above the rows it applies to. A confidence
+                chip alone tells you how sure the app is but not why, and "why"
+                is the thing you need to judge it. */}
+            <p className="mb-2 text-[13px] text-slate-600 dark:text-slate-300">{g.explanation}</p>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {g.rows.map((r) => (
+                <div key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
+                  <span className="whitespace-nowrap text-slate-500">{fmtDate(r.date)}</span>
+                  <span className="min-w-0 flex-1 truncate" title={r.description}>{r.description}</span>
+                  {r.forcedOnImport && (
+                    <span className="whitespace-nowrap rounded bg-slate-200 px-1 text-[12px] dark:bg-slate-700">
+                      imported anyway
+                    </span>
+                  )}
+                  <span className="whitespace-nowrap text-xs text-slate-500">{r.account ?? "unassigned"}</span>
+                  <button
+                    className="btn-ghost !px-2 !py-0.5 text-xs text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                    aria-label={`Delete ${r.description} on ${fmtDate(r.date)}`}
+                    disabled={busy === r.id}
+                    onClick={() => remove(r)}
+                  >
+                    {busy === r.id ? "…" : "Delete"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+
+        {groups.length > 0 && (
+          <p className="text-xs text-slate-400">
+            Deleting here can be undone for a few seconds afterwards. Nothing is removed until you
+            ask — a repeating charge with a steady amount is not a duplicate, and only you can tell
+            the difference from the two lines above.
+          </p>
+        )}
       </div>
     </Modal>
   );

@@ -14,7 +14,10 @@ requests to an in-browser router instead of `fetch`:
 
 ```
 client/src/demo/
-  store.ts     in-memory tables + the seeding pass
+  store.ts     in-memory tables + the seeding pass, saved after every change
+  persist.ts   IndexedDB snapshot: load on start, save, versioning
+  imports.ts   CSV/PDF statement import, parsed in the tab (pdf.js for PDFs)
+  backup.ts    lossless JSON export + restore (merge/replace), same format as an install
   router.ts    "METHOD /api/path" → handler
   data.ts      query helpers (what the repository layer does on the server)
   core.ts      transactions, categories, budgets, goals, settings, imports
@@ -49,10 +52,64 @@ Three deliberate choices, in order of how much they matter:
    copy of *those* is what would make the demo disagree with the product about
    the only thing it exists to demonstrate.
 
+## It remembers
+
+Changes are saved to this browser's IndexedDB after every request that can
+change data (debounced into one write, flushed when the tab is hidden), and
+loaded on the next visit — so a goal added yesterday is still there today. The
+generator only runs on the first visit and on **↺ Reset**. Nothing is sent
+anywhere; the data lives in this browser for this site.
+
+- **One whole-store snapshot**, so a save is atomic.
+- **Versioned** (`SNAPSHOT_VERSION`): a snapshot from an incompatible build is
+  ignored and the world regenerated, rather than loaded into code that no
+  longer understands it.
+- **Other tabs** pick up a newer save on their next request. Two tabs editing
+  at once is last-writer-wins for the whole store.
+- **Where storage is unavailable or a save fails** (private window, quota),
+  the banner says changes aren't being kept. The session still works in memory.
+- **Limits:** clearing site data deletes it, and a browser may evict it under
+  disk pressure (we ask for durable storage once the first save lands).
+
+## Your own data, and statements
+
+**Start with my own data** (in the demo banner, and in the import dialog)
+clears the generated world down to the default categories and rules — the
+same starting point a fresh install has. From then on it's the visitor's own
+Ikid, in their browser: the banner disappears, and reset/load-demo are refused
+so nothing can regenerate over it.
+
+Statement import works there for real. The file is read inside the tab — the
+text for a CSV, pdf.js for a PDF — and never uploaded. Parsing, categorising,
+merchant extraction and duplicate flagging are the server's own code
+(`server/src/services/importCore.ts`, lifted out of importService for this);
+only the commit is reimplemented against the in-memory tables. Merchant
+aliases are kept too, so a merge stays merged on the next statement.
+
+pdf.js (~1.4 MB worker) is fetched from the same site only when a PDF is
+dropped. It can be slow on PDFs that embed a full TrueType font — ~18 s for a
+macOS-generated test statement — so the dialog says so while it works.
+
+## Backup
+
+Browser storage is one "clear site data" away from gone, so the JSON export is
+the browser version's backup, and it's the real one: the installed app's
+lossless `ikid-export` document, built by the server's `toExportDocument` and
+restored with the same merge/replace rules as `importExport`, validated by the
+same `parseExportDocument`. A browser backup restores into an install and the
+other way round. A test checks the round trip is exact.
+
+When the browser holds the visitor's own transactions and hasn't produced a
+backup in 30 days (or ever), a strip under the top bar says so with a
+one-click download. The time of the last backup is a settings row that's kept
+out of the export file, since it describes the browser rather than the data.
+Restoring over the demo needs **replace all**; merging a backup into invented
+data is refused.
+
 ## What the demo refuses to fake
 
-Backups explain there is no database file. Statement import explains the demo
-comes pre-filled. The planner's local-AI panel explains that Ollama runs on
+The `.db` backup controls are hidden: there is no database file. Statement import refuses to mix a
+real statement into the generated demo and offers a clean start instead. The planner's local-AI panel explains that Ollama runs on
 your own machine and a web page can't reach it — while the deterministic
 scenario engine still answers, because it's pure. Never a fake success, never
 a silent failure.

@@ -22,6 +22,7 @@ const assetSchema = z.object({
   icon: z.string().max(8).optional(),
   units: z.number().positive().nullable().optional(),
   unitPrice: z.number().min(0).nullable().optional(),
+  accountType: z.enum(["401k", "rollover-ira", "roth", "hsa", "rsu", "brokerage"]).nullable().optional(),
   ratePct: z.number().min(0).max(50).nullable().optional(),
   monthlyPayment: z.number().min(0).nullable().optional(),
   notes: z.string().max(500).nullable().optional(),
@@ -51,4 +52,46 @@ netWorthRouter.get("/assets/:id/history", asyncHandler(async (req, res) => {
 netWorthRouter.delete("/assets/:id", asyncHandler(async (req, res) => {
   await deleteAsset(Number(req.params.id));
   res.json({ ok: true });
+}));
+
+// --- quarterly investment tracking ---------------------------------------
+//
+// Balances alone cannot say how an account is doing: a rise of 8,400 might be
+// 2,400 of growth on top of 6,000 you contributed. These routes record the
+// three numbers that make the difference visible.
+
+/** Every investment account with its quarters, for the Investments view. */
+netWorthRouter.get("/investments", asyncHandler(async (_req, res) => {
+  const { allAccountQuarters } = await import("../services/investmentService.js");
+  res.json(await allAccountQuarters());
+}));
+
+netWorthRouter.get("/assets/:id/quarters", asyncHandler(async (req, res) => {
+  const { accountQuarters } = await import("../services/investmentService.js");
+  res.json(await accountQuarters(Number(req.params.id)));
+}));
+
+netWorthRouter.post("/assets/:id/quarters", asyncHandler(async (req, res) => {
+  const body = parse(
+    z.object({
+      quarter: z.string().regex(/^\d{4}-Q[1-4]$/),
+      // Optional because it is derived from the previous quarter's close
+      // whenever one exists — see recordQuarter.
+      beginning: z.number().nullable().optional(),
+      contributed: z.number(),
+      closing: z.number().min(0),
+      // RSU accounts only; reported beside the balance, never inside it.
+      unvested: z.number().min(0).nullable().optional(),
+      notes: z.string().max(500).nullable().optional(),
+    }),
+    req.body,
+  );
+  const { recordQuarter } = await import("../services/investmentService.js");
+  res.json(await recordQuarter(Number(req.params.id), body));
+}));
+
+/** Balances rolled into the retirement planner's buckets. */
+netWorthRouter.get("/investments/retirement-prefill", asyncHandler(async (_req, res) => {
+  const { retirementPrefill } = await import("../services/investmentService.js");
+  res.json(await retirementPrefill());
 }));

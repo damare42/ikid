@@ -3,6 +3,8 @@
  * and generic PDF text-line extraction. No DB access — unit-testable.
  */
 
+import { today } from "./calendar.js";
+
 export interface RawRow {
   date: string; // YYYY-MM-DD
   description: string;
@@ -73,7 +75,11 @@ export function parseDate(raw: string, fallbackYear?: number): string | null {
     if (mo && y) return fmt(y, mo, +m[2]);
   }
 
+  // Free text the patterns above don't know ("October 1 2026"): the engine
+  // parses it as a local date, so it's read back in local time — a calendar
+  // day in, the same calendar day out. Not a stored date (see calendar.ts).
   const d = new Date(s);
+  // eslint-disable-next-line no-restricted-properties
   if (!isNaN(d.getTime())) return fmt(d.getFullYear(), d.getMonth() + 1, d.getDate());
   return null;
 
@@ -161,7 +167,7 @@ export function parsePdfText(text: string): RawRow[] {
 
   // Infer statement year from any 4-digit year in the document
   const yearMatch = text.match(/\b(20\d{2})\b/);
-  const fallbackYear = yearMatch ? +yearMatch[1] : new Date().getFullYear();
+  const fallbackYear = yearMatch ? +yearMatch[1] : today().getUTCFullYear();
 
   const money = /-?\(?\$?\d{1,3}(?:,\d{3})*\.\d{2}\)?/g;
   const dateHead = /^((?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?)|(?:[A-Za-z]{3}\.?\s+\d{1,2}))\s+(.*)$/;

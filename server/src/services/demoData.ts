@@ -261,6 +261,14 @@ export interface DemoAssetSnapshot {
   value: number;
 }
 
+export interface DemoQuarter {
+  /** "2026-Q1". */
+  quarter: string;
+  beginning: number;
+  contributed: number;
+  closing: number;
+}
+
 export interface DemoAsset {
   name: string;
   kind: "cash" | "investment" | "property" | "vehicle" | "other" | "mortgage" | "loan" | "credit";
@@ -268,10 +276,14 @@ export interface DemoAsset {
   icon: string;
   units: number | null;
   unitPrice: number | null;
+  /** Investment accounts: 401k | rollover-ira | roth | hsa | rsu | brokerage. */
+  accountType?: string | null;
   ratePct: number | null;
   monthlyPayment: number | null;
   notes: string | null;
   snapshots: DemoAssetSnapshot[];
+  /** Investment accounts: quarterly contribution-vs-growth history. */
+  quarters?: DemoQuarter[];
 }
 
 export interface DemoDataset {
@@ -474,6 +486,41 @@ export function generateDemoData(options: GenerateOptions = {}): DemoDataset {
       accountKey: "checking",
       isTransfer: false,
     });
+
+    // One double-charged purchase, on purpose.
+    //
+    // Real ledgers have these, and without one the "Find possible duplicates"
+    // screen is permanently empty in the demo — which is where most people meet
+    // the feature, so an empty screen reads as "this doesn't do anything"
+    // rather than "your books are clean".
+    //
+    // It is built as the case the importer genuinely cannot catch: same amount,
+    // next day, and a description the merchant worded differently. Identical
+    // rows can't exist at all — `Transaction.hash` is unique — so a
+    // demonstrable duplicate has to be one the hash legitimately misses. The
+    // two legs are worth exactly as much as each other, so the pair only moves
+    // spending by one leg, and every accounting invariant still holds.
+    if (i === 4) {
+      add({
+        date: ymd(y, m, 12),
+        label: "HOLLOWAY HARDWARE 0421",
+        amount: -128.4,
+        merchant: "Holloway Hardware",
+        category: "Shopping",
+        accountKey: "checking",
+        isTransfer: false,
+      });
+      add({
+        date: ymd(y, m, 13),
+        label: "HOLLOWAY HARDWARE #0421 POS DEBIT",
+        amount: -128.4,
+        merchant: "Holloway Hardware",
+        category: "Shopping",
+        accountKey: "checking",
+        isTransfer: false,
+        notes: "Charged twice — the till retried after a card error.",
+      });
+    }
 
     // Annual tax settling-up, every April.
     if (m === 3) {
@@ -724,7 +771,7 @@ export function generateDemoData(options: GenerateOptions = {}): DemoDataset {
     transactions,
     budgets: buildBudgets(),
     goals: buildGoals(anchorYear, anchorMonth),
-    assets: buildAssets(months, transactions, rng),
+    assets: buildAssets(months, transactions, rng, anchorYear, anchorMonth),
   };
 }
 
@@ -772,7 +819,53 @@ function buildGoals(anchorYear: number, anchorMonth: number): DemoGoal[] {
  * The two loans are real amortisation schedules against the payments that
  * appear in the transaction list.
  */
-function buildAssets(months: MonthRef[], transactions: DemoTransaction[], rng: Rng): DemoAsset[] {
+
+/**
+ * Quarterly records derived from an asset's own monthly snapshots.
+ *
+ * Derived rather than generated separately, and that matters: the quarterly
+ * view and the net-worth chart are built from the same numbers, so they cannot
+ * disagree about one account. A parallel series invented alongside would drift
+ * the first time either was tweaked, and the disagreement would look like a
+ * bug in the feature rather than in the fixture.
+ *
+ * The contribution is stated and the growth falls out of it, which is exactly
+ * the split the feature exists to show — including the quarters where the
+ * market takes more than you put in, because a demo where every quarter is up
+ * teaches people to ignore the column.
+ */
+function quartersFromSnapshots(
+  snapshots: DemoAssetSnapshot[],
+  contributedPerQuarter: number,
+  anchorYear: number,
+  /** 0-based, as getUTCMonth gives it. */
+  anchorMonth: number,
+): DemoQuarter[] {
+  const closeOf = new Map<string, number>();
+  for (const s of snapshots) {
+    const month = Number(s.date.slice(5, 7));
+    const key = `${s.date.slice(0, 4)}-Q${Math.floor((month - 1) / 3) + 1}`;
+    closeOf.set(key, s.value); // later dates overwrite, leaving the quarter's close
+  }
+
+  // Never the quarter in progress: its closing balance does not exist yet, and
+  // the app refuses to record one.
+  const current = `${anchorYear}-Q${Math.floor(anchorMonth / 3) + 1}`;
+  const keys = [...closeOf.keys()].filter((k) => k < current).sort();
+
+  const out: DemoQuarter[] = [];
+  for (let i = 1; i < keys.length; i++) {
+    out.push({
+      quarter: keys[i],
+      beginning: closeOf.get(keys[i - 1])!,
+      contributed: contributedPerQuarter,
+      closing: closeOf.get(keys[i])!,
+    });
+  }
+  return out;
+}
+
+function buildAssets(months: MonthRef[], transactions: DemoTransaction[], rng: Rng, anchorYear: number, anchorMonth: number): DemoAsset[] {
   const monthEnds = months.map((mo) => ymd(mo.year, mo.month, daysInMonth(mo.year, mo.month)));
 
   /** Last known balance of `account` on or before each month end. */
@@ -828,8 +921,11 @@ function buildAssets(months: MonthRef[], transactions: DemoTransaction[], rng: R
 
   return [
     { name: "Rainy Day Savings (demo)", kind: "cash", isLiability: false, icon: "💵", units: null, unitPrice: null, ratePct: null, monthlyPayment: null, notes: "Mirrors the savings account balance.", snapshots: snap(savings) },
-    { name: "Kestrel Broad Index Fund (demo)", kind: "investment", isLiability: false, icon: "📈", units: round2(units), unitPrice: round2(unitPrices[unitPrices.length - 1]), ratePct: null, monthlyPayment: null, notes: "Monthly contribution of $650.", snapshots: snap(fundValues) },
-    { name: "Halberd & Vine Retirement Plan (demo)", kind: "investment", isLiability: false, icon: "🏦", units: null, unitPrice: null, ratePct: null, monthlyPayment: null, notes: "Employer plan, matched to 4%.", snapshots: snap(retirement) },
+    // The contribution figures are the real ones from the generator above:
+    // the fund genuinely buys MONTHLY_INVESTMENT of units a month, so claiming
+    // anything else would make its growth column a fiction.
+    { name: "Kestrel Broad Index Fund (demo)", kind: "investment", isLiability: false, icon: "📈", units: round2(units), unitPrice: round2(unitPrices[unitPrices.length - 1]), accountType: "brokerage", ratePct: null, monthlyPayment: null, notes: "Monthly contribution of $650.", snapshots: snap(fundValues), quarters: quartersFromSnapshots(snap(fundValues), MONTHLY_INVESTMENT * 3, anchorYear, anchorMonth) },
+    { name: "Halberd & Vine Retirement Plan (demo)", kind: "investment", isLiability: false, icon: "🏦", units: null, unitPrice: null, accountType: "401k", ratePct: null, monthlyPayment: null, notes: "Employer plan, matched to 4%.", snapshots: snap(retirement), quarters: quartersFromSnapshots(snap(retirement), 1200, anchorYear, anchorMonth) },
     { name: "12 Marlowe Lane (demo)", kind: "property", isLiability: false, icon: "🏠", units: null, unitPrice: null, ratePct: null, monthlyPayment: null, notes: null, snapshots: snap(property) },
     { name: "Ferndale Estate Wagon (demo)", kind: "vehicle", isLiability: false, icon: "🚗", units: null, unitPrice: null, ratePct: null, monthlyPayment: null, notes: null, snapshots: snap(vehicle) },
     { name: "Wrenfield Mortgage (demo)", kind: "mortgage", isLiability: true, icon: "🏦", units: null, unitPrice: null, ratePct: 5.85, monthlyPayment: 1940, notes: "Amortised against the payments in Transactions.", snapshots: snap(mortgage) },
@@ -1011,6 +1107,7 @@ export interface DemoDb {
   goal: { count: DbFn; createMany: DbFn; deleteMany: DbFn };
   asset: { count: DbFn; create: DbFn; deleteMany: DbFn };
   assetSnapshot: { createMany: DbFn; deleteMany: DbFn };
+  investmentQuarter: { createMany: DbFn; deleteMany: DbFn };
   import: { count: DbFn; create: DbFn; deleteMany: DbFn };
   setting: { findMany: DbFn; upsert: DbFn; deleteMany: DbFn };
 }
@@ -1172,9 +1269,16 @@ export async function loadDemoInto(
         unitPrice: a.unitPrice,
         ratePct: a.ratePct,
         monthlyPayment: a.monthlyPayment,
+        accountType: a.accountType ?? null,
         notes: a.notes,
       },
     });
+    if (a.quarters?.length) {
+      await insertMany(
+        db.investmentQuarter,
+        a.quarters.map((q) => ({ assetId: row.id, ...q })),
+      );
+    }
     await insertMany(
       db.assetSnapshot,
       a.snapshots.map((s) => ({

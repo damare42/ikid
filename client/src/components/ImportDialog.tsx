@@ -4,6 +4,8 @@ import { api, IS_DEMO } from "../lib/api";
 import { fmtDate, fmtMoney } from "../lib/format";
 import { freshness } from "../pages/Accounts";
 import { ErrorNote, Modal, Spinner } from "./ui";
+import type { DemoStatusDTO } from "@shared/demo";
+import { useFetch } from "../hooks/useFetch";
 
 type Stage = "pick" | "parsing" | "review" | "committing" | "done";
 type ReviewRow = ParsedRow & { learn?: boolean; force?: boolean };
@@ -21,6 +23,22 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   const [accountId, setAccountId] = useState<number | "">(initialAccountId ?? "");
   const [dragOver, setDragOver] = useState(false);
   const [result, setResult] = useState<{ created: number; duplicates: number } | null>(null);
+  // Browser build only: is it showing the generated demo, or the visitor's own data?
+  const { data: demoStatus } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
+  const [startingOwn, setStartingOwn] = useState(false);
+  const [parsingPdf, setParsingPdf] = useState(false);
+
+  async function startOwn() {
+    setStartingOwn(true);
+    try {
+      await api.post("/api/demo/start-own");
+      window.location.hash = "#/";
+      window.location.reload();
+    } catch (e) {
+      setError((e as Error).message);
+      setStartingOwn(false);
+    }
+  }
 
   useEffect(() => {
     api.get<AccountDTO[]>("/api/accounts").then(setAccounts).catch(() => {});
@@ -33,6 +51,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
 
   async function handleFile(file: File) {
     setError(null);
+    setParsingPdf(/\.pdf$/i.test(file.name) || file.type === "application/pdf");
     setStage("parsing");
     const form = new FormData();
     form.append("file", file);
@@ -91,39 +110,41 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
     setRows((rs) => rs.map((r) => (r.duplicate ? { ...r, force: next } : r)));
   }
 
-  // In the hosted demo, importing is the one headline feature that genuinely
-  // cannot run — and it was the app's most prominent button, opening a dropzone
-  // that said "Drop a CSV or PDF statement here" and only objected *after* a
-  // file was chosen. For an app whose entire claim is "your data never leaves
-  // your machine", inviting a stranger to drag a real bank statement into a
-  // page on github.io and explaining afterwards is the wrong order. Refuse
-  // first, and use the space to say what the feature does when installed.
-  if (IS_DEMO) {
+  // The browser version imports for real — the file is read inside this tab
+  // and never uploaded — but never into the generated demo. A real statement
+  // mixed in with invented transactions would make every total meaningless,
+  // so on demo data the dialog explains and offers a clean start instead.
+  if (IS_DEMO && !demoStatus) {
+    return (
+      <Modal title="Import statement" onClose={onClose}>
+        <Spinner />
+      </Modal>
+    );
+  }
+  if (IS_DEMO && demoStatus?.isDemo) {
     return (
       <Modal title="Import statement" onClose={onClose}>
         <div className="space-y-3 text-sm">
+          {error && <ErrorNote message={error} />}
           <p className="text-slate-700 dark:text-slate-300">
-            <b>Not in the demo — on purpose.</b> This demo is pre-filled with two years of
-            invented transactions so every screen has something to show. Importing here would
-            mean handing a real bank statement to a web page, and asking you to do that would
-            contradict the point of the app.
+            <b>You're looking at demo data.</b> Your statement won't be mixed in with two years of
+            invented transactions. Start with your own data and import it into a clean Ikid instead.
           </p>
           <div className="rounded-surface border border-slate-200 p-3 dark:border-slate-800">
-            <div className="mb-1.5 font-semibold">What it does when you run it yourself</div>
+            <div className="mb-1.5 font-semibold">What happens to your file</div>
             <ul className="list-disc space-y-1 pl-5 text-slate-600 dark:text-slate-400">
-              <li>Drop a CSV or PDF from any bank — the columns are detected, not configured.</li>
-              <li>Duplicates are matched on date, amount, description and merchant, so
-                  re-uploading an overlapping statement is safe.</li>
-              <li>Every import is one undoable batch.</li>
-              <li>The file is parsed on your own machine and stored in a SQLite file you own.</li>
+              <li>It's read <b>inside this browser tab</b>. It isn't uploaded; there's no server
+                  to upload it to.</li>
+              <li>The transactions are saved in this browser's own storage, on this device only.</li>
+              <li>Drop a CSV or PDF from any bank. The columns are detected, not configured, and
+                  re-importing an overlapping statement skips the duplicates.</li>
             </ul>
           </div>
-          <p className="text-slate-500 dark:text-slate-400">
-            Everything else in this demo is the real application — same code, same arithmetic,
-            running entirely in this browser tab.
-          </p>
-          <div className="flex justify-end pt-1">
-            <button className="btn-primary" onClick={onClose}>Keep looking around</button>
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <button className="btn-ghost" onClick={onClose}>Keep exploring the demo</button>
+            <button className="btn-primary" onClick={startOwn} disabled={startingOwn}>
+              {startingOwn ? "Clearing…" : "Start with my own data →"}
+            </button>
           </div>
         </div>
       </Modal>
@@ -136,6 +157,11 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
 
       {stage === "pick" && (
         <div className="space-y-4">
+          {IS_DEMO && (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              🔒 Your file is read inside this browser tab and saved on this device only. Nothing is uploaded.
+            </p>
+          )}
           <div>
             <label className="label">Account (optional)</label>
             <select className="input w-full" value={accountId} onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : "")}>
@@ -188,6 +214,15 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
       )}
 
       {(stage === "parsing" || stage === "committing") && <Spinner />}
+      {stage === "parsing" && parsingPdf && IS_DEMO && (
+        // Measured: a statement with a full embedded TrueType font took ~18s
+        // in Chromium, nearly all of it pdf.js vetting the font program. A
+        // silent spinner for that long reads as a hang.
+        <p className="text-center text-sm text-slate-500 dark:text-slate-400">
+          Reading the PDF in your browser. Some statements take up to a minute; a CSV export
+          from your bank is faster if it offers one.
+        </p>
+      )}
 
       {stage === "review" && preview && (
         <div className="space-y-3">

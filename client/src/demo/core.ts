@@ -11,8 +11,11 @@ import type {
   BudgetStatusDTO, CategoryDTO, GoalDTO, Paginated, TransactionDTO, TransactionQuery,
 } from "@shared/types";
 import { computeGoal } from "@engine/goalMath.js";
+import { findDuplicates } from "@engine/duplicateCore.js";
+import { aliasKey, computeMerchantGroups } from "@engine/merchantCore.js";
+import { daysInMonth as monthDays, monthKey, monthKeyOf, today, yearMonthOf } from "@engine/calendar.js";
 import { DemoHttpError, bool, num, route, str } from "./router.js";
-import { db, find, insert, remove } from "./store.js";
+import { db, find, insert, remove, type Row } from "./store.js";
 import {
   accountDTO, allTxns, asDate, categoryDTO, isExpense, latestDate, merchantDTO,
   queryTxns, round2, sumAmount, txnDTO, ymd,
@@ -86,13 +89,90 @@ route("DELETE /api/transactions/:id", ({ params }) => {
   return { ok: true };
 });
 
-route("POST /api/transactions/assign-account", ({ body }) => {
-  const b = (body ?? {}) as { ids?: number[]; accountId?: number | null; filter?: TransactionQuery };
-  const targets = b.ids
+/**
+ * Delete, and hand back what it takes to undo it. Mirrors the server: the rows
+ * travel to the client, which holds them behind an Undo for a few seconds.
+ * Ids only — a filter here would make one request able to empty a ledger.
+ */
+route("POST /api/transactions/bulk-delete", ({ body }) => {
+  const ids = ((body ?? {}) as { ids?: number[] }).ids ?? [];
+  const rows = allTxns().filter((t) => ids.includes(t.id));
+  const restore = rows.map((t) => ({ ...t }));
+  for (const t of rows) remove("transaction", t.id);
+  return { deleted: rows.length, restore };
+});
+
+route("POST /api/transactions/restore", ({ body }) => {
+  const rows = ((body ?? {}) as { rows?: Record<string, unknown>[] }).rows ?? [];
+  let restored = 0;
+  for (const r of rows) {
+    const { id: _id, ...rest } = r;
+    insert("transaction", rest);
+    restored++;
+  }
+  return { restored, skipped: 0 };
+});
+
+/**
+ * Possible duplicates, over the same pure matcher the server uses. Worth the
+ * demo having: it is a feature people will look for, and a screen that says
+ * "not available in the demo" for something this cheap to compute would be
+ * laziness rather than honesty.
+ */
+route("GET /api/transactions/duplicates", () => ({
+  groups: findDuplicates(allTxns().map((t) => ({
+    id: t.id,
+    // ymd(), not String(t.date).slice(0,10): the demo store keeps dates as Date
+    // objects, so stringifying one gives "Wed Feb 12 2025…" and the first ten
+    // characters are a weekday. Every date comparison then quietly became NaN
+    // and the view reported no duplicates at all — the shape of bug this file
+    // exists to prevent, found by checking the demo returned what the raw
+    // dataset did.
+    date: ymd(t.date),
+    description: String(t.description),
+    amount: Number(t.amount),
+    merchant: t.merchantId ? (find("merchant", Number(t.merchantId))?.name as string ?? null) : null,
+    account: t.accountId ? (find("account", Number(t.accountId))?.name as string ?? null) : null,
+    hash: String(t.hash ?? ""),
+    forcedOnImport: false,
+  }))),
+}));
+
+/** Rows a bulk edit touches — ids when given, otherwise everything matching. */
+function bulkTargets(b: { ids?: number[]; filter?: TransactionQuery }) {
+  return b.ids
     ? allTxns().filter((t) => b.ids!.includes(t.id))
     : queryTxns({ ...(b.filter ?? {}), page: 1, pageSize: Number.MAX_SAFE_INTEGER }).items;
+}
+
+route("POST /api/transactions/assign-account", ({ body }) => {
+  const b = (body ?? {}) as { ids?: number[]; accountId?: number | null; filter?: TransactionQuery };
+  const targets = bulkTargets(b);
   for (const t of targets) t.accountId = b.accountId ?? null;
   return { updated: targets.length };
+});
+
+/**
+ * Bulk-categorize. Mirrors the server route, including the part that is easy to
+ * leave out: a transfer-type category sets isTransfer, because transfers are
+ * excluded from income and spending and a row in Transfers that is still
+ * counted as spending is double-counted in every total on the dashboard.
+ *
+ * Setting only — moving rows into an ordinary category never clears the flag,
+ * matching both the server and a single-transaction edit. No rule learning
+ * here either.
+ */
+route("POST /api/transactions/assign-category", ({ body }) => {
+  const b = (body ?? {}) as { ids?: number[]; categoryId?: number | null; filter?: TransactionQuery };
+  const targets = bulkTargets(b);
+  const categoryId = b.categoryId ?? null;
+  const category = categoryId == null ? null : find("category", categoryId);
+  let flagged = 0;
+  for (const t of targets) {
+    t.categoryId = categoryId;
+    if (category?.type === "transfer" && !t.isTransfer) { t.isTransfer = true; flagged++; }
+  }
+  return { updated: targets.length, flagged };
 });
 
 route("POST /api/transactions/recategorize", () => ({ scanned: allTxns().length, updated: 0 }));
@@ -145,19 +225,73 @@ route("PATCH /api/merchants/:id", ({ params, body }) => {
   return merchantDTO(m.id);
 });
 
+/**
+ * Merge `sourceIds` into `target` the way merchantService.mergeMerchants does:
+ * re-point transactions and existing aliases, delete the sources, and remember
+ * every name involved — so the next imported statement lands on the merged
+ * merchant instead of recreating the variant.
+ */
+function mergeInto(target: Row, sourceIds: number[], names: string[]): void {
+  const sources = new Set(sourceIds.filter((id) => id !== target.id));
+  for (const t of allTxns()) if (sources.has(t.merchantId as number)) t.merchantId = target.id;
+  for (const a of db().merchantAlias) if (sources.has(a.merchantId as number)) a.merchantId = target.id;
+  for (const id of sources) remove("merchant", id);
+  for (const alias of new Set(names.concat(String(target.name)).map(aliasKey))) {
+    const existing = db().merchantAlias.find((a) => a.alias === alias);
+    if (existing) existing.merchantId = target.id;
+    else insert("merchantAlias", { alias, merchantId: target.id });
+  }
+}
+
 route("POST /api/merchants/merge", ({ body }) => {
   const b = (body ?? {}) as { ids?: number[]; name?: string };
   const ids = b.ids ?? [];
   if (ids.length < 2) throw new DemoHttpError(400, "Pick at least two merchants to merge");
   const targetId = ids[0];
   const target = find("merchant", targetId);
-  if (target && b.name) target.name = b.name;
-  for (const t of allTxns()) if (ids.includes(t.merchantId as number)) t.merchantId = targetId;
-  for (const id of ids.slice(1)) remove("merchant", id);
+  if (!target) throw new DemoHttpError(404, "Merchant not found");
+  const names = ids.map((id) => find("merchant", id)?.name).filter(Boolean).map(String);
+  if (b.name) target.name = b.name;
+  mergeInto(target, ids, names);
   return { ok: true, targetId };
 });
 
-route("POST /api/merchants/normalize", () => ({ groups: 0, merchantsTouched: 0 }));
+/**
+ * Auto-merge, over the same pure grouping the server uses.
+ *
+ * This was a stub returning zero, so the demo's "Auto-merge" button reported
+ * success and did nothing — the drift this codebase keeps producing. The
+ * grouping is pure and the demo holds every merchant in memory, so there is
+ * nothing here the demo genuinely cannot do.
+ */
+route("POST /api/merchants/normalize", () => {
+  const counts = new Map<number, number>();
+  for (const t of allTxns()) {
+    const id = t.merchantId as number | null;
+    if (id != null) counts.set(id, (counts.get(id) ?? 0) + 1);
+  }
+  const merchants = db().merchant.map((m) => ({
+    id: m.id as number,
+    name: String(m.name),
+    transactionCount: counts.get(m.id as number) ?? 0,
+  }));
+
+  const groups = computeMerchantGroups(merchants);
+  let merchantsTouched = 0;
+  const applied: { target: string; from: string[] }[] = [];
+  for (const [target, ids] of groups) {
+    const from = merchants.filter((m) => ids.includes(m.id)).map((m) => m.name);
+    let keep = find("merchant", ids[0]);
+    const named = ids.map((id) => find("merchant", id)).find((m) => m && String(m.name) === target);
+    if (named) keep = named;
+    if (!keep) continue;
+    keep.name = target;
+    mergeInto(keep, ids, from);
+    merchantsTouched += ids.length;
+    applied.push({ target, from });
+  }
+  return { groups: applied.length, merchantsTouched, applied };
+});
 
 route("GET /api/accounts", () => {
   const totals = new Map<number, number>();
@@ -235,18 +369,18 @@ route("DELETE /api/rules/:id", ({ params }) => {
 // ---------------------------------------------------------------------------
 
 route("GET /api/budgets", ({ query }) => {
-  const now = latestDate();
-  const year = num(query, "year") ?? now.getFullYear();
-  const month = num(query, "month") ?? now.getMonth() + 1;
+  const [latestYear, latestMonth] = yearMonthOf(latestDate());
+  const year = num(query, "year") ?? latestYear;
+  const month = num(query, "month") ?? latestMonth;
   const from = `${year}-${String(month).padStart(2, "0")}-01`;
-  const daysInMonth = new Date(year, month, 0).getDate();
+  const daysInMonth = monthDays(year, month);
   const to = `${year}-${String(month).padStart(2, "0")}-${String(daysInMonth).padStart(2, "0")}`;
 
   // Pro-rate the forecast by how far through the month we are — but only when
   // this *is* the running month, otherwise a finished month would be scaled up.
-  const real = new Date();
-  const isCurrent = real.getFullYear() === year && real.getMonth() + 1 === month;
-  const daysElapsed = isCurrent ? Math.max(1, real.getDate()) : daysInMonth;
+  const real = today();
+  const isCurrent = monthKeyOf(real) === monthKey(year, month);
+  const daysElapsed = isCurrent ? Math.max(1, real.getUTCDate()) : daysInMonth;
 
   const out: BudgetStatusDTO[] = [];
   for (const b of db().budget) {
