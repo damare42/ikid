@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+**The demo has investment history, so the feature isn't empty there**
+
+The demo's two investment accounts were untagged with no quarters, so a visitor
+met an amber "a quarter has closed" nag and two empty tables — the feature
+looking broken on the one page most people ever see.
+
+They're now tagged (brokerage and 401(k)) with six quarters each, **derived
+from the same monthly snapshots the net-worth chart is built from** rather than
+generated alongside. That matters: a parallel series would drift the first time
+either was touched, and the disagreement would look like a bug in the feature
+rather than in the fixture. The contribution figures are the generator's real
+ones, so the growth column isn't fiction.
+
+Some of those quarters are down. A demo where every quarter is up teaches
+people to ignore the column that exists to show when they aren't.
+
 **RSUs: vested and unvested are tracked apart**
 
 An RSU account now records how much is **still unvested** alongside the vested

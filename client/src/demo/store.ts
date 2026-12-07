@@ -145,6 +145,7 @@ function demoDbAdapter(): DemoDb {
     goal: model("goal"),
     asset: model("asset"),
     assetSnapshot: model("assetSnapshot"),
+    investmentQuarter: model("investmentQuarter"),
     import: model("import"),
     setting: model("setting"),
   } as unknown as DemoDb;

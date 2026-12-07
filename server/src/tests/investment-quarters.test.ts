@@ -30,6 +30,22 @@ beforeEach(async () => {
   await post("/api/demo/reset");
 });
 
+/**
+ * Planner buckets, as deltas against whatever the demo profile already holds.
+ *
+ * The demo now ships two tagged investment accounts of its own, so an absolute
+ * assertion here would be measuring the fixture rather than the behaviour —
+ * and would break again the next time the fixture changes.
+ */
+async function plannerBuckets() {
+  const p = (await get("/api/networth/investments/retirement-prefill")) as {
+    available: boolean;
+    accounts: unknown[];
+    balances: { trad: number; roth: number; rothBasis: number; brokerage: number; hsa: number };
+  };
+  return p;
+}
+
 async function newAccount(accountType: string | null = "401k") {
   const a = (await post("/api/networth/assets", {
     name: "Test 401k", kind: "investment", accountType, value: 0,
@@ -129,31 +145,32 @@ describe("net worth stays in step", () => {
 
 describe("feeding the retirement planner", () => {
   it("rolls tagged accounts into the planner's buckets", async () => {
+    const before = await plannerBuckets();
+
     const trad = await newAccount("401k");
     const roth = await newAccount("roth");
     await post(`/api/networth/assets/${trad}/quarters`, { quarter: "2025-Q1", beginning: 0, contributed: 100_000, closing: 120_000 });
     await post(`/api/networth/assets/${roth}/quarters`, { quarter: "2025-Q1", beginning: 0, contributed: 40_000, closing: 55_000 });
 
-    const p = (await get("/api/networth/investments/retirement-prefill")) as {
-      available: boolean;
-      balances: { trad: number; roth: number; rothBasis: number };
-    };
-    expect(p.available).toBe(true);
-    expect(p.balances.trad).toBe(120_000);
-    expect(p.balances.roth).toBe(55_000);
+    const after = await plannerBuckets();
+    expect(after.available).toBe(true);
+    expect(after.balances.trad - before.balances.trad).toBeCloseTo(120_000, 2);
+    expect(after.balances.roth - before.balances.roth).toBeCloseTo(55_000, 2);
     // Basis is contributions, not the balance: the bridge spends basis before
     // 59½ and cannot touch the earnings.
-    expect(p.balances.rothBasis).toBe(40_000);
+    expect(after.balances.rothBasis - before.balances.rothBasis).toBeCloseTo(40_000, 2);
   });
 
   it("ignores untagged investments rather than guessing a tax treatment", async () => {
+    const before = await plannerBuckets();
     const untagged = await newAccount(null);
     await post(`/api/networth/assets/${untagged}/quarters`, { quarter: "2025-Q1", beginning: 0, contributed: 9_000, closing: 9_000 });
-    const p = (await get("/api/networth/investments/retirement-prefill")) as {
-      available: boolean; accounts: unknown[];
-    };
-    expect(p.accounts).toHaveLength(0);
-    expect(p.available).toBe(false);
+
+    const after = await plannerBuckets();
+    // Nothing moved, and no new account appeared in the list.
+    expect(after.accounts).toHaveLength(before.accounts.length);
+    expect(after.balances.brokerage).toBeCloseTo(before.balances.brokerage, 2);
+    expect(after.balances.trad).toBeCloseTo(before.balances.trad, 2);
   });
 });
 
@@ -197,14 +214,15 @@ describe("unvested shares stay out of the totals", () => {
   });
 
   it("the retirement planner never sees it", async () => {
+    const before = await plannerBuckets();
     const id = await newAccount("rsu");
     await post(`/api/networth/assets/${id}/quarters`, {
       quarter: "2025-Q1", beginning: 0, contributed: 0, closing: 20_000, unvested: 80_000,
     });
-    const p = (await get("/api/networth/investments/retirement-prefill")) as {
-      balances: { brokerage: number };
-    };
-    expect(p.balances.brokerage).toBe(20_000);
+    const after = await plannerBuckets();
+    // The vested 20,000 arrives; the 80,000 promise does not. Folded in, this
+    // delta would read 100,000.
+    expect(after.balances.brokerage - before.balances.brokerage).toBeCloseTo(20_000, 2);
   });
 
   it("reports it alongside, so it isn't simply lost", async () => {
