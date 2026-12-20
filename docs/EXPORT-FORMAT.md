@@ -19,7 +19,7 @@ JSON, indented, and meant to be opened in a text editor.
   "version": 1,
   "exportedAt": "2026-08-17T19:40:00.000Z",
   "appVersion": "0.6.0",
-  "profile": "eked1",
+  "profile": "ikid1",
   "counts": { "transactions": 1211, "accounts": 4, "assets": 6, "...": 0 },
   "data": {
     "accounts":    [{ "name": "Chase", "type": "credit", "currency": "USD" }],

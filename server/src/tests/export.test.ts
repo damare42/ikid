@@ -60,12 +60,12 @@ function fixture(): RawSnapshot {
 }
 
 describe("toExportDocument", () => {
-  const doc = toExportDocument(fixture(), { profile: "eked1", appVersion: "0.6.0", now: d("2026-08-01") });
+  const doc = toExportDocument(fixture(), { profile: "ikid1", appVersion: "0.6.0", now: d("2026-08-01") });
 
   it("stamps a recognisable, versioned envelope", () => {
     expect(doc.format).toBe(EXPORT_FORMAT);
     expect(doc.version).toBe(EXPORT_VERSION);
-    expect(doc.profile).toBe("eked1");
+    expect(doc.profile).toBe("ikid1");
     expect(doc.appVersion).toBe("0.6.0");
     expect(doc.exportedAt).toMatch(/^2026-08-01T/);
   });

@@ -33,7 +33,7 @@ Other verified facts:
 ## 0. Before you merge — verify locally (10 min) ✅ done
 
 ```bash
-cd ~/Projects/Menged
+cd ~/Projects/ikid
 git checkout redesign
 npm ci
 npm test --workspace server     # expect: 207 passing
