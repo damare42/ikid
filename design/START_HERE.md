@@ -1,6 +1,6 @@
-# START HERE — Ikid redesign implementation
+# START HERE — ikid redesign implementation
 
-You are picking up a completed design package and implementing it in the Ikid codebase.
+You are picking up a completed design package and implementing it in the ikid codebase.
 
 ## Read in this order
 
@@ -19,12 +19,12 @@ You are picking up a completed design package and implementing it in the Ikid co
 | `README.md` | The specification — read first |
 | `tokens.json` | Design tokens, light + dark, machine-readable |
 | `github.md` | Repo, branch, subtree, screen → source-file map |
-| `Ikid App.dc.html` | **The primary artifact.** Desktop app: 13 screens, import flow (5 stages incl. column mapping), dark mode, loading/empty/error/partial states, tablet breakpoint |
-| `Ikid Mobile.dc.html` | Mobile app: 4 tabs, the same 3 states per tab, dark mode |
-| `Ikid Landing.dc.html` | Marketing landing + sign-in / sign-up |
+| `ikid App.dc.html` | **The primary artifact.** Desktop app: 13 screens, import flow (5 stages incl. column mapping), dark mode, loading/empty/error/partial states, tablet breakpoint |
+| `ikid Mobile.dc.html` | Mobile app: 4 tabs, the same 3 states per tab, dark mode |
+| `ikid Landing.dc.html` | Marketing landing + sign-in / sign-up |
 | `Dashboard Redesign.dc.html` | The two dashboard directions explored before this one (`1a`, `1b`) |
-| `Ikid Design Analysis.dc.html` | Audit of the original UI and why this direction was chosen |
-| `Ikid Nav Options.dc.html`, `Ikid Logo Options.dc.html`, `Ikid Mobile Options.dc.html` | Rejected alternatives — context for *why*, not things to build |
+| `ikid Design Analysis.dc.html` | Audit of the original UI and why this direction was chosen |
+| `ikid Nav Options.dc.html`, `ikid Logo Options.dc.html`, `ikid Mobile Options.dc.html` | Rejected alternatives — context for *why*, not things to build |
 | `styles.css` | The Modernist design system stylesheet — the token source |
 | `_ds/modernist-.../` | The design system as the prototypes load it (stylesheet, bundle, its own readme) |
 | `support.js`, `ios-frame.jsx` | Runtime the prototype HTML needs to render. **Not** app code — do not port |
@@ -35,12 +35,12 @@ They are plain HTML with relative asset paths. Serve the folder, don't open via 
 
 ```
 cd design_handoff_ikid_redesign && python3 -m http.server 8000
-# then http://localhost:8000/Ikid%20App.dc.html
+# then http://localhost:8000/ikid%20App.dc.html
 ```
 
-In `Ikid App.dc.html`, the dashed bar at the top switches **Prototype states**
+In `ikid App.dc.html`, the dashed bar at the top switches **Prototype states**
 (Data / Loading / Empty / Error / Partial) and **Frame** (Desktop / Tablet 900). Use it to see every
-state without editing anything. `Ikid Mobile.dc.html` has the same switch beside the first phone.
+state without editing anything. `ikid Mobile.dc.html` has the same switch beside the first phone.
 
 ## Rules for the implementation
 

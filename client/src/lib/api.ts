@@ -1,4 +1,4 @@
-/** Tiny typed fetch wrapper for the Ikid API. */
+/** Tiny typed fetch wrapper for the ikid API. */
 
 export class ApiRequestError extends Error {
   constructor(

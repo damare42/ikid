@@ -899,7 +899,7 @@
     </div>
     <div style="margin:0 0 18px; display:flex; flex-direction:column; gap:18px;">
       <div style="display:flex; flex-direction:column; align-items:flex-end; gap:7px;"><span class="kick">You asked</span><div class="bubble" style="background:var(--color-accent-100); color:var(--color-accent-800); font-family:var(--font-heading); font-weight:600;">Buy a house for $450k with 20% down</div></div>
-      <div style="display:flex; flex-direction:column; align-items:flex-start; gap:7px;"><span class="kick">Ikid · scenario engine</span><div class="bubble" style="background:var(--color-surface); color:var(--color-text);">
+      <div style="display:flex; flex-direction:column; align-items:flex-start; gap:7px;"><span class="kick">ikid · scenario engine</span><div class="bubble" style="background:var(--color-surface); color:var(--color-text);">
         <div style="font-family:var(--font-heading); font-weight:800; margin-bottom:8px;">House purchase — $450,000</div>
         <div style="color:var(--color-neutral-700);">Upfront cash needed: <b style="color:var(--color-text);">$99,000</b> (20% down + ~$9k closing). At today's savings of $3,060/mo you'd reach it in <b style="color:var(--color-text);">~28 months</b>. The $360k mortgage at 6.5% is about <b style="color:var(--color-text);">$2,275/mo</b> — pushing fixed costs to 61% of take-home.</div>
         <svg viewBox="0 0 460 150" style="width:100%; height:150px; margin-top:14px; display:block;">
@@ -1483,7 +1483,7 @@
       <div style="border-left:2px solid var(--color-accent); padding-left:18px;">
         <div class="kick" style="color:var(--color-accent);">Unrecognised format · UNKNOWN_HEADERS</div>
         <div class="big" style="font-size:16px; margin:8px 0 6px;">We don't know this bank's export yet.</div>
-        <div style="font-size:13px; line-height:1.55; color:var(--color-neutral-700); max-width:64ch;">Tell us which column is which — once. Ikid remembers the layout by its header row, so every future export from this bank skips this step.</div>
+        <div style="font-size:13px; line-height:1.55; color:var(--color-neutral-700); max-width:64ch;">Tell us which column is which — once. ikid remembers the layout by its header row, so every future export from this bank skips this step.</div>
       </div>
       <div style="display:flex; flex-wrap:wrap; align-items:center; gap:16px; font-size:13px; padding-bottom:12px; border-bottom:1px solid var(--color-neutral-300);">
         <span class="big" style="font-size:14px;">wisebank-export.csv</span>
@@ -1492,7 +1492,7 @@
       </div>
 
       <div style="max-height:38vh; overflow:auto; display:grid; grid-template-columns:150px minmax(0,1fr) minmax(0,1fr); gap:14px 24px; align-items:end;">
-        <div class="kick">Ikid field</div>
+        <div class="kick">ikid field</div>
         <div class="kick">Column in your file</div>
         <div class="kick">First row reads</div>
 
@@ -1729,7 +1729,7 @@ class Component extends DCLogic {
       transactions:["0 transactions on file","No transactions yet.","Import a bank statement, or add a transaction by hand. Categories learn from your first few corrections and apply themselves after that.","↑ Import a statement","＋ Add one manually","Chase, Ally and Amex exports are recognised automatically"],
       accounts:["No accounts","No accounts set up.","An account is created when you import a statement, or you can add one now and import into it later. Each one remembers where its last import left off.","＋ Add account","↑ Import a statement","Re-importing an overlapping statement is safe — duplicates are detected"],
       budgets:["0 of 9 categories budgeted","No budgets set.","Put a monthly limit on any category and this page tracks spend against it, with a forecast that flags an overrun before the month ends.","＋ Set a budget","Suggest limits from history","Suggestions use your last three months of spending"],
-      goals:["No goals","No savings goals yet.","A goal is a target amount and, optionally, a deadline. Ikid projects the balance at your current contribution and tells you what the deadline actually needs.","＋ New goal","Use my savings rate","Emergency fund, house deposit, a trip — start with one"],
+      goals:["No goals","No savings goals yet.","A goal is a target amount and, optionally, a deadline. ikid projects the balance at your current contribution and tells you what the deadline actually needs.","＋ New goal","Use my savings rate","Emergency fund, house deposit, a trip — start with one"],
       networth:["Nothing recorded","No assets or liabilities yet.","Add what you own and what you owe to see net worth over time. Balances from imported accounts are counted automatically.","＋ Add asset","＋ Add liability","Update balances monthly for a trend worth reading"],
       analytics:["Not enough history","Analytics needs two months.","Trends, category breakdowns and recurring payments appear once at least two full months of transactions are on file.","↑ Import more statements","Go to Transactions","0 of 2 months of history on file"],
       reports:["Nothing to report on","No reports yet.","Reports are generated from a complete month of transactions. Import a statement and the first month becomes available.","↑ Import a statement","What's in a report?","Monthly and year-to-date PDFs, generated locally"],
@@ -1737,7 +1737,7 @@ class Component extends DCLogic {
     const R = {
       dashboard:["Error · DB_READ","This month wouldn't load.","The database answered, but the monthly rollup query failed. Your transactions are intact and nothing was written.","sqlite: no such column: txn.cleared_at — in rollup_month (schema v3, expected v4)"],
       transactions:["Error · QUERY_TIMEOUT","The transaction query timed out.","The filtered query ran past 15 seconds. Narrowing the date range or clearing one filter usually resolves it.","timeout after 15000ms · filters: category=All, account=All, range=2019-01-01…2026-08-12 (1,284 rows scanned)"],
-      accounts:["Error · DB_LOCKED","Accounts are locked.","Another Ikid window is writing to the database. Close it, then try again — no changes are lost.","sqlite: database is locked (SQLITE_BUSY) · lock held by pid 4821 since 14:02:11"],
+      accounts:["Error · DB_LOCKED","Accounts are locked.","Another ikid window is writing to the database. Close it, then try again — no changes are lost.","sqlite: database is locked (SQLITE_BUSY) · lock held by pid 4821 since 14:02:11"],
       budgets:["Error · DB_READ","Budgets wouldn't load.","Budget limits couldn't be read from the local database. Transactions and goals are unaffected.","sqlite: malformed row in budget_limits at rowid 61 — limit_cents is NULL (NOT NULL constraint)"],
       goals:["Error · IO_ERROR","Goals wouldn't load.","The goals table couldn't be read from disk. Retrying is safe; if it repeats, run Settings → Database → Verify.","sqlite: disk I/O error reading page 412 of goals.db"],
       networth:["Error · CALC_FAILED","Net worth couldn't be calculated.","One liability ends before it starts, so the trend can't be built. Correct that entry and the chart returns.","invalid range on liability #7 'Auto loan' — ends 2021-04 before starts 2023-09"],

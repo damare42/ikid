@@ -30,7 +30,7 @@ export default function Goals() {
       {loading && !goals ? (
         <Spinner />
       ) : !goals || goals.length === 0 ? (
-        <Card><EmptyState icon="🏁" title="No goals yet" hint="Add a savings goal — Ikid projects your completion date and required monthly contribution." /></Card>
+        <Card><EmptyState icon="🏁" title="No goals yet" hint="Add a savings goal — ikid projects your completion date and required monthly contribution." /></Card>
       ) : (
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           {goals.map((g) => (

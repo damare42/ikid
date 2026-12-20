@@ -373,7 +373,7 @@ class Component extends DCLogic {
       dash:["No data yet","Nothing to summarise yet.","Import a statement on the desktop app, or add a transaction here — this fills in as soon as there's something to count.","＋ Add a transaction","Show me a sample month","Your data stays on this device"],
       tx:["0 transactions","No activity yet.","Imported and hand-entered transactions both land here. Categories learn from your first few corrections.","＋ Add a transaction","Import on desktop","Search and filters appear once there are rows"],
       bud:["No budgets set","Nothing budgeted yet.","Put a monthly limit on a category and this screen tracks spend against it, with a forecast before the month ends.","＋ Set a budget","Suggest limits from history","Suggestions use your last three months"],
-      goal:["No goals","No savings goals yet.","A goal is a target amount and, optionally, a deadline. Ikid projects the balance at your current contribution.","＋ New goal","Use my savings rate","Emergency fund, a deposit, a trip — start with one"],
+      goal:["No goals","No savings goals yet.","A goal is a target amount and, optionally, a deadline. ikid projects the balance at your current contribution.","＋ New goal","Use my savings rate","Emergency fund, a deposit, a trip — start with one"],
     }[m] || [];
     const R = {
       dash:["Error · DB_READ","This month wouldn't load.","The monthly rollup query failed. Your transactions are intact and nothing was written.","sqlite: no such column: txn.cleared_at — rollup_month (schema v3, expected v4)"],

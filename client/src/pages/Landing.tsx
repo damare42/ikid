@@ -259,9 +259,9 @@ const CARDS = [
 ];
 
 const FAQS = [
-  ["Is my data really private?", "Yes — architecturally. Ikid is a local app: your transactions live in a SQLite file on your own disk, the API only listens on your machine, and there are zero calls to any external service. Delete the folder and every trace is gone."],
+  ["Is my data really private?", "Yes — architecturally. ikid is a local app: your transactions live in a SQLite file on your own disk, the API only listens on your machine, and there are zero calls to any external service. Delete the folder and every trace is gone."],
   ["Does it connect to my bank?", "No, by design. You export a CSV or PDF statement from your bank's website and drop it in. That means no credentials shared with anyone, ever — and it works with any bank in the world."],
-  ["What does the AI see?", "The optional planner AI runs via Ollama on your own computer. It receives only summary averages (income, spending, savings) as context, and every calculation comes from Ikid's deterministic engine, not the model."],
+  ["What does the AI see?", "The optional planner AI runs via Ollama on your own computer. It receives only summary averages (income, spending, savings) as context, and every calculation comes from ikid's deterministic engine, not the model."],
   ["How much does it cost?", "Nothing. It's your software running on your hardware — no subscription, no ads, no premium tier."],
 ];
 
@@ -302,7 +302,7 @@ export default function Landing() {
               Know where every dollar goes — <span className="text-brand-600">without sending it anywhere.</span>
             </h1>
             <p className="mt-4 max-w-md text-lg text-slate-500 dark:text-slate-400" style={{ animation: "rise .6s ease both .25s" }}>
-              Ikid (Amharic for <em>"plan"</em>) turns bank statements into budgets, goals, and
+              ikid (Amharic for <em>"plan"</em>) turns bank statements into budgets, goals, and
               what-if plans. Everything stays on your computer.
             </p>
             <div className="mt-6 flex flex-wrap gap-3" style={{ animation: "rise .6s ease both .4s" }}>
@@ -363,7 +363,7 @@ export default function Landing() {
             <h2 className="text-center font-display text-3xl font-extrabold md:text-4xl">How it works</h2>
           </Reveal>
           <Deep kicker="01 · Import" title="Drop a statement, get clean data"
-            body="Export a statement from your bank's site and drag it in. Ikid detects the columns, hashes out duplicates, categorizes with keyword rules, and learns from every correction you make. Credit-card payments are recognized as transfers so they never count twice."
+            body="Export a statement from your bank's site and drag it in. ikid detects the columns, hashes out duplicates, categorizes with keyword rules, and learns from every correction you make. Credit-card payments are recognized as transfers so they never count twice."
             mock={<ImportMock />} />
           <Deep flip kicker="02 · Understand" title="Every chart drills to the penny"
             body="Monthly trends, merchant leaderboards, spending heatmaps, and a Ramit Sethi-style Conscious Spending Plan. Nothing is a dead end — click any bar, slice, or row and land on the exact transactions behind it."

@@ -105,7 +105,7 @@ export async function previewPdf(
   if (raw.length === 0) {
     throw new ApiError(
       400,
-      "No transactions found in this PDF. Ikid looks for lines like 'MM/DD DESCRIPTION $AMOUNT'. Try the CSV export from your bank instead.",
+      "No transactions found in this PDF. ikid looks for lines like 'MM/DD DESCRIPTION $AMOUNT'. Try the CSV export from your bank instead.",
     );
   }
   const rows = await toPreviewRows(raw, accountId);

@@ -1,5 +1,5 @@
 /** @type {import('tailwindcss').Config} */
-// Ikid "Modernist" redesign theme. See design/tokens.json for the source.
+// ikid "Modernist" redesign theme. See design/tokens.json for the source.
 // Strategy: remap the two palettes the app already uses everywhere —
 //   `brand` -> the brick-red accent, `slate` -> warm neutrals —
 // so existing `bg-slate-*`, `text-slate-*`, `bg-brand-600`, etc. adopt the new

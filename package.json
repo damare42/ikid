@@ -6,7 +6,7 @@
   "engines": {
     "node": ">=20"
   },
-  "description": "Ikid \u2014 local-first personal finance dashboard. Your money never leaves your machine.",
+  "description": "ikid \u2014 local-first personal finance dashboard. Your money never leaves your machine.",
   "workspaces": [
     "server",
     "client"

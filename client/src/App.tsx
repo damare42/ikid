@@ -305,7 +305,7 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
           <div className="border-t border-slate-100 py-1 dark:border-slate-800">
             <button className={itemCls} onClick={() => go("/settings")}><span>⚙️</span> Settings</button>
             {auth?.isAdmin && <button className={itemCls} onClick={() => go("/admin")}><span>🛡️</span> Admin</button>}
-            <a className={itemCls} href="#/welcome" onClick={() => setOpen(false)}><span>ℹ️</span> About Ikid</a>
+            <a className={itemCls} href="#/welcome" onClick={() => setOpen(false)}><span>ℹ️</span> About ikid</a>
             {auth?.enabled && (
               <button className={`${itemCls} hover:!text-brand-700`} onClick={signOut}><span>🚪</span> Sign out</button>
             )}

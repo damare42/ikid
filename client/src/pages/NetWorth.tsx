@@ -66,7 +66,7 @@ export default function NetWorth() {
           <EmptyState
             icon="💎"
             title="Track what you own and what you owe"
-            hint="Add your accounts, investments, property, and loans. Update values whenever you like — Ikid keeps the history and charts your net worth over time."
+            hint="Add your accounts, investments, property, and loans. Update values whenever you like — ikid keeps the history and charts your net worth over time."
           />
         </Card>
       ) : (
@@ -402,7 +402,7 @@ function AssetForm({ asset, side, onClose, onSaved }: {
               <input type="number" step="any" className="input w-full" value={monthlyPayment} onChange={(e) => setMonthlyPayment(e.target.value)} placeholder="2022" />
             </div>
             <div className="col-span-2 text-xs text-slate-400">
-              With rate + payment, Ikid shows the projected payoff date and remaining interest.
+              With rate + payment, ikid shows the projected payoff date and remaining interest.
             </div>
           </div>
         )}

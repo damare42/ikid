@@ -1,8 +1,8 @@
-# Handoff: Ikid — full UI redesign onto Modernist
+# Handoff: ikid — full UI redesign onto Modernist
 
 ## Overview
 
-Ikid is a local-first personal finance app (SQLite on the user's machine, no cloud). This package
+ikid is a local-first personal finance app (SQLite on the user's machine, no cloud). This package
 redesigns the entire product onto the **Modernist** design system: flat, near-mono red on a warm
 light ground, everything set in Archivo, **zero corner radius on structure**, 1–2px rules instead of
 cards-and-shadows, flush-left alignment throughout.
@@ -17,11 +17,11 @@ Source repo this was designed against: `damare42/ikid`, branch `main`, subtree `
 
 The files in this bundle are **design references created in HTML** — prototypes that show intended
 look, copy and behavior. They are **not production code to copy**. The task is to recreate them in
-the Ikid codebase's existing environment (React + the app's current component/styling layer),
+the ikid codebase's existing environment (React + the app's current component/styling layer),
 following its established patterns. Where a prototype uses a hand-rolled element that the codebase
 already has a component for, use the codebase's component and restyle it with the tokens below.
 
-Two prototype-only affordances exist in `Ikid App.dc.html` and must **not** be built:
+Two prototype-only affordances exist in `ikid App.dc.html` and must **not** be built:
 
 1. The dashed **"Prototype states / Frame"** bar at the very top — a reviewer switch for data state
    and viewport width.
@@ -174,7 +174,7 @@ As drawn above.
   the table's display, and drop the least important columns (Account, Note) first.
 
 ### ≤ 700px
-Use the existing mobile design (`Ikid Mobile.dc.html`) — bottom tab bar, single column, not a
+Use the existing mobile design (`ikid Mobile.dc.html`) — bottom tab bar, single column, not a
 squeezed desktop. The 701px boundary is where the desktop layout stops being viable.
 
 ---
@@ -222,7 +222,7 @@ Copy is **final** — implement verbatim:
 | Transactions | 0 transactions on file | No transactions yet. | Import a bank statement, or add a transaction by hand. Categories learn from your first few corrections and apply themselves after that. | ↑ Import a statement | ＋ Add one manually | Chase, Ally and Amex exports are recognised automatically |
 | Accounts | No accounts | No accounts set up. | An account is created when you import a statement, or you can add one now and import into it later. Each one remembers where its last import left off. | ＋ Add account | ↑ Import a statement | Re-importing an overlapping statement is safe — duplicates are detected |
 | Budgets | 0 of 9 categories budgeted | No budgets set. | Put a monthly limit on any category and this page tracks spend against it, with a forecast that flags an overrun before the month ends. | ＋ Set a budget | Suggest limits from history | Suggestions use your last three months of spending |
-| Goals | No goals | No savings goals yet. | A goal is a target amount and, optionally, a deadline. Ikid projects the balance at your current contribution and tells you what the deadline actually needs. | ＋ New goal | Use my savings rate | Emergency fund, house deposit, a trip — start with one |
+| Goals | No goals | No savings goals yet. | A goal is a target amount and, optionally, a deadline. ikid projects the balance at your current contribution and tells you what the deadline actually needs. | ＋ New goal | Use my savings rate | Emergency fund, house deposit, a trip — start with one |
 | Net Worth | Nothing recorded | No assets or liabilities yet. | Add what you own and what you owe to see net worth over time. Balances from imported accounts are counted automatically. | ＋ Add asset | ＋ Add liability | Update balances monthly for a trend worth reading |
 | Analytics | Not enough history | Analytics needs two months. | Trends, category breakdowns and recurring payments appear once at least two full months of transactions are on file. | ↑ Import more statements | Go to Transactions | 0 of 2 months of history on file |
 | Reports | Nothing to report on | No reports yet. | Reports are generated from a complete month of transactions. Import a statement and the first month becomes available. | ↑ Import a statement | What's in a report? | Monthly and year-to-date PDFs, generated locally |
@@ -247,7 +247,7 @@ and body.
 | --- | --- | --- | --- | --- |
 | Dashboard | DB_READ | This month wouldn't load. | The database answered, but the monthly rollup query failed. Your transactions are intact and nothing was written. | `sqlite: no such column: txn.cleared_at — in rollup_month (schema v3, expected v4)` |
 | Transactions | QUERY_TIMEOUT | The transaction query timed out. | The filtered query ran past 15 seconds. Narrowing the date range or clearing one filter usually resolves it. | `timeout after 15000ms · filters: … (1,284 rows scanned)` |
-| Accounts | DB_LOCKED | Accounts are locked. | Another Ikid window is writing to the database. Close it, then try again — no changes are lost. | `sqlite: database is locked (SQLITE_BUSY) · lock held by pid 4821` |
+| Accounts | DB_LOCKED | Accounts are locked. | Another ikid window is writing to the database. Close it, then try again — no changes are lost. | `sqlite: database is locked (SQLITE_BUSY) · lock held by pid 4821` |
 | Budgets | DB_READ | Budgets wouldn't load. | Budget limits couldn't be read from the local database. Transactions and goals are unaffected. | `sqlite: malformed row in budget_limits at rowid 61` |
 | Goals | IO_ERROR | Goals wouldn't load. | The goals table couldn't be read from disk. Retrying is safe; if it repeats, run Settings → Database → Verify. | `sqlite: disk I/O error reading page 412 of goals.db` |
 | Net Worth | CALC_FAILED | Net worth couldn't be calculated. | One liability ends before it starts, so the trend can't be built. Correct that entry and the chart returns. | `invalid range on liability #7 'Auto loan'` |
@@ -331,12 +331,12 @@ action row stay on screen on a short laptop viewport. Every dialog in the flow c
 `max-height:90vh` cap. Structure top to bottom:
 
 1. The same 2px accent left-rule block: `Unrecognised format · UNKNOWN_HEADERS` /
-   *"We don't know this bank's export yet."* / body explaining it is a one-time step because Ikid keys
+   *"We don't know this bank's export yet."* / body explaining it is a one-time step because ikid keys
    the layout to the header row.
 2. File summary line: `wisebank-export.csv · 7 columns · 132 rows · semicolon-delimited`, plus a live
    tag — `.tag-accent` **"1 required field missing"** → `.tag-outline` **"4 of 5 fields matched"**.
 3. The mapping grid: `150px minmax(0,1fr) minmax(0,1fr)`, `gap:14px 24px`, column headers as
-   `.kick` — **Ikid field / Column in your file / First row reads**. One row per field:
+   `.kick` — **ikid field / Column in your file / First row reads**. One row per field:
    Date\*, Description\*, Amount\* (required, accent asterisk, 700-weight label), then Merchant and
    Balance (neutral-700 label). Each row is a `.input` select of the file's actual column names and a
    **live preview of that column's first value** — the preview is what tells the user they picked
@@ -524,7 +524,7 @@ category series, recurring-payment detection, report metadata.
 - **Font**: Archivo (400/600/700/800) — self-host or use the codebase's existing loader.
 - **Logo**: inline SVG — a dotted accent arc from an ink dot to an accent dot, over `ıkıd` set in
   Archivo 800 at `letter-spacing:-3`. Full markup is in the rail and `.tabnav` blocks of
-  `Ikid App.dc.html`. Also drawn animated in the splash (route draws in, then becomes dotted).
+  `ikid App.dc.html`. Also drawn animated in the splash (route draws in, then becomes dotted).
 - **Icons**: Lucide.
 - No raster images in the app; the landing page uses one grayscale photograph via the design system's
   `.grayscale` wrapper.
@@ -536,16 +536,16 @@ tokens). Then:
 
 | File | What it is |
 | --- | --- |
-| `Ikid App.dc.html` | The desktop app — all 13 screens, import dialog, dark mode, the three data states and the tablet breakpoint |
-| `Ikid Mobile.dc.html` | Mobile app pass (bottom tab bar) — the ≤700px target |
-| `Ikid Landing.dc.html` | Marketing landing + sign-in / sign-up |
+| `ikid App.dc.html` | The desktop app — all 13 screens, import dialog, dark mode, the three data states and the tablet breakpoint |
+| `ikid Mobile.dc.html` | Mobile app pass (bottom tab bar) — the ≤700px target |
+| `ikid Landing.dc.html` | Marketing landing + sign-in / sign-up |
 | `Dashboard Redesign.dc.html` | The two dashboard direction explorations (1a, 1b) that led here |
-| `Ikid Design Analysis.dc.html` | Audit of the original UI and the rationale for this direction |
+| `ikid Design Analysis.dc.html` | Audit of the original UI and the rationale for this direction |
 | `styles.css` | The Modernist design system stylesheet — the token source of truth |
 | `_ds/modernist-…/` | The design system as the prototypes load it (stylesheet, bundle, manifest, its own readme) |
 | `support.js`, `ios-frame.jsx` | Prototype runtime only — needed to render the HTML, never ported into the app |
 | `github.md` | Repo, branch, subtree and the screen → source-file map |
-| `Ikid Nav Options.dc.html`, `Ikid Logo Options.dc.html`, `Ikid Mobile Options.dc.html` | Rejected alternatives — context for *why*, not things to build |
+| `ikid Nav Options.dc.html`, `ikid Logo Options.dc.html`, `ikid Mobile Options.dc.html` | Rejected alternatives — context for *why*, not things to build |
 
 Repo mapping (from `github.md`): the app screens correspond to `client/src/pages/Dashboard.tsx`,
 `Transactions`, `Budgets`, `Goals`, `NetWorth`, `Planner`, `Analytics`, `Settings`,

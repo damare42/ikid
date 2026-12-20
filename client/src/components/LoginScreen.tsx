@@ -45,7 +45,7 @@ export function LoginScreen({ status, onSignedIn }: { status: AuthStatus; onSign
         </div>
         {error && <ErrorNote message={error} />}
         <div>
-          <label className="label">Who's using Ikid?</label>
+          <label className="label">Who's using ikid?</label>
           <select
             className="input w-full"
             value={profile}
@@ -77,7 +77,7 @@ export function LoginScreen({ status, onSignedIn }: { status: AuthStatus; onSign
         <p className="text-center text-xs">
           <a href="#/signup" className="text-brand-600 hover:underline">New here? Sign up →</a>
           <span className="mx-2 text-slate-300">·</span>
-          <a href="#/welcome" className="text-brand-600 hover:underline">What is Ikid?</a>
+          <a href="#/welcome" className="text-brand-600 hover:underline">What is ikid?</a>
         </p>
       </form>
     </div>

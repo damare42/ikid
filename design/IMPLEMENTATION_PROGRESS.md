@@ -121,8 +121,8 @@ Do these screen by screen, build/lint/verify per step:
 5. **Structural radius** on secondary inline panels/chips (square structure;
    keep 9px chrome and 14px chat bubbles).
 6. **Mobile / tablet** — the ≤1100px top-nav bar replacing the rail, and the
-   4-tab phone layout (`Ikid Mobile.dc.html`).
-7. **Landing** — full marketing redesign to `Ikid Landing.dc.html` (its mock
+   4-tab phone layout (`ikid Mobile.dc.html`).
+7. **Landing** — full marketing redesign to `ikid Landing.dc.html` (its mock
    colours were swept to token green as a stopgap; hero/brand should move to
    the accent + Archivo).
 8. **Lucide icons** — replace emoji nav/labels with the Lucide set (18–20px,

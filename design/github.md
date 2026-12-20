@@ -17,6 +17,6 @@ _(commit unknown — imported by tree read, not a resolved commit)_
 | Project screen | Repo source |
 | --- | --- |
 | Dashboard Redesign.dc.html (1a, 1b) | client/src/pages/Dashboard.tsx, client/src/App.tsx |
-| Ikid App.dc.html | client/src/App.tsx, pages/Dashboard, Transactions, Budgets, Goals, NetWorth, Planner, Analytics, Settings, components/ImportDialog.tsx |
-| Ikid Landing.dc.html | client/src/pages/Landing.tsx, components/LoginScreen.tsx, SignupScreen.tsx |
-| Ikid Mobile.dc.html | client/src/App.tsx (nav), pages/Dashboard, Transactions, Budgets, Goals |
+| ikid App.dc.html | client/src/App.tsx, pages/Dashboard, Transactions, Budgets, Goals, NetWorth, Planner, Analytics, Settings, components/ImportDialog.tsx |
+| ikid Landing.dc.html | client/src/pages/Landing.tsx, components/LoginScreen.tsx, SignupScreen.tsx |
+| ikid Mobile.dc.html | client/src/App.tsx (nav), pages/Dashboard, Transactions, Budgets, Goals |

@@ -56,7 +56,7 @@ const STATUS: Record<BillDTO["status"], { glyph: string; label: string; cls: str
 const CONFIDENCE_NOTE: Record<BillDTO["confidence"], string> = {
   high: "This merchant has kept to the same date for several cycles.",
   medium: "The date moves a little between cycles — treat it as approximate.",
-  low: "The date moves a lot between cycles. Ikid is showing its best guess, not a promise.",
+  low: "The date moves a lot between cycles. ikid is showing its best guess, not a promise.",
 };
 
 function StatusBadge({ status }: { status: BillDTO["status"] }) {
@@ -175,7 +175,7 @@ function BillsBody({ data, horizon }: { data: BillsSummary; horizon: Horizon }) 
           <EmptyState
             icon="🗓️"
             title="No repeating charges found yet"
-            hint="Ikid needs at least three charges from the same merchant before it will call something a bill — two charges can't tell a subscription from a coincidence. Import a few more months of statements and this fills in."
+            hint="ikid needs at least three charges from the same merchant before it will call something a bill — two charges can't tell a subscription from a coincidence. Import a few more months of statements and this fills in."
           />
         </Card>
       ) : (
@@ -420,7 +420,7 @@ function BillsBody({ data, horizon }: { data: BillsSummary; horizon: Horizon }) 
           {data.stopped.length > 0 && (
             <Card title={`Stopped charging — ${data.stopped.length}`}>
               <p className="mb-3 text-sm text-slate-600 dark:text-slate-300">
-                These merchants have missed two or more expected charges. Ikid can tell you they
+                These merchants have missed two or more expected charges. ikid can tell you they
                 stopped; it <strong className="font-semibold">cannot</strong> tell you whether you
                 cancelled, the payment failed, or your card expired — all three look identical in a
                 statement. None of them are counted in the totals above.
@@ -477,7 +477,7 @@ function SurplusNote({ data, horizon }: { data: BillsSummary; horizon: Horizon }
   let body: string;
   if (data.surplusForHorizon == null || data.surplusMonths === 0) {
     body =
-      "Ikid can't set this against your income yet — it needs at least one complete month of " +
+      "ikid can't set this against your income yet — it needs at least one complete month of " +
       "income and spending to work out what you usually have left over.";
   } else if (data.surplusForHorizon <= 0) {
     body =

@@ -1,6 +1,6 @@
-# Contributing to Ikid
+# Contributing to ikid
 
-Thanks for your interest! Ikid is a local-first personal finance app. Start by
+Thanks for your interest! ikid is a local-first personal finance app. Start by
 reading **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — every change is measured
 against it. The three non-negotiable rules:
 

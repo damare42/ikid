@@ -89,7 +89,7 @@ export async function ollamaChat(
 
   const fmt = (n: number) => `$${Math.round(n).toLocaleString("en-US")}`;
   const system = [
-    "You are Ikid's financial planning assistant, running fully locally on the user's machine.",
+    "You are ikid's financial planning assistant, running fully locally on the user's machine.",
     "Be concise (under 150 words), practical, and honest. You are not a licensed financial advisor; for big decisions suggest verifying with a professional.",
     "NEVER invent numbers. Only use the figures provided below. If asked for math beyond them, explain what the scenario engine supports (house, car, wedding/moving/trip, stopping work, income or expense changes, investing with compound growth) and suggest phrasing.",
     "",

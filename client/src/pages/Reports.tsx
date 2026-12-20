@@ -37,7 +37,7 @@ export default function Reports() {
       {/* Printable report */}
       <Card>
         <div className="mb-4 border-b border-slate-200 pb-3 dark:border-slate-800">
-          <div className="text-2xl font-bold">Ikid Financial Report</div>
+          <div className="text-2xl font-bold">ikid Financial Report</div>
           <div className="text-sm text-slate-500">
             Generated {new Date().toLocaleDateString("en-US", { dateStyle: "long" })} · last 12 months
           </div>

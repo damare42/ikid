@@ -593,7 +593,7 @@ export function buildBill(input: MerchantCharges, opts: BuildBillOptions): BillD
       : status === "late"
         ? `Expected around ${nextDate} but nothing has appeared in ${plural(daysSinceLast, "day")}. ` +
           `It may simply be running late — but a failed payment and a cancellation look the same ` +
-          `in bank data, so Ikid cannot tell you which this is.`
+          `in bank data, so ikid cannot tell you which this is.`
         : `Nothing since ${lastDate} — about ${plural(missedCycles, "cycle")} missed. ` +
           `A cancellation, a failed payment and an expired card are indistinguishable in a ` +
           `statement, so this is only "it stopped charging". Worth checking with ${input.merchant}. ` +

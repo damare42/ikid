@@ -42,9 +42,9 @@ await runStartupMigrations();
 const server = createApp().listen(PORT, HOST, () => {
   logStartupContext();
   if (fs.existsSync(CLIENT_DIST)) {
-    logger.info(`Ikid is running — open http://localhost:${PORT}`);
+    logger.info(`ikid is running — open http://localhost:${PORT}`);
   } else {
-    logger.info(`Ikid API listening on http://localhost:${PORT}`);
+    logger.info(`ikid API listening on http://localhost:${PORT}`);
     logger.warn("client/dist not found — run `npm run build` once to serve the app here, or use `npm run dev`.");
   }
 });
