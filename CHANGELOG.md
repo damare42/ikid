@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**Two tabs can't erase each other's changes**
+
+With Ikid open in two tabs of the same browser, whichever tab saved last
+silently replaced what the other had saved. In browsers without the tab-to-tab
+messaging Ikid relied on (Safari before 15.4), a tab left open on old data
+wrote over newer changes the next time you used it.
+
+Now each save checks that the stored data is still what that tab last saw,
+and writes nothing if another tab has saved since. Before every change, a tab
+checks for newer data and loads it first, then applies your change on top. If
+two tabs save at exactly the same moment, the second tab loads the first
+one's data and tells you so. If its own last change couldn't be kept, the
+notice says that too, so you can make it again.
+
 **A new profile no longer starts with another profile's investments**
 
 Creating a profile copies the current database and wipes it. The wipe missed

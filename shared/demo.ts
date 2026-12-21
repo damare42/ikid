@@ -85,6 +85,20 @@ export interface BrowserStorageStatus {
    * refused so the stored data is kept as it is.
    */
   readOnly?: BrowserReadOnlyState | null;
+  /**
+   * Set when this tab replaced what it held with newer data saved by another
+   * tab of the same browser. Shown once, until dismissed.
+   */
+  otherTab?: BrowserOtherTabNotice | null;
+}
+
+export interface BrowserOtherTabNotice {
+  /** ISO timestamp of the reload — identifies this notice for dismissal. */
+  at: string;
+  /** Whether a change made in this tab at the same moment couldn't be kept. */
+  lostChange: boolean;
+  /** Plain-words explanation for the banner. */
+  message: string;
 }
 
 export interface BrowserReadOnlyState {

@@ -5,7 +5,7 @@
  * are registered against "METHOD /api/path" and may use `:params`, so the
  * routing table reads like the Express one it stands in for.
  */
-import { ReadOnlyError, ready, readOnlyState, scheduleSave } from "./store.js";
+import { catchUpWithOtherTabs, OtherTabConflictError, ReadOnlyError, ready, readOnlyState, runChange } from "./store.js";
 
 export interface DemoRequest {
   method: string;
@@ -80,16 +80,19 @@ export async function handle(method: string, url: string, body: unknown): Promis
   if (locked && found.saves) throw new DemoHttpError(409, locked.message);
 
   await new Promise((r) => setTimeout(r, 60));
+  const req: DemoRequest = { method, path, query, params: found.params, body };
   try {
-    return await found.handler({ method, path, query, params: found.params, body });
+    // A change first checks whether another tab has saved since this one
+    // loaded, and loads that if so, so it never lands on stale data. Then it
+    // is saved (soon, debounced) — on a failed request too: a handler can
+    // mutate and then throw, and the store should be persisted as it
+    // actually is, not as it was.
+    if (found.saves) return await runChange(() => found.handler(req));
+    await catchUpWithOtherTabs();
+    return await found.handler(req);
   } catch (e) {
-    if (e instanceof ReadOnlyError) throw new DemoHttpError(409, e.message);
+    if (e instanceof ReadOnlyError || e instanceof OtherTabConflictError) throw new DemoHttpError(409, e.message);
     throw e;
-  } finally {
-    // Anything but a read may have changed the store. Saving on a failed
-    // request too is deliberate: a handler can mutate and then throw, and
-    // the store should be persisted as it actually is, not as it was.
-    if (found.saves) scheduleSave();
   }
 }
 

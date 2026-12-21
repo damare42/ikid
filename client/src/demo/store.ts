@@ -20,6 +20,10 @@
  *
  * Saved data this build can't use — written by a newer build, or unreadable —
  * is never replaced. The page opens read-only instead (see `readOnlyState`).
+ *
+ * Nor is another tab's save. Each save checks that what's stored is what this
+ * tab last loaded or wrote; if not, this tab reloads the newer data and says
+ * so (see `runChange` and `OtherTabNotice`).
  */
 import { DEFAULT_CATEGORIES, DEFAULT_RULES } from "@engine/defaults.js";
 import { loadDemoInto, type DemoDb } from "@engine/demoData.js";
@@ -183,8 +187,22 @@ let lastSavedAt: string | null = null;
 /** Why the last save failed, if it did — surfaced in the UI rather than lost. */
 let saveError: string | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** The scheduled save on its way to disk, including any reload a conflict causes. */
 let pendingSave: Promise<void> | null = null;
-/** Set when another tab saved; the next request reloads before reading. */
+/**
+ * Only the write itself, chained so two writes never overlap. A change waits
+ * on this, never on `pendingSave`: a refused save queues its reload behind
+ * the change in progress, so waiting on it from inside one would deadlock.
+ */
+let writing: Promise<WriteResult> | null = null;
+/**
+ * The generation this tab loaded or last wrote — what a save expects to find
+ * stored. `null` while nothing is stored.
+ */
+let loadedGeneration: number | null = null;
+/** Changes made in this tab since its last successful save. */
+let unsavedChanges = 0;
+/** Set when another tab announced a save this tab hasn't loaded. */
 let staleFromOtherTab = false;
 
 const SAVE_DELAY_MS = 250;
@@ -219,15 +237,42 @@ let readOnly: ReadOnlyState | null = null;
 
 export const readOnlyState = (): ReadOnlyState | null => readOnly;
 
+/**
+ * Set when this tab dropped what it held for newer data another tab saved.
+ * `lostChange` says whether a change made here went with it — which happens
+ * only when both tabs changed something at the same moment.
+ */
+export interface OtherTabNotice {
+  at: string;
+  lostChange: boolean;
+  message: string;
+}
+
+let otherTab: OtherTabNotice | null = null;
+
+const OTHER_TAB_MESSAGE =
+  "Ikid is open in another tab, and changes were made there. This tab now shows the latest data.";
+const OTHER_TAB_LOST_MESSAGE =
+  "Ikid is open in another tab, and changes were saved there at the same moment as your last change here. " +
+  "This tab now shows the latest data, but your last change in this tab couldn't be kept — please make it again.";
+const CONFLICT_REFUSED_MESSAGE =
+  "Nothing was changed: Ikid is open in another tab, which saved changes just now. " +
+  "This tab now shows the latest data — try again.";
+
 /** Swap the storage backend. Tests use this; `null` turns persistence off. */
 export function setPersistBackend(b: PersistBackend | null): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
+  writing = null;
   backend = b;
   seeded = null;
   lastSavedAt = null;
   saveError = null;
   readOnly = null;
+  loadedGeneration = null;
+  unsavedChanges = 0;
+  staleFromOtherTab = false;
+  otherTab = null;
 }
 
 /** Tests only: pretend this build is at another snapshot version. */
@@ -236,12 +281,18 @@ export function setSnapshotSchema(s: SnapshotSchema = CURRENT_SCHEMA): void {
   setPersistBackend(backend);
 }
 
+/** Tests only: what an announcement from another tab's save would do. */
+export function noteOtherTabSaved(): void {
+  staleFromOtherTab = true;
+}
+
 export interface PersistStatus {
   enabled: boolean;
   lastSavedAt: string | null;
   error: string | null;
   lastExportAt: string | null;
   readOnly: ReadOnlyState | null;
+  otherTab: OtherTabNotice | null;
 }
 
 /**
@@ -256,30 +307,69 @@ export const persistStatus = (): PersistStatus => ({
   error: saveError,
   lastExportAt: (store.setting.find((s) => s.key === LAST_EXPORT_KEY)?.value as string) ?? null,
   readOnly,
+  otherTab,
 });
 
-async function writeNow(): Promise<void> {
+type WriteResult = "saved" | "conflict" | "failed" | "skipped";
+
+async function writeOnce(): Promise<WriteResult> {
   // Read-only means the record on disk is something this page can't use;
   // writing anything would replace it. This is the guarantee, not the router.
-  if (!backend || readOnly) return;
+  if (!backend || readOnly) return "skipped";
+  const carrying = unsavedChanges;
   const snapshot: Snapshot<DemoStore> = {
     version: schema.version,
     savedAt: new Date().toISOString(),
     nextId,
+    generation: (loadedGeneration ?? 0) + 1,
     store,
   };
   try {
-    await backend.save(snapshot);
+    // Written only if what's stored is still what this tab loaded or last
+    // wrote. If another tab saved in between, writing would erase its
+    // changes, so nothing is written and the caller reloads instead.
+    const outcome = await backend.save(snapshot, loadedGeneration);
+    if (!outcome.ok) return "conflict";
     const first = lastSavedAt == null;
+    loadedGeneration = snapshot.generation!;
+    unsavedChanges -= carrying;
     lastSavedAt = snapshot.savedAt;
     saveError = null;
-    channel?.postMessage({ type: "saved", from: TAB_ID, savedAt: snapshot.savedAt });
+    channel?.postMessage({ type: "saved", from: TAB_ID, generation: snapshot.generation });
     if (first) void requestDurableStorage();
+    return "saved";
   } catch (e) {
     // Quota exceeded, storage cleared mid-session, private mode… The session
     // keeps working in memory; the UI says the changes aren't being kept.
     saveError = (e as Error)?.message || "Couldn't save to browser storage.";
+    return "failed";
   }
+}
+
+/** Write the store now, after any write already under way. */
+function writeNow(): Promise<WriteResult> {
+  const before = writing;
+  const write = (async () => {
+    if (before) await before;
+    return writeOnce();
+  })();
+  writing = write;
+  void write.finally(() => {
+    if (writing === write) writing = null;
+  });
+  return write;
+}
+
+/** A save, plus the reload that follows if another tab had saved first. */
+function startSave(): Promise<void> {
+  const save = (async () => {
+    if ((await writeNow()) === "conflict") await serially(syncWithStorage);
+  })();
+  pendingSave = save;
+  void save.finally(() => {
+    if (pendingSave === save) pendingSave = null;
+  });
+  return save;
 }
 
 /**
@@ -291,25 +381,136 @@ export function scheduleSave(): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    pendingSave = writeNow().finally(() => {
-      pendingSave = null;
-    });
+    void startSave();
   }, SAVE_DELAY_MS);
 }
 
-/** Write any scheduled save immediately — on page hide, and in tests. */
+/**
+ * Write any scheduled save immediately — on page hide, and in tests. Not for
+ * use from inside a change (see `writing`).
+ */
 export async function flush(): Promise<void> {
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;
-    pendingSave = writeNow().finally(() => {
-      pendingSave = null;
-    });
+    void startSave();
   }
   await pendingSave;
 }
 
-const hasUnsavedChanges = (): boolean => saveTimer != null || pendingSave != null;
+// ---------------------------------------------------------------------------
+// Other tabs
+// ---------------------------------------------------------------------------
+
+/**
+ * Changes run one at a time, and so does replacing the store with another
+ * tab's newer save — so a reload can never land halfway through a change.
+ */
+let queue: Promise<unknown> = Promise.resolve();
+function serially<T>(run: () => Promise<T>): Promise<T> {
+  const result = queue.then(run, run);
+  queue = result.catch(() => undefined);
+  return result;
+}
+
+/**
+ * If another tab has saved since this one loaded or last wrote, load that.
+ * Runs inside `serially`.
+ *
+ * The check reads only the stored generation, so it is cheap enough to make
+ * before every change — which is what catches a stale tab where there's no
+ * BroadcastChannel to announce other tabs' saves (Safari before 15.4).
+ */
+async function syncWithStorage(): Promise<void> {
+  staleFromOtherTab = false;
+  if (!backend || readOnly) return;
+  // A write under way settles first: it either moves this tab's generation
+  // on, or finds the conflict this would.
+  if (writing) await writing;
+  let stored: number | null;
+  try {
+    stored = await backend.generation();
+  } catch {
+    // Can't tell. The save's own check still keeps another tab's data safe.
+    return;
+  }
+  if (stored !== loadedGeneration) await reloadFromStorage();
+}
+
+/** Replace what this tab holds with what's stored, and say so. */
+async function reloadFromStorage(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  const lostChange = unsavedChanges > 0;
+  unsavedChanges = 0;
+  const loaded = await loadSnapshot();
+  if (loaded.kind === "absent") {
+    // Cleared from under this tab: there's nothing newer to show, so keep
+    // what this tab has and save it.
+    loadedGeneration = null;
+    scheduleSave();
+    return;
+  }
+  applyLoaded(loaded);
+  otherTab = {
+    at: new Date().toISOString(),
+    lostChange,
+    message: lostChange ? OTHER_TAB_LOST_MESSAGE : OTHER_TAB_MESSAGE,
+  };
+  // Lets the banner (and anything else listening) fetch the new state.
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("ikid:data-changed"));
+}
+
+/**
+ * Run one request that can change data: first catch up with any other tab's
+ * save, then change, then schedule the save. One at a time.
+ */
+export function runChange<T>(change: () => T | Promise<T>): Promise<T> {
+  return serially(async () => {
+    await syncWithStorage();
+    // The data just loaded may be from a newer build: then nothing changes.
+    refuseIfReadOnly();
+    try {
+      return await change();
+    } finally {
+      // Counted and saved even if the change threw: it may have changed the
+      // store before throwing, and the store should be saved as it is.
+      unsavedChanges++;
+      scheduleSave();
+    }
+  });
+}
+
+/** Before a read: pick up another tab's save if one was announced. */
+export async function catchUpWithOtherTabs(): Promise<void> {
+  if (staleFromOtherTab) await serially(syncWithStorage);
+}
+
+/** Thrown when a whole-store replacement lost the race with another tab. */
+export class OtherTabConflictError extends Error {}
+
+if (channel) {
+  channel.onmessage = (ev: MessageEvent) => {
+    const msg = ev.data as { type?: string; from?: string; generation?: unknown } | null;
+    if (msg?.type === "saved" && msg.from !== TAB_ID && msg.generation !== loadedGeneration) {
+      staleFromOtherTab = true;
+    }
+  };
+}
+
+if (typeof window !== "undefined") {
+  // The debounce would otherwise lose the last change when a tab is closed
+  // within SAVE_DELAY_MS of making it. IndexedDB writes started during
+  // pagehide generally complete.
+  window.addEventListener("pagehide", () => void flush());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void flush();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Loading
+// ---------------------------------------------------------------------------
 
 const NEWER_MESSAGE =
   "This data was saved by a newer version of Ikid. Reload the page to get the update — nothing has been changed.";
@@ -317,15 +518,16 @@ const UNREADABLE_MESSAGE =
   "Ikid couldn't read the data saved in this browser, so it hasn't touched it. Reload the page to try again. " +
   "If this keeps happening, open Ikid in the browser where you last used it, or restore a backup there.";
 
+type Loaded =
+  | { kind: "absent" }
+  | { kind: "ok"; snapshot: Snapshot<DemoStore>; migrated: boolean }
+  | { kind: "readOnly"; state: ReadOnlyState };
+
 /**
  * What to start from. `absent` and `ok` are safe to use and save over; the
  * other two put the page in read-only mode so the stored record is kept.
  */
-async function loadSnapshot(): Promise<
-  | { kind: "absent" }
-  | { kind: "ok"; snapshot: Snapshot<DemoStore>; migrated: boolean }
-  | { kind: "readOnly"; state: ReadOnlyState }
-> {
+async function loadSnapshot(): Promise<Loaded> {
   if (!backend) return { kind: "absent" };
   const result = await readSnapshot(backend, schema);
   switch (result.kind) {
@@ -345,21 +547,23 @@ async function loadSnapshot(): Promise<
   }
 }
 
-if (channel) {
-  channel.onmessage = (ev: MessageEvent) => {
-    const msg = ev.data as { type?: string; from?: string } | null;
-    if (msg?.type === "saved" && msg.from !== TAB_ID) staleFromOtherTab = true;
-  };
-}
-
-if (typeof window !== "undefined") {
-  // The debounce would otherwise lose the last change when a tab is closed
-  // within SAVE_DELAY_MS of making it. IndexedDB writes started during
-  // pagehide generally complete.
-  window.addEventListener("pagehide", () => void flush());
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") void flush();
-  });
+/** Make a loaded snapshot (or a read-only verdict) what this tab holds. */
+function applyLoaded(loaded: Exclude<Loaded, { kind: "absent" }>): void {
+  readOnly = null;
+  if (loaded.kind === "ok") {
+    store = loaded.snapshot.store;
+    nextId = loaded.snapshot.nextId;
+    lastSavedAt = loaded.snapshot.savedAt;
+    loadedGeneration = loaded.snapshot.generation ?? 0;
+    // Brought forward from an older build: store it in the new shape.
+    if (loaded.migrated) scheduleSave();
+    return;
+  }
+  // Show nothing rather than guess at a shape this build doesn't know, and
+  // write nothing so the record is there when the page can read it.
+  store = EMPTY();
+  nextId = 0;
+  readOnly = loaded.state;
 }
 
 // ---------------------------------------------------------------------------
@@ -387,35 +591,20 @@ async function generate(): Promise<void> {
  * The generator's anchor is today, deliberately. A demo whose newest
  * transaction is from two years ago looks abandoned, and the bills
  * projections would have nothing to project.
+ *
+ * Another tab's later saves are picked up by `runChange` and
+ * `catchUpWithOtherTabs`, not here.
  */
 export function ready(): Promise<void> {
-  // Another tab saved since we last read. Pick its version up — unless this
-  // tab has its own changes still on the way to disk, in which case those
-  // are newer and win (last writer wins, at whole-store granularity).
-  if (staleFromOtherTab && seeded && !hasUnsavedChanges()) {
-    staleFromOtherTab = false;
-    seeded = null;
-  }
   if (!seeded) {
     seeded = (async () => {
       const loaded = await loadSnapshot();
+      if (loaded.kind !== "absent") {
+        applyLoaded(loaded);
+        return;
+      }
       readOnly = null;
-      if (loaded.kind === "ok") {
-        store = loaded.snapshot.store;
-        nextId = loaded.snapshot.nextId;
-        lastSavedAt = loaded.snapshot.savedAt;
-        // Brought forward from an older build: store it in the new shape.
-        if (loaded.migrated) scheduleSave();
-        return;
-      }
-      if (loaded.kind === "readOnly") {
-        // Show nothing rather than guess at a shape this build doesn't know,
-        // and write nothing so the record is there when the page can read it.
-        store = EMPTY();
-        nextId = 0;
-        readOnly = loaded.state;
-        return;
-      }
+      loadedGeneration = null;
       await generate();
       scheduleSave();
     })();
@@ -431,6 +620,17 @@ export function refuseIfReadOnly(): void {
 }
 
 /**
+ * Save a store this tab has just replaced wholesale. If another tab saved
+ * first, the replacement is dropped for that tab's data and the caller told —
+ * a reset or a fresh start is never written over changes this tab never saw.
+ */
+async function commitReplacement(): Promise<void> {
+  if ((await writeNow()) !== "conflict") return;
+  await reloadFromStorage();
+  throw new OtherTabConflictError(CONFLICT_REFUSED_MESSAGE);
+}
+
+/**
  * Clear everything and keep only the default categories and rules — the same
  * starting point `npm start` gives a fresh install. This is "start with my
  * own data": the generated world is gone, and nothing in the store is marked
@@ -441,14 +641,14 @@ export async function startEmpty(): Promise<void> {
   refuseIfReadOnly();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
-  await pendingSave;
+  await writing;
   seeded = (async () => {
     store = EMPTY();
     nextId = 0;
     seedCategoriesAndRules();
   })();
   await seeded;
-  await writeNow();
+  await commitReplacement();
 }
 
 /** Throw the world away and rebuild it — what the "Reset demo" button does. */
@@ -457,8 +657,8 @@ export async function reset(): Promise<void> {
   refuseIfReadOnly();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
-  await pendingSave;
+  await writing;
   seeded = generate();
   await seeded;
-  await writeNow();
+  await commitReplacement();
 }

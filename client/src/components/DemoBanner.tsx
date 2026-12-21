@@ -23,7 +23,9 @@
  *              slate-950 on amber-300  8.93:1   chip
  */
 import { useEffect, useRef, useState } from "react";
-import type { BrowserReadOnlyState, BrowserStorageStatus, DemoLoadResultDTO, DemoStatusDTO } from "@shared/demo";
+import type {
+  BrowserOtherTabNotice, BrowserReadOnlyState, BrowserStorageStatus, DemoLoadResultDTO, DemoStatusDTO,
+} from "@shared/demo";
 import { api } from "../lib/api";
 import { DATA_CHANGED_EVENT, downloadBrowserBackup } from "../lib/browserBackup";
 import { useFetch } from "../hooks/useFetch";
@@ -55,10 +57,21 @@ function DemoChip({ children = "DEMO DATA" }: { children?: string }) {
  */
 export default function DemoBanner() {
   const { data, refresh } = useDemoStatus();
+  if (!data) return null;
+  // Said above everything else: what this tab shows just changed under the
+  // person's feet, and they should know why.
+  return (
+    <>
+      {data.browserStorage?.otherTab && <OtherTabNotice notice={data.browserStorage.otherTab} />}
+      <BannerBody data={data} refresh={refresh} />
+    </>
+  );
+}
+
+function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!data) return null;
   // Saved data this page can't use. Says so and offers a reload — and nothing
   // else: no reset, no "start with my own data", nothing that could replace it.
   if (data.browserStorage?.readOnly) return <ReadOnlyNotice state={data.browserStorage.readOnly} />;
@@ -168,6 +181,38 @@ function ReadOnlyNotice({ state }: { state: BrowserReadOnlyState }) {
         </span>
         <button className="btn-primary shrink-0 !py-1 text-xs" onClick={() => window.location.reload()}>
           Reload
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Browser version, when another tab of the same browser saved changes and
+ * this tab reloaded them. Plain words, once, dismissible — and honest when a
+ * change made here at the same moment couldn't be kept. Refresh re-draws the
+ * current screen from the data now loaded.
+ */
+function OtherTabNotice({ notice }: { notice: BrowserOtherTabNotice }) {
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  if (dismissed === notice.at) return null;
+  return (
+    <div className="no-print border-l-2 border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
+      <div
+        role={notice.lostChange ? "alert" : "status"}
+        className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-3 gap-y-1 text-[13px]"
+      >
+        <span className="min-w-0 flex-1 text-slate-700 dark:text-slate-300">
+          <b className="text-amber-800 dark:text-amber-300">
+            {notice.lostChange ? "Your last change wasn't saved." : "Updated from another tab."}
+          </b>{" "}
+          {notice.message}
+        </span>
+        <button className="btn-primary shrink-0 !py-1 text-xs" onClick={() => window.location.reload()}>
+          Refresh
+        </button>
+        <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={() => setDismissed(notice.at)}>
+          Dismiss
         </button>
       </div>
     </div>

@@ -77,8 +77,26 @@ anywhere; the data lives in this browser for this site.
     load-demo, restore and backup download. The banner says what happened and
     offers **Reload** — which picks up an update, or retries a read that
     failed for a passing reason. There is deliberately no "start over" there.
-- **Other tabs** pick up a newer save on their next request. Two tabs editing
-  at once is last-writer-wins for the whole store.
+- **Never over another tab's save.** Each snapshot carries a `generation`,
+  one higher per save (a snapshot from before this counts as 0). A save is a
+  compare-and-set in one IndexedDB readwrite transaction: if the stored
+  generation isn't the one this tab loaded or last wrote, nothing is written.
+  Saves also hold a Web Lock (`ikid-write`) where the browser has one; the
+  check is enough on its own where it doesn't. A cheap index on `generation`
+  (database version 2) means the check never reads the whole store.
+  - **Before every change** the tab compares the stored generation with its
+    own and, if another tab has saved since, loads that first — so a stale tab
+    is caught even without BroadcastChannel (Safari before 15.4).
+    BroadcastChannel, where there is one, also makes reads pick it up.
+  - **Two tabs saving at the same moment:** the second save is refused, that
+    tab reloads the newer data, and its banner says so. Its own change from
+    that moment is not re-applied (replaying a request against data another
+    tab changed could edit the wrong row), so the banner says plainly that the
+    last change couldn't be kept and should be made again. A reset or
+    start-with-my-own-data that loses the race is refused with the same
+    explanation.
+  - An older cached page asks for database version 1, fails to open it, and
+    goes read-only rather than saving without the check.
 - **Where storage is unavailable or a save fails** (private window, quota),
   the banner says changes aren't being kept. The session still works in memory.
 - **Limits:** clearing site data deletes it, and a browser may evict it under

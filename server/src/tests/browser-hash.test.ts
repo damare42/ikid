@@ -195,7 +195,7 @@ describe("data saved by the old browser build", () => {
     const kroger = store.transaction.find((t) => t.description.startsWith("KROGER"))!;
     store.merchant.find((m) => m.id === kroger.merchantId)!.name = "Neighbourhood grocer";
     v1 = { ...now, version: 1, store };
-    await b.save(v1);
+    await b.put(v1);
   });
 
   it("is brought forward to SHA-256, saved as version 2, otherwise unchanged", async () => {

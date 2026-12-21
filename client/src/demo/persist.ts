@@ -26,6 +26,13 @@
  *    read-only and saves nothing, because the alternative — treating it as
  *    "no data" and saving sample data over it — destroys someone's records
  *    on an update, a stale cached page or a transient storage error.
+ *  - **Never over another tab's save.** Every snapshot carries a `generation`
+ *    that goes up by one per save. A save is a compare-and-set inside one
+ *    IndexedDB readwrite transaction: if the stored generation isn't the one
+ *    this tab loaded (or last wrote), another tab got there first and nothing
+ *    is written — the caller reloads instead. A Web Lock serialises saves
+ *    across tabs where the browser has one; the check alone is enough where
+ *    it doesn't.
  *  - **Injectable.** The backend is an interface so tests (which run in Node,
  *    with no IndexedDB) can use an in-memory one with the same semantics.
  *
@@ -47,13 +54,42 @@ export interface Snapshot<S = unknown> {
   version: number;
   savedAt: string;
   nextId: number;
+  /**
+   * One more than the snapshot it replaced. Snapshots written before this
+   * field existed have none, and count as 0 — no version bump needed, since
+   * an older build reading a newer record simply ignores the extra field.
+   */
+  generation?: number;
   store: S;
 }
 
+/** Of a save: written, or refused because the stored generation had moved on. */
+export type SaveOutcome = { ok: true } | { ok: false; storedGeneration: number | null };
+
 export interface PersistBackend {
   load(): Promise<Snapshot | null>;
-  save(snapshot: Snapshot): Promise<void>;
+  /**
+   * Compare-and-set. Writes `snapshot` only if the generation stored right
+   * now is `expectedGeneration` (`null`: nothing stored), checked and written
+   * atomically. Otherwise writes nothing and reports what is stored.
+   */
+  save(snapshot: Snapshot, expectedGeneration: number | null): Promise<SaveOutcome>;
+  /** The generation stored now, or `null` if nothing is. Cheap: never reads the store itself. */
+  generation(): Promise<number | null>;
   clear(): Promise<void>;
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * The generation of a stored record: `null` when there is none, 0 when it
+ * predates generations (or holds something that isn't one).
+ */
+export function generationOf(raw: unknown): number | null {
+  if (raw == null) return null;
+  const g = isObject(raw) ? raw.generation : undefined;
+  return typeof g === "number" && Number.isInteger(g) && g >= 0 ? g : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -97,9 +133,6 @@ export type LoadResult<S> =
   | { kind: "newer"; version: number }
   | { kind: "unreadable"; error: string };
 
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v);
-
 /**
  * Decide what a stored value is, migrating an older one forward. Pure apart
  * from calling the migrations; never throws.
@@ -138,6 +171,7 @@ export function classifySnapshot(
     version: schema.version,
     savedAt: typeof raw.savedAt === "string" ? raw.savedAt : new Date().toISOString(),
     nextId: raw.nextId,
+    generation: generationOf(raw) ?? 0,
     store,
   };
   return version < schema.version ? { kind: "ok", snapshot, migratedFrom: version } : { kind: "ok", snapshot };
@@ -164,14 +198,27 @@ export async function readSnapshot(
 const DB_NAME = "ikid";
 const OBJECT_STORE = "snapshots";
 const KEY = "current";
+/**
+ * Index on the snapshot's `generation`, so the cheap check before a change —
+ * and the check inside a save — reads one number rather than structured-
+ * cloning the whole store. A record from before generations isn't in it.
+ */
+const GENERATION_INDEX = "generation";
+/** Web Lock held around every save, across all tabs of this site. */
+const WRITE_LOCK = "ikid-write";
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
+    // Version 2 adds the generation index. An older cached page asking for
+    // version 1 now fails to open, which it treats as unreadable: it goes
+    // read-only rather than writing over newer data without the check.
+    const req = indexedDB.open(DB_NAME, 2);
     req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(OBJECT_STORE)) {
-        req.result.createObjectStore(OBJECT_STORE);
-      }
+      const db = req.result;
+      const store = db.objectStoreNames.contains(OBJECT_STORE)
+        ? req.transaction!.objectStore(OBJECT_STORE)
+        : db.createObjectStore(OBJECT_STORE);
+      if (!store.indexNames.contains(GENERATION_INDEX)) store.createIndex(GENERATION_INDEX, "generation");
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -181,21 +228,26 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
-function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+/**
+ * Run `body` in one transaction and resolve with what it reported, once the
+ * transaction has completed — only then is a write actually durable.
+ */
+function tx<T>(mode: IDBTransactionMode, body: (s: IDBObjectStore, done: (v: T) => void) => void): Promise<T> {
   return openDb().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
         const t = db.transaction(OBJECT_STORE, mode);
-        const req = run(t.objectStore(OBJECT_STORE));
-        // Resolve on transaction completion, not request success: only then is
-        // a write actually durable.
+        let result: T;
+        body(t.objectStore(OBJECT_STORE), (v) => {
+          result = v;
+        });
         t.oncomplete = () => {
           db.close();
-          resolve(req.result);
+          resolve(result);
         };
         t.onerror = () => {
           db.close();
-          reject(t.error ?? req.error);
+          reject(t.error);
         };
         t.onabort = () => {
           db.close();
@@ -205,27 +257,83 @@ function tx<T>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<
   );
 }
 
+/** The stored generation, read inside an open transaction (see `generationOf`). */
+function readGeneration(s: IDBObjectStore, done: (g: number | null) => void): void {
+  const cursor = s.index(GENERATION_INDEX).openKeyCursor();
+  cursor.onsuccess = () => {
+    const c = cursor.result;
+    if (c && c.primaryKey === KEY) {
+      const g = c.key;
+      done(typeof g === "number" && Number.isInteger(g) && g >= 0 ? g : 0);
+      return;
+    }
+    // Not in the index: nothing stored, or a record from before generations.
+    const count = s.count(KEY);
+    count.onsuccess = () => done(count.result > 0 ? 0 : null);
+  };
+}
+
+/**
+ * Hold the cross-tab write lock while `run` does its work, where the browser
+ * has Web Locks. Where it doesn't, run anyway: the compare-and-set inside the
+ * transaction is what keeps a save from landing on another tab's.
+ */
+function withWriteLock<T>(run: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+  return locks?.request ? (locks.request(WRITE_LOCK, run) as Promise<T>) : run();
+}
+
 export const indexedDbBackend: PersistBackend = {
-  load: () => tx<Snapshot | undefined>("readonly", (s) => s.get(KEY)).then((v) => v ?? null),
-  save: (snapshot) => tx("readwrite", (s) => s.put(snapshot, KEY)).then(() => undefined),
-  clear: () => tx("readwrite", (s) => s.delete(KEY)).then(() => undefined),
+  load: () =>
+    tx<Snapshot | null>("readonly", (s, done) => {
+      const req = s.get(KEY);
+      req.onsuccess = () => done((req.result as Snapshot | undefined) ?? null);
+    }),
+  save: (snapshot, expectedGeneration) =>
+    withWriteLock(() =>
+      tx<SaveOutcome>("readwrite", (s, done) => {
+        // Check and write in the same readwrite transaction: no other tab's
+        // write can land between the two.
+        readGeneration(s, (stored) => {
+          if (stored !== expectedGeneration) {
+            done({ ok: false, storedGeneration: stored });
+            return;
+          }
+          s.put(snapshot, KEY);
+          done({ ok: true });
+        });
+      }),
+    ),
+  generation: () => tx<number | null>("readonly", readGeneration),
+  clear: () => tx<void>("readwrite", (s) => void s.delete(KEY)),
 };
 
 /**
  * Same contract as IndexedDB, including the structured clone on the way in
  * and out — so a test can't pass by accidentally sharing object references
- * between the live store and the "saved" one.
+ * between the live store and the "saved" one — and the compare-and-set on
+ * save. `put` writes unconditionally, the way another tab or an older build
+ * would; tests use it to change what's stored behind a page's back.
  */
-export function memoryBackend(): PersistBackend & { saves: number } {
+export function memoryBackend(): PersistBackend & { saves: number; put(snapshot: Snapshot): Promise<void> } {
   let saved: Snapshot | null = null;
   return {
     saves: 0,
     async load() {
       return saved ? structuredClone(saved) : null;
     },
-    async save(snapshot) {
+    async save(snapshot, expectedGeneration) {
+      const stored = generationOf(saved);
+      if (stored !== expectedGeneration) return { ok: false, storedGeneration: stored };
       saved = structuredClone(snapshot);
       this.saves++;
+      return { ok: true };
+    },
+    async generation() {
+      return generationOf(saved);
+    },
+    async put(snapshot) {
+      saved = structuredClone(snapshot);
     },
     async clear() {
       saved = null;
