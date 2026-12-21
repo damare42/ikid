@@ -3,7 +3,7 @@
  *
  * Ikid in a browser keeps its data in that browser. Installed, it opens like
  * an app, works offline, and, on iPhone and iPad, is no longer a website
- * Safari can clear after a few weeks without a visit. So it is worth saying
+ * Safari can clear after 7 days without a visit. So it is worth saying
  * once, at a moment it means something: after the first statement goes in.
  *
  *  - Chrome, Edge and Android hand over a real install dialog
@@ -154,11 +154,27 @@ export function showInstallCard(opts: {
   way: InstallWay;
   importDialogOpen: boolean;
   backupReminderShown: boolean;
+  /**
+   * Settings has its own "Save a backup file" and "Where is my data?": the
+   * card there made two Save buttons on one screen. It waits for the next.
+   */
+  onSettings?: boolean;
 }): boolean {
   const { state, way } = opts;
   if (!way || state.installed || !state.pending) return false;
-  if (opts.importDialogOpen || opts.backupReminderShown) return false;
+  if (opts.importDialogOpen || opts.backupReminderShown || opts.onSettings) return false;
   return true;
+}
+
+/**
+ * The iOS card's last step, once opened: save a backup file to bring over,
+ * or, with one saved today and nothing changed since, just "Done" (which is
+ * recorded like "Not now").
+ */
+export function iosCardStep(backupSavedToday: boolean): { line: string; action: "save" | "done" } {
+  return backupSavedToday
+    ? { line: INSTALL_COPY.iosMoveDataSaved, action: "done" }
+    : { line: INSTALL_COPY.iosMoveData, action: "save" };
 }
 
 /** Whether the welcome screen offers "Add to Home Screen first". iOS only. */
@@ -168,14 +184,21 @@ export function offerInstallFirst(opts: { build: string; ios: boolean; standalon
 
 /** The card's words, in one place. */
 export const INSTALL_COPY = {
-  title: "Keep Ikid one tap away",
-  promptBody: "Install it: it opens like an app and works offline. Your data stays on this device.",
-  iosBody: "Add it to your Home Screen: it opens like an app and works offline. Your data stays on this device.",
-  iosReason: "Safari can clear websites' data after a few weeks without a visit. Added to your Home Screen, Ikid keeps it.",
+  /** Chrome, Edge and Android: the browser's own Install dialog. */
+  promptTitle: "Install Ikid as an app",
+  promptBody: "It opens in its own window and works offline. Your data stays on this device.",
+  /** iOS, closed: one line and two buttons. */
+  iosTitle: "Add Ikid to your Home Screen",
+  iosLine: "so Safari can't clear your data",
+  iosShowMe: "Show me how",
+  iosReason: "Safari can clear websites' data after 7 days without a visit. Added to your Home Screen, Ikid keeps it.",
   /** iOS gives a Home Screen app its own storage, separate from Safari's. */
   iosMoveData:
     "The Home Screen Ikid starts empty: it can't see what's in Safari. Save a backup file here first, then open Ikid " +
     "from your Home Screen and choose \"I have a backup file\".",
+  /** …when a backup saved today already has everything in it. */
+  iosMoveDataSaved:
+    "You saved a backup today. After adding Ikid, open it from your Home Screen and choose \"I have a backup file\".",
   iosBeforeData:
     "Do it before you add anything: Ikid on your Home Screen keeps its own data, separate from Safari.",
   installFirstLink: "On iPhone or iPad? Add Ikid to your Home Screen first",

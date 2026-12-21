@@ -15,9 +15,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   INITIAL_INSTALL_STATE, INSTALL_ASK_AGAIN_DAYS, INSTALL_COPY, INSTALL_STATE_KEY, afterDismiss, afterImport,
-  afterInstalled, installWay, isIos, isStandalone, offerInstallFirst, parseInstallState, showInstallCard,
+  afterInstalled, installWay, iosCardStep, isIos, isStandalone, offerInstallFirst, parseInstallState, showInstallCard,
   type InstallPromptState,
 } from "../../../client/src/lib/installPrompt.js";
+import { backupSavedToday, stripSavedLine } from "../../../client/src/lib/backupNudge.js";
 
 const DAY = 86_400_000;
 const NOW = new Date("2026-12-21T12:00:00Z");
@@ -179,6 +180,12 @@ describe("showInstallCard: never beside something that matters more", () => {
     expect(showInstallCard({ ...opts, importDialogOpen: true })).toBe(false);
   });
 
+  it("not on Settings, which has its own Save a backup file; back on the next screen", () => {
+    expect(showInstallCard({ ...opts, way: "ios", onSettings: true })).toBe(false);
+    expect(showInstallCard({ ...opts, onSettings: true })).toBe(false);
+    expect(showInstallCard({ ...opts, way: "ios", onSettings: false })).toBe(true);
+  });
+
   it("not when not due, installed, or with nothing to offer", () => {
     expect(showInstallCard({ ...opts, state: INITIAL_INSTALL_STATE })).toBe(false);
     expect(showInstallCard({ ...opts, state: afterDismiss(due, NOW) })).toBe(false);
@@ -197,18 +204,74 @@ describe("offerInstallFirst: the welcome screen's iOS link", () => {
   });
 });
 
+const all = () => Object.values(INSTALL_COPY).join(" ");
+
 describe("the words", () => {
   it("are plain: no jargon", () => {
     const all = Object.values(INSTALL_COPY).join(" ");
     expect(all).not.toMatch(/PWA|progressive|web app|manifest|service worker|IndexedDB|evict/i);
+    // The same "7 days" as Settings' "Where is my data?".
     expect(INSTALL_COPY.iosReason).toBe(
-      "Safari can clear websites' data after a few weeks without a visit. Added to your Home Screen, Ikid keeps it.",
+      "Safari can clear websites' data after 7 days without a visit. Added to your Home Screen, Ikid keeps it.",
     );
+    expect(all).not.toMatch(/few weeks/);
+  });
+
+  it("iOS: one line and two buttons; the desktop card says what it installs", () => {
+    expect(`${INSTALL_COPY.iosTitle} ${INSTALL_COPY.iosLine}`).toBe(
+      "Add Ikid to your Home Screen so Safari can't clear your data",
+    );
+    expect(INSTALL_COPY.iosShowMe).toBe("Show me how");
+    expect(INSTALL_COPY.promptTitle).toBe("Install Ikid as an app");
+    // "One tap away… works offline" is gone from iOS.
+    expect(all()).not.toMatch(/one tap away/i);
   });
 
   it("the storage key is this build's own", () => {
     expect(INSTALL_STATE_KEY).toMatch(/installPrompt$/);
     expect(INSTALL_STATE_KEY).not.toBe("installPrompt");
+  });
+});
+
+// ---- After a backup: never asked to save what was just saved --------------
+
+describe("the iOS card after a backup file is saved", () => {
+  // Local times: "today" is the device's own day.
+  const local = (d: number, h: number, m = 0, sec = 0) => new Date(2026, 11, d, h, m, sec);
+  const today = local(21, 9).toISOString();
+  const now = local(21, 12);
+
+  it("no backup yet: asks for one before moving to the Home Screen", () => {
+    expect(backupSavedToday({ lastExportAt: null, lastSavedAt: today, newSinceBackup: 15 }, now)).toBe(false);
+    expect(iosCardStep(false)).toEqual({ line: INSTALL_COPY.iosMoveData, action: "save" });
+    expect(INSTALL_COPY.iosMoveData).toMatch(/Save a backup file here first/);
+  });
+
+  it("a backup saved today with nothing since: says so, with one Done button", () => {
+    // Recording the backup time is itself a save, a moment later.
+    const saved = { lastExportAt: today, lastSavedAt: local(21, 9, 0, 2).toISOString(), newSinceBackup: 0 };
+    expect(backupSavedToday(saved, now)).toBe(true);
+    expect(iosCardStep(true)).toEqual({
+      line: 'You saved a backup today. After adding Ikid, open it from your Home Screen and choose "I have a backup file".',
+      action: "done",
+    });
+  });
+
+  it("anything added or changed since, or a backup from another day: Save again", () => {
+    expect(backupSavedToday({ lastExportAt: today, lastSavedAt: today, newSinceBackup: 3 }, now)).toBe(false);
+    expect(backupSavedToday({ lastExportAt: today, lastSavedAt: local(21, 10).toISOString(), newSinceBackup: 0 }, now))
+      .toBe(false);
+    expect(backupSavedToday({ lastExportAt: local(19, 9).toISOString(), lastSavedAt: null, newSinceBackup: 0 }, now))
+      .toBe(false);
+    expect(backupSavedToday(undefined, now)).toBe(false);
+    expect(backupSavedToday({ lastExportAt: "rubbish", lastSavedAt: null, newSinceBackup: 0 }, now)).toBe(false);
+  });
+
+  it("the reminder strip answers its own save, and says where the file went", () => {
+    expect(stripSavedLine("ikid-backup-2026-12-21.json", true))
+      .toBe("Backup file ready: ikid-backup-2026-12-21.json. Check it's in Files → Downloads.");
+    expect(stripSavedLine("ikid-backup-2026-12-21.json", false))
+      .toBe("Backup file ready: ikid-backup-2026-12-21.json. Check it's in your Downloads.");
   });
 });
 
@@ -341,8 +404,30 @@ describe("wiring", () => {
     const banner = src("client/src/components/DemoBanner.tsx");
     const own = banner.slice(banner.indexOf("if (!data.isDemo)"), banner.indexOf("async function startOwn"));
     expect(own.indexOf("<BackupReminder")).toBeGreaterThan(-1);
-    expect(own.indexOf("<InstallCard />")).toBeGreaterThan(own.indexOf("<BackupReminder"));
+    expect(own.indexOf("<InstallCard storage={data.browserStorage} />")).toBeGreaterThan(own.indexOf("<BackupReminder"));
     expect(banner).toMatch(/setBackupReminderShown\(shown\)/);
+  });
+
+  it("the strip's save shows its confirmation in place, and holds the card until the next screen", () => {
+    const banner = src("client/src/components/DemoBanner.tsx");
+    const strip = banner.slice(banner.indexOf("function BackupReminder"), banner.indexOf("function StorageWarning"));
+    expect(strip).toMatch(/setSavedFile\(\{ name, path: pathname \}\)/);
+    expect(strip).toMatch(/const confirming = savedFile != null && savedFile\.path === pathname/);
+    // `shown` holds the install card back while the confirmation is up.
+    expect(strip).toMatch(/const shown = !importOpen &&\s*\(confirming \|\|/);
+    expect(strip).toMatch(/role="status"[^>]*>\s*<span aria-hidden="true">✓ <\/span>\{stripSavedLine\(savedFile\.name, onIos\(\)\)\}/);
+  });
+
+  it("the iOS card starts closed, hides on Settings, and Done is recorded like Not now", () => {
+    const card = src("client/src/components/InstallCard.tsx");
+    expect(card).toMatch(/const \[open, setOpen\] = useState\(false\)/);
+    expect(card).toMatch(/\{open && \(/);
+    expect(card).toMatch(/aria-expanded=\{open\}/);
+    expect(card).toMatch(/onSettings = pathname === "\/settings"/);
+    expect(card).toMatch(/step\.action === "done"[\s\S]*?installOffer\.notNow\(\)[\s\S]*?Done/);
+    // The neutral panel, not the pink-and-red that read as an error.
+    expect(card).toMatch(/border-slate-300 bg-white/);
+    expect(card).not.toMatch(/bg-brand-50/);
   });
 
   it("the welcome screen offers install first", () => {

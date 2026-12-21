@@ -421,7 +421,7 @@ describe("update notice", () => {
 
   it("the notice is plain, uses tap-sized buttons, and hides during an import", () => {
     const src = read("client/src/components/UpdateNotice.tsx");
-    expect(src).toContain("A new version of Ikid is ready.");
+    expect(src).toContain("A new version of Ikid is ready. Your data stays as it is.");
     expect(src).toMatch(/Update now/);
     expect(src).toMatch(/Later/);
     expect(src.match(/tap-size/g)?.length).toBeGreaterThanOrEqual(3);

@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+**Clearer install card, backup and restore after the first phone test**
+
+- On iPhone and iPad the install card is now one line, **Add Ikid to your
+  Home Screen** so Safari can't clear your data, with **Show me how** and
+  **Not now**. It no longer shows on Settings, and it's a plain panel, not
+  one that looks like an error.
+- Saving a backup from the reminder strip now says so in its place
+  ("Backup file ready… Check it's in Files → Downloads.") instead of
+  vanishing, and the install card waits for the next screen. With a backup
+  saved today, the card says so and offers **Done** instead of asking for
+  another backup.
+- Settings → **Restore from a backup file** checks the file first. A bank
+  statement picked by mistake gets the welcome screen's explanation, not a
+  request to delete everything.
+- Typing an account name that already exists, in any case, uses that
+  account ("Using Capital One card.") instead of making an empty twin.
+- Smaller things: Safari's limit is "7 days without a visit" everywhere;
+  "rows read" and "already in Ikid" on the import review; "Built-in
+  calculator" in the Planner; the desktop card says **Install Ikid as an
+  app**; the update notice adds "Your data stays as it is."; the backup
+  strip stacks on phones; the demo banner's button no longer runs past its
+  edge; larger tap targets for 🌙, "Review them" and "More options".
+- Landing page: the hero has side padding on phones, the header's
+  **Use Ikid** is readable, and the terminal route is labelled **Install
+  the desktop version (advanced)**.
+
 **Ikid in a browser offers to be installed, once, after your first statement**
 
 - After your first import, a small card says **Keep Ikid one tap away**:
@@ -9,7 +35,7 @@
   In Chrome, Edge and on Android, **Install** opens the browser's own
   install dialog. On iPhone and iPad it shows three steps instead (Share,
   Add to Home Screen, Add), with the reason: Safari can clear a website's
-  data after a few weeks without a visit, and a Home Screen app keeps it.
+  data after 7 days without a visit, and a Home Screen app keeps it.
   It also says that the Home Screen Ikid starts empty, and offers the
   backup file that moves your data across.
 - On iPhone and iPad, the welcome screen offers **Add Ikid to your Home

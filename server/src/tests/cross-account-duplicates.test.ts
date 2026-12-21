@@ -32,7 +32,8 @@ const { seedDefaults } = await import("../services/seedDefaults.js");
 const importService = await import("../services/importService.js");
 const demo = await import("../../../client/src/demo/index.js");
 const { reviewRowStatus } = await import("../../../client/src/lib/phoneUi.js");
-const { defaultImportAccount, importAccountStep } = await import("../../../client/src/lib/importAccount.js");
+const { accountNoteLine, defaultImportAccount, existingAccountNamed, importAccountStep } =
+  await import("../../../client/src/lib/importAccount.js");
 const { lookalikeKey, dateSpan } = await import("../services/importCore.js");
 
 const STMT = fs.readFileSync(path.resolve(__dirname, "../../../docs/reviews/2026-12-no-install-app/stmt.csv"), "utf8");
@@ -231,6 +232,26 @@ describe("import dialog: which account it starts on", () => {
   it("no accounts: no account (the new-account fields open); opened for an account: that one", () => {
     expect(defaultImportAccount([], [])).toBe("");
     expect(defaultImportAccount(accts, [], 3)).toBe(3);
+  });
+});
+
+describe("import dialog: a typed name that already exists picks that account", () => {
+  const accounts = [{ id: 1, name: "Chase checking" }, { id: 2, name: "Capital One card" }];
+  it("matches whatever the case and spaces, and says which one it used", () => {
+    expect(existingAccountNamed(accounts, "Capital One card")?.id).toBe(2);
+    expect(existingAccountNamed(accounts, "  capital ONE card ")?.id).toBe(2);
+    expect(accountNoteLine("using", "Capital One card")).toBe("Using Capital One card.");
+    expect(accountNoteLine("added", "Amex")).toBe("Added Amex.");
+  });
+  it("a different name, or none, is a new account", () => {
+    expect(existingAccountNamed(accounts, "Capital One")).toBeUndefined();
+    expect(existingAccountNamed(accounts, "  ")).toBeUndefined();
+  });
+  it("the dialog looks before it creates", () => {
+    const src = fs.readFileSync(path.resolve(__dirname, "../../../client/src/components/ImportDialog.tsx"), "utf8");
+    const create = src.slice(src.indexOf("async function createAccount"), src.indexOf("async function addAccount"));
+    expect(create.indexOf("existingAccountNamed(accounts, name)")).toBeGreaterThan(-1);
+    expect(create.indexOf("existingAccountNamed(accounts, name)")).toBeLessThan(create.indexOf('api.post<AccountDTO>("/api/accounts"'));
   });
 });
 

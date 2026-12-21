@@ -68,3 +68,19 @@ export function importAccountStep(s: {
   if (s.accountId === "choose") return { kind: "choose", message: CHOOSE_ACCOUNT_MESSAGE };
   return { kind: "use", accountId: s.accountId === "" ? null : s.accountId };
 }
+
+/**
+ * An account already called this, ignoring case and spaces at either end.
+ * Typing "capital one card" when "Capital One card" exists picks that one
+ * rather than making an empty twin of it.
+ */
+export function existingAccountNamed<T extends { name: string }>(accounts: T[], name: string): T | undefined {
+  const want = name.trim().toLocaleLowerCase();
+  if (!want) return undefined;
+  return accounts.find((a) => a.name.trim().toLocaleLowerCase() === want);
+}
+
+/** What the dialog says under the account choice after a name was typed. */
+export function accountNoteLine(kind: "added" | "using", name: string): string {
+  return kind === "added" ? `Added ${name}.` : `Using ${name}.`;
+}

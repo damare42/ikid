@@ -78,6 +78,8 @@
   .nav{display:flex;align-items:center;gap:20px;height:64px}
   .nav a{color:var(--text);text-decoration:none;font-size:13px;font-weight:600}
   .nav a:hover{color:var(--accent-ink)}
+  /* The header's "Use Ikid": .nav a would otherwise win and draw it dark on red. */
+  .nav a.btn-primary,.nav a.btn-primary:hover{color:#fff}
   .nav .hide-sm{display:none}
   @media(min-width:700px){ .nav .hide-sm{display:inline} }
   .brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:20px;letter-spacing:-.03em;margin-right:auto}
@@ -87,10 +89,10 @@
   .btn-primary:hover{background:var(--accent-ink)}
   .btn-ghost{border-color:var(--line);color:var(--text)}
   .btn-ghost:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
-  @media (prefers-color-scheme: dark){ .btn-primary{color:#201e1d} }
+  @media (prefers-color-scheme: dark){ .btn-primary,.nav a.btn-primary,.nav a.btn-primary:hover{color:#201e1d} }
 
   /* Hero */
-  .hero{padding:72px 0 56px;display:grid;gap:44px;align-items:center}
+  .hero{padding:72px 24px 56px;display:grid;gap:44px;align-items:center}
   @media(min-width:900px){ .hero{grid-template-columns:1.05fr .95fr} }
   .hero p.lead{font-size:19px;max-width:56ch;margin-top:18px}
   .cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}
@@ -209,7 +211,7 @@
       <div class="cta">
         <a class="btn btn-primary" href="app/">Use Ikid →</a>
         <a class="btn btn-ghost" href="demo/">Try the demo</a>
-        <a class="btn btn-ghost" href="#start">Install it on your computer</a>
+        <a class="btn btn-ghost" href="#start">Install the desktop version (advanced)</a>
       </div>
       <p class="note">
         <strong>Use Ikid</strong> runs entirely in your browser and keeps your data there, on your

@@ -3,7 +3,9 @@
  *
  *  - `InstallCard` — a row under the top bar, after the first import (rules
  *    in lib/installPrompt.ts). Chrome, Edge and Android get the browser's own
- *    Install dialog; iOS gets the Share, then Add to Home Screen steps.
+ *    Install dialog; iOS gets one line, and "Show me how" opens the Share,
+ *    then Add to Home Screen steps. Not on Settings, which has its own
+ *    backup buttons.
  *  - `InstallFirst` — iOS, on the welcome screen: the same steps, offered
  *    before any data goes in, since a Home Screen app keeps its own data.
  *
@@ -12,13 +14,16 @@
  * attribute (the page's Content-Security-Policy allows neither).
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { useLocation } from "react-router-dom";
+import type { BrowserStorageStatus } from "@shared/demo";
 import {
   BACKUP_REMINDER_EVENT, IMPORT_DIALOG_EVENT, isBackupReminderShown, isImportDialogOpen,
 } from "../lib/appEvents";
+import { backupSavedToday } from "../lib/backupNudge";
 import { saveBackupFile } from "../lib/browserBackup";
 import { BUILD } from "../lib/build";
 import { onIos, runningStandalone, installOffer } from "../lib/installOffer";
-import { INSTALL_COPY, offerInstallFirst, showInstallCard } from "../lib/installPrompt";
+import { INSTALL_COPY, iosCardStep, offerInstallFirst, showInstallCard } from "../lib/installPrompt";
 import { ErrorNote } from "./ui";
 
 /** Safari's Share symbol: a box with an arrow leaving it. */
@@ -83,19 +88,24 @@ function useWindowFlag(event: string, read: () => boolean): boolean {
   return value;
 }
 
-export default function InstallCard() {
+export default function InstallCard({ storage }: {
+  /** The banner's storage status: whether a backup saved today has everything. */
+  storage?: BrowserStorageStatus;
+}) {
   // Re-read on every change the offer announces (event held, answer given).
   useSyncExternalStore(installOffer.subscribe, installOffer.version);
   const importDialogOpen = useWindowFlag(IMPORT_DIALOG_EVENT, isImportDialogOpen);
   const backupReminderShown = useWindowFlag(BACKUP_REMINDER_EVENT, isBackupReminderShown);
+  const { pathname } = useLocation();
+  const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   if (BUILD !== "app") return null;
   const state = installOffer.state();
   const way = installOffer.way();
-  if (!showInstallCard({ state, way, importDialogOpen, backupReminderShown })) return null;
+  const onSettings = pathname === "/settings";
+  if (!showInstallCard({ state, way, importDialogOpen, backupReminderShown, onSettings })) return null;
 
   async function install() {
     setBusy(true);
@@ -110,7 +120,8 @@ export default function InstallCard() {
     setBusy(true);
     setError(null);
     try {
-      setSaved(await saveBackupFile());
+      // The banner refetches; with the backup in, the line below says so.
+      await saveBackupFile();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -123,9 +134,11 @@ export default function InstallCard() {
       Not now
     </button>
   );
+  const step = iosCardStep(backupSavedToday(storage, new Date()));
 
+  // The neutral panel: this is an offer, not a warning.
   return (
-    <div className="no-print border border-brand-600 bg-brand-50 px-4 py-3 dark:border-brand-400 dark:bg-slate-900">
+    <div className="no-print border-b border-slate-300 bg-white px-4 py-2 dark:border-slate-700 dark:bg-slate-900">
       <section
         aria-labelledby="install-card-title"
         className="mx-auto flex w-full max-w-[1200px] flex-col gap-2 text-sm text-slate-700 dark:text-slate-300"
@@ -133,7 +146,7 @@ export default function InstallCard() {
         {way === "prompt" ? (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <p className="min-w-0 flex-1 basis-64">
-              <b id="install-card-title" className="text-slate-900 dark:text-slate-50">{INSTALL_COPY.title}.</b>{" "}
+              <b id="install-card-title" className="text-slate-900 dark:text-slate-50">{INSTALL_COPY.promptTitle}.</b>{" "}
               {INSTALL_COPY.promptBody}
             </p>
             <div className="flex shrink-0 items-center gap-2">
@@ -145,21 +158,45 @@ export default function InstallCard() {
           </div>
         ) : (
           <>
-            <p>
-              <b id="install-card-title" className="text-slate-900 dark:text-slate-50">{INSTALL_COPY.title}.</b>{" "}
-              {INSTALL_COPY.iosBody}
-            </p>
-            <p>{INSTALL_COPY.iosReason}</p>
-            <IosSteps />
-            <p>{INSTALL_COPY.iosMoveData}</p>
-            {saved && <p role="status" className="font-semibold text-emerald-800 dark:text-emerald-300">✓ Backup file ready: {saved}.</p>}
-            {error && <ErrorNote message={error} />}
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              {notNow}
-              <button className="btn-primary tap-size" onClick={() => void saveBackup()} disabled={busy}>
-                {busy ? "Preparing…" : "Save a backup file"}
-              </button>
+            {/* One line until asked: on a phone the steps used to push every
+                total below the fold. */}
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <p className="min-w-0 flex-1 basis-56">
+                <b id="install-card-title" className="text-slate-900 dark:text-slate-50">{INSTALL_COPY.iosTitle}</b>{" "}
+                {INSTALL_COPY.iosLine}.
+              </p>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  className="btn-ghost tap-size shrink-0"
+                  aria-expanded={open}
+                  aria-controls="install-card-steps"
+                  onClick={() => setOpen((o) => !o)}
+                >
+                  {INSTALL_COPY.iosShowMe}
+                </button>
+                {notNow}
+              </div>
             </div>
+            {open && (
+              <div id="install-card-steps" className="flex flex-col gap-3 pb-1">
+                <IosSteps />
+                <p aria-live="polite">{step.line}</p>
+                {error && <ErrorNote message={error} />}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  {step.action === "done" ? (
+                    // Recorded like "Not now": nothing left to ask for now.
+                    <button className="btn-primary tap-size" onClick={() => installOffer.notNow()}>
+                      Done
+                    </button>
+                  ) : (
+                    <button className="btn-primary tap-size" onClick={() => void saveBackup()} disabled={busy}>
+                      {busy ? "Preparing…" : "Save a backup file"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
           </>
         )}
       </section>

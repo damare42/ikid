@@ -4,6 +4,7 @@ import { IkidLogo } from "../components/Logo";
 import { InstallFirst } from "../components/InstallCard";
 import { api, ApiRequestError } from "../lib/api";
 import { setFlash } from "../lib/flash";
+import { NOT_A_BACKUP } from "../lib/settingsCopy";
 
 /**
  * The browser build's first screen: how do you want to start?
@@ -20,8 +21,6 @@ import { setFlash } from "../lib/flash";
  */
 type Choice = "own" | "sample" | "backup";
 
-const NOT_A_BACKUP =
-  "That file isn't an Ikid backup file. Backup files are named like ikid-backup-2026-12-20.json.";
 
 export default function Start({ storageEnabled, onChosen }: {
   storageEnabled: boolean;

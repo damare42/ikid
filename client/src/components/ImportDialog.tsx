@@ -16,7 +16,9 @@ import { DATA_CHANGED_EVENT, announceDataChanged } from "../lib/browserBackup";
 import { setImportDialogOpen } from "../lib/appEvents";
 import { installOffer } from "../lib/installOffer";
 import { KeepItSafe, keepItSafeOffers } from "./KeepItSafe";
-import { defaultImportAccount, importAccountStep, type AccountChoice } from "../lib/importAccount";
+import {
+  accountNoteLine, defaultImportAccount, existingAccountNamed, importAccountStep, type AccountChoice,
+} from "../lib/importAccount";
 import { START_OWN_CONFIRM, USE_APP_LABEL } from "../lib/sampleDataCopy";
 import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
 
@@ -67,7 +69,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   const [newType, setNewType] = useState<AccountDTO["type"]>("checking");
   const [savingAccount, setSavingAccount] = useState(false);
   const [accountError, setAccountError] = useState<string | null>(null);
-  const [addedAccount, setAddedAccount] = useState<string | null>(null);
+  const [accountNote, setAccountNote] = useState<string | null>(null);
   // Browser build only: is it showing the generated demo, or the visitor's own data?
   const { data: demoStatus, refresh: refreshDemoStatus } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
   // The "Keep a copy somewhere safe" step is decided once per import, from the
@@ -124,8 +126,18 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
 
   /** Create the account and select it; null (with an inline error) if that failed. */
   async function createAccount(name: string): Promise<AccountDTO | null> {
-    setSavingAccount(true);
     setAccountError(null);
+    // Already there under that name (any case): use it, don't make a twin.
+    const existing = existingAccountNamed(accounts, name);
+    if (existing) {
+      accountTouched.current = true;
+      setAccountId(existing.id);
+      setAddingAccount(false);
+      setNewName("");
+      setAccountNote(accountNoteLine("using", existing.name));
+      return existing;
+    }
+    setSavingAccount(true);
     try {
       const created = await api.post<AccountDTO>("/api/accounts", { name, type: newType });
       setAccounts((list) => [...list, created]);
@@ -133,7 +145,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
       setAccountId(created.id);
       setAddingAccount(false);
       setNewName("");
-      setAddedAccount(created.name);
+      setAccountNote(accountNoteLine("added", created.name));
       return created;
     } catch (e) {
       setAccountError((e as Error).message);
@@ -154,7 +166,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
 
   function chooseAccount(value: string) {
     accountTouched.current = true;
-    setAddedAccount(null);
+    setAccountNote(null);
     setError(null);
     if (value === "new") {
       setAddingAccount(true);
@@ -401,8 +413,8 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
               <option value="new">＋ New account…</option>
               <option value="">Not sure — skip for now</option>
             </select>
-            {addedAccount && !addingAccount && (
-              <p className="mt-1.5 text-xs text-pos dark:text-pos-dark" role="status">Added {addedAccount}.</p>
+            {accountNote && !addingAccount && (
+              <p className="mt-1.5 text-xs text-pos dark:text-pos-dark" role="status">{accountNote}</p>
             )}
             {addingAccount && (
               <div className="mt-2 space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
@@ -508,14 +520,14 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span className="font-medium">{preview.filename}</span>
-            <span className="text-slate-500">{preview.totalRows} rows parsed</span>
-            {addedAccount && (
-              <span className="text-pos dark:text-pos-dark" role="status">Added {addedAccount}.</span>
+            <span className="text-slate-500">{preview.totalRows} rows read</span>
+            {accountNote && (
+              <span className="text-pos dark:text-pos-dark" role="status">{accountNote}</span>
             )}
             {dupCount > 0 && (
               <span className="flex items-center gap-2">
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
-                  {dupCount} duplicate{dupCount === 1 ? "" : "s"}{forcedCount > 0 ? ` · ${forcedCount} kept` : " skipped"}
+                  {dupCount} already in Ikid{forcedCount > 0 ? ` · ${forcedCount} kept` : ""}
                 </span>
                 {/* Not offered when the whole file is already here: that one tap
                     would double every total. Rows can still be ticked one by one. */}

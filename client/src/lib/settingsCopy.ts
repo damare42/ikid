@@ -19,6 +19,15 @@ export function backupStatusLine(lastExportAt: string | null | undefined): strin
 
 const transactions = (n: number) => `${n} ${n === 1 ? "transaction" : "transactions"}`;
 
+/**
+ * A file that isn't an Ikid backup, picked by mistake (a bank statement,
+ * usually). Said the same on the welcome screen and in Settings; Settings
+ * adds where statements go instead, since ↑ Import is right there.
+ */
+export const NOT_A_BACKUP =
+  "That file isn't an Ikid backup file. Backup files are named like ikid-backup-2026-12-20.json.";
+export const NOT_A_BACKUP_IN_SETTINGS = `${NOT_A_BACKUP} To add a bank statement, use ↑ Import.`;
+
 /** The replace restore's dialog. */
 export function replaceConfirmCopy(filename: string) {
   return {

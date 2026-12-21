@@ -10,6 +10,8 @@
  *  - The in-browser API says "this browser", never "demo", where it names
  *    the data.
  *  - Settings and the sample data card ask with dialogs, not `confirm()`.
+ *  - Restore checks the file is a backup file before asking to replace
+ *    anything, and says the welcome screen's words when it isn't.
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -18,8 +20,10 @@ import {
   LAST_EXPORT_KEY, handle, memoryBackend, setPersistBackend,
 } from "../../../client/src/demo/index.js";
 import { backupNudge } from "../../../client/src/lib/backupNudge.js";
+import { EXPORT_FORMAT, looksLikeBackupFile } from "../services/backupFileCheck.js";
+import { EXPORT_FORMAT as EXPORT_SERVICE_FORMAT } from "../services/exportService.js";
 import {
-  MERGE_HELP, MERGE_LABEL, REFUSED_LINE, REMOVED_BY_LINE, STORED_LINE, TRY_SAMPLE_CONFIRM, backupStatusLine,
+  MERGE_HELP, MERGE_LABEL, NOT_A_BACKUP, NOT_A_BACKUP_IN_SETTINGS, REFUSED_LINE, REMOVED_BY_LINE, STORED_LINE, TRY_SAMPLE_CONFIRM, backupStatusLine,
   keptLine, mergedLine, replaceConfirmCopy, restoredLine, sampleCardKind, storageSizeLine, unsavedWarning,
 } from "../../../client/src/lib/settingsCopy.js";
 import type { ExportDocument } from "../services/exportService.js";
@@ -214,6 +218,49 @@ describe("Settings copy (browser build)", () => {
     expect(sampleCardKind({ isDemo: false, canLoadHere: true })).toBe("empty");
     expect(sampleCardKind({ isDemo: false, canLoadHere: false })).toBeNull(); // own data
     expect(sampleCardKind({ isDemo: false, canLoadHere: false, browserStorage: { readOnly: {} } })).toBeNull();
+  });
+});
+
+describe("restore: is it a backup file? asked before anything is replaced", () => {
+  const CSV = "Date,Description,Amount\n2026-11-01,PAYROLL,3250.00\n";
+
+  it("a real backup file passes", async () => {
+    expect(looksLikeBackupFile(JSON.stringify(await octoberBackup()))).toBe(true);
+    expect(EXPORT_FORMAT).toBe(EXPORT_SERVICE_FORMAT);
+  });
+
+  it("a bank statement, other JSON, or nothing doesn't", () => {
+    expect(looksLikeBackupFile(CSV)).toBe(false);
+    expect(looksLikeBackupFile("")).toBe(false);
+    expect(looksLikeBackupFile("%PDF-1.7")).toBe(false);
+    expect(looksLikeBackupFile("null")).toBe(false);
+    expect(looksLikeBackupFile("[]")).toBe(false);
+    expect(looksLikeBackupFile(JSON.stringify([{ format: EXPORT_FORMAT }]))).toBe(false);
+    expect(looksLikeBackupFile('{"format":"something-else","version":1}')).toBe(false);
+  });
+
+  it("says the welcome screen's words, plus where statements go", () => {
+    expect(NOT_A_BACKUP).toBe(
+      "That file isn't an Ikid backup file. Backup files are named like ikid-backup-2026-12-20.json.",
+    );
+    expect(NOT_A_BACKUP_IN_SETTINGS).toBe(
+      "That file isn't an Ikid backup file. Backup files are named like ikid-backup-2026-12-20.json. " +
+        "To add a bank statement, use ↑ Import.",
+    );
+  });
+
+  it("Settings checks the file before the Replace dialog opens; the welcome screen shares the words", () => {
+    const read = (rel: string) => readFileSync(path.resolve(__dirname, "../../../client/src", rel), "utf8");
+    const settings = read("pages/Settings.tsx");
+    const pick = settings.slice(settings.indexOf("function pick("), settings.indexOf("const warning ="));
+    const check = pick.indexOf("!looksLikeBackupFile(text)");
+    expect(check).toBeGreaterThan(-1);
+    expect(pick.indexOf("onError(NOT_A_BACKUP_IN_SETTINGS)")).toBeGreaterThan(check);
+    expect(pick.indexOf("setReplacing(f)")).toBeGreaterThan(pick.indexOf("onError(NOT_A_BACKUP_IN_SETTINGS)"));
+    expect(pick.indexOf('void restore(f, "merge")')).toBeGreaterThan(check);
+    const start = read("pages/Start.tsx");
+    expect(start).toMatch(/import \{ NOT_A_BACKUP \} from "..\/lib\/settingsCopy"/);
+    expect(start).not.toMatch(/const NOT_A_BACKUP =/);
   });
 });
 

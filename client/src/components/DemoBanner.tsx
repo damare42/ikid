@@ -25,13 +25,17 @@
  *              slate-950 on amber-300  8.93:1   chip
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import type {
   BrowserOtherTabNotice, BrowserReadOnlyState, BrowserStorageStatus, DemoLoadResultDTO, DemoStatusDTO,
 } from "@shared/demo";
 import { api } from "../lib/api";
 import { DATA_CHANGED_EVENT, saveBackupFile } from "../lib/browserBackup";
 import { IMPORT_DIALOG_EVENT, isImportDialogOpen, setBackupReminderShown } from "../lib/appEvents";
-import { NUDGE_DISMISSED_KEY, NUDGE_DISMISSED_PENDING, backupNudge, nudgeFingerprint } from "../lib/backupNudge";
+import {
+  NUDGE_DISMISSED_KEY, NUDGE_DISMISSED_PENDING, backupNudge, nudgeFingerprint, stripSavedLine,
+} from "../lib/backupNudge";
+import { onIos } from "../lib/installOffer";
 import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
 import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM, USE_APP_LABEL } from "../lib/sampleDataCopy";
 import { TRY_SAMPLE_CONFIRM, sampleCardKind } from "../lib/settingsCopy";
@@ -93,7 +97,7 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
         <BackupReminder status={data} />
         {/* After the first import, in the same slot, and only while the
             backup reminder isn't showing (components/InstallCard.tsx). */}
-        <InstallCard />
+        <InstallCard storage={data.browserStorage} />
       </>
     );
   }
@@ -150,7 +154,9 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
           </span>
           <DetailToggle profile={data.profile} range={data.range} storage={data.browserStorage} />
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {/* Not shrink-0: on a phone the two buttons are wider than the
+            banner, and wrap rather than run past its edge. */}
+        <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
           <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={() => setAsking("reset")} disabled={busy}>
             {busy ? "Working…" : "↺ Start the sample over"}
           </button>
@@ -271,6 +277,15 @@ function readDismissed(): string | null {
  * long ago the backup was.
  */
 function BackupReminder({ status }: { status: DemoStatusDTO }) {
+  const { pathname } = useLocation();
+  // "Save a backup file" worked: said in the strip's place until the next
+  // screen, and the install card waits until then too, so a save is never
+  // answered by another request to save.
+  const [savedFile, setSavedFile] = useState<{ name: string; path: string } | null>(null);
+  const confirming = savedFile != null && savedFile.path === pathname;
+  useEffect(() => {
+    if (savedFile && savedFile.path !== pathname) setSavedFile(null);
+  }, [savedFile, pathname]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(readDismissed);
@@ -288,12 +303,22 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
   const input = storage ? { transactions: status.counts.transactions, storage } : null;
   const nudge = input && storage?.enabled && !storage.firstRun ? backupNudge(input, new Date()) : null;
   const fingerprint = input && nudge ? nudgeFingerprint(input, nudge) : null;
-  const shown = !importOpen && fingerprint != null && dismissed !== fingerprint && dismissed !== NUDGE_DISMISSED_PENDING;
+  const shown = !importOpen &&
+    (confirming || (fingerprint != null && dismissed !== fingerprint && dismissed !== NUDGE_DISMISSED_PENDING));
   // The install card waits while this is up (lib/appEvents.ts). Before paint,
   // so the card never flashes up for a frame beside it.
   useLayoutEffect(() => setBackupReminderShown(shown), [shown]);
   useLayoutEffect(() => () => setBackupReminderShown(false), []);
   if (importOpen) return null;
+  if (confirming && savedFile) {
+    return (
+      <div className="no-print border border-emerald-300 bg-emerald-50 px-4 py-2 dark:border-emerald-800 dark:bg-emerald-950">
+        <p role="status" className="mx-auto w-full max-w-[1200px] text-[13px] text-emerald-900 dark:text-emerald-100">
+          <span aria-hidden="true">✓ </span>{stripSavedLine(savedFile.name, onIos())}
+        </p>
+      </div>
+    );
+  }
   if (!input || !nudge || fingerprint == null) return null;
   const shownFingerprint: string = fingerprint;
   if (dismissed === fingerprint) return null;
@@ -325,7 +350,8 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
     setBusy(true);
     setError(null);
     try {
-      await saveBackupFile(); // announces the change; the banner refetches
+      const name = await saveBackupFile(); // announces the change; the banner refetches
+      setSavedFile({ name, path: pathname });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -335,14 +361,18 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
 
   return (
     <div className="no-print border border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
-      <div role="status" className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+      {/* On a phone the sentence sits above the buttons rather than being
+          squeezed into a narrow column beside them. */}
+      <div role="status" className="mx-auto flex w-full max-w-[1200px] flex-col gap-2 text-[13px] sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-1">
         <span className="min-w-0 flex-1 text-slate-700 dark:text-slate-300">{nudge.text}</span>
-        <button className="btn-primary shrink-0 !py-1 text-xs" onClick={save} disabled={busy}>
-          {busy ? "Preparing…" : "Save a backup file"}
-        </button>
-        <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={notNow} disabled={busy}>
-          Not now
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button className="btn-primary shrink-0 !py-1 text-xs" onClick={save} disabled={busy}>
+            {busy ? "Preparing…" : "Save a backup file"}
+          </button>
+          <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={notNow} disabled={busy}>
+            Not now
+          </button>
+        </div>
       </div>
       {error && <div className="mx-auto mt-2 w-full max-w-[1200px]"><ErrorNote message={error} /></div>}
     </div>

@@ -5,11 +5,12 @@ import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
 import { USE_APP_LABEL } from "../lib/sampleDataCopy";
 import { announceDataChanged, saveBackupFile } from "../lib/browserBackup";
 import { backupReadyLine } from "../lib/backupNudge";
+import { looksLikeBackupFile } from "@engine/backupFileCheck.js";
 import { requestDurableStorage } from "../lib/durableStorage";
 import { setFlash } from "../lib/flash";
 import {
   MERGE_HELP, MERGE_LABEL, REFUSED_LINE, REMOVED_BY_LINE, STORED_LINE, backupStatusLine, keptLine, mergedLine,
-  replaceConfirmCopy, restoredLine, storageSizeLine, unsavedWarning,
+  NOT_A_BACKUP_IN_SETTINGS, replaceConfirmCopy, restoredLine, storageSizeLine, unsavedWarning,
 } from "../lib/settingsCopy";
 import { useFetch } from "../hooks/useFetch";
 import { setCurrency } from "../lib/format";
@@ -431,10 +432,23 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
   }
 
   function pick(mode: "merge" | "replace") {
-    return (e: ChangeEvent<HTMLInputElement>) => {
+    return async (e: ChangeEvent<HTMLInputElement>) => {
       const f = e.target.files?.[0];
       e.target.value = ""; // let the same file be chosen twice
       if (!f) return;
+      onError("");
+      // Checked before anything asks to delete what's here: a statement
+      // picked by mistake gets the welcome screen's answer, not a confirm.
+      let text: string | null = null;
+      try {
+        text = await f.text();
+      } catch {
+        /* unreadable: same answer as a wrong file */
+      }
+      if (text == null || !looksLikeBackupFile(text)) {
+        onError(NOT_A_BACKUP_IN_SETTINGS);
+        return;
+      }
       if (mode === "replace") {
         setSavedFirst(null);
         setReplacing(f);
@@ -454,18 +468,18 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
         <button className="btn-primary" onClick={save} disabled={busy}>Save a backup file</button>
         <label className={`btn-ghost cursor-pointer ${FILE_LABEL_FOCUS} ${busy ? "pointer-events-none opacity-50" : ""}`}>
           {busy ? "Restoring…" : "Restore from a backup file…"}
-          <input type="file" accept=".json,application/json" className="sr-only" onChange={pick("replace")} />
+          <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pick("replace")(e)} />
         </label>
       </div>
       {/* Adding to what's here makes no sense on sample data (it would mix
           made-up and real numbers), and the browser refuses it, so it isn't offered. */}
       {status && !status.isDemo && (
         <details className="text-sm">
-          <summary className="cursor-pointer py-2 text-slate-600 dark:text-slate-300">More options</summary>
+          <summary className="tap-size cursor-pointer py-2 text-slate-600 dark:text-slate-300">More options</summary>
           <div className="mt-2 space-y-1">
             <label className={`btn-ghost cursor-pointer ${FILE_LABEL_FOCUS} ${busy ? "pointer-events-none opacity-50" : ""}`}>
               {MERGE_LABEL}
-              <input type="file" accept=".json,application/json" className="sr-only" onChange={pick("merge")} />
+              <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pick("merge")(e)} />
             </label>
             <p className="text-xs text-slate-500 dark:text-slate-400">{MERGE_HELP}</p>
           </div>
@@ -622,11 +636,11 @@ function PortableData({ onMessage, onError, onImported }: {
         </a>
         <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
           {busy ? "Importing…" : "Import JSON (merge)"}
-          <input type="file" accept=".json,application/json" className="hidden" onChange={pick("merge")} />
+          <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => void pick("merge")(e)} />
         </label>
         <label className={`btn-ghost cursor-pointer text-rose-500 dark:text-rose-400 ${busy ? "pointer-events-none opacity-50" : ""}`}>
           Import JSON (replace all)
-          <input type="file" accept=".json,application/json" className="hidden" onChange={pick("replace")} />
+          <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => void pick("replace")(e)} />
         </label>
       </div>
 

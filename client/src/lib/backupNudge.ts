@@ -75,6 +75,33 @@ export function backupReadyLine(filename: string): string {
     "for example on a USB stick or in your own cloud storage.";
 }
 
+/**
+ * The reminder strip's answer once its "Save a backup file" worked, shown in
+ * the strip's place until the next screen. On iPhone and iPad the file goes
+ * to the Files app, so that's where it says to look.
+ */
+export function stripSavedLine(filename: string, ios: boolean): string {
+  return `Backup file ready: ${filename}. ` +
+    (ios ? "Check it's in Files → Downloads." : "Check it's in your Downloads.");
+}
+
+/**
+ * A backup file saved today with nothing changed since: everything here is
+ * in it. The iOS install card then says so instead of asking for another.
+ */
+export function backupSavedToday(
+  storage: Pick<BrowserStorageStatus, "lastExportAt" | "lastSavedAt" | "newSinceBackup"> | null | undefined,
+  now: Date,
+): boolean {
+  if (!storage?.lastExportAt) return false;
+  const last = new Date(storage.lastExportAt);
+  if (Number.isNaN(last.getTime())) return false;
+  if (last.toDateString() !== now.toDateString()) return false;
+  if ((storage.newSinceBackup ?? 0) > 0) return false;
+  const saved = storage.lastSavedAt ? Date.parse(storage.lastSavedAt) : NaN;
+  return Number.isNaN(saved) || saved - last.getTime() <= SAVED_AFTER_BACKUP_GRACE_MS;
+}
+
 /** sessionStorage key for "Not now" on the backup reminder. */
 export const NUDGE_DISMISSED_KEY = STORAGE.key("backupNudgeDismissed");
 /**

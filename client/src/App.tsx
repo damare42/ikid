@@ -216,7 +216,7 @@ function MobileNav({ open, onClose, onSearch }: {
             </div>
           ))}
         </div>
-        <div className="mt-5 border-t border-slate-100 pt-3 text-[12px] text-slate-400 dark:border-slate-800">
+        <div className="mt-5 border-t border-slate-100 pt-3 text-[12px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
           {FOOTER_LINE}
         </div>
       </nav>
@@ -516,7 +516,7 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
           ))}
         </nav>
         {!railCollapsed && (
-          <div className="mt-4 border-t border-slate-100 pt-3 text-[12px] text-slate-400 dark:border-slate-800">
+          <div className="mt-4 border-t border-slate-100 pt-3 text-[12px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
             {FOOTER_LINE}
           </div>
         )}
@@ -552,7 +552,7 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
           </form>
           <div className="ml-auto flex items-center gap-2">
             <button className="btn-primary whitespace-nowrap" onClick={() => setImportOpen(true)}>↑ Import</button>
-            <button className="btn-ghost !px-2" onClick={toggleTheme} title="Toggle dark mode">
+            <button className="btn-ghost tap-size !px-2" onClick={toggleTheme} title="Toggle dark mode">
               {document.documentElement.classList.contains("dark") ? "☀️" : "🌙"}
             </button>
             <AvatarMenu auth={auth} />

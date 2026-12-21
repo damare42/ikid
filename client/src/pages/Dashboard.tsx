@@ -307,7 +307,7 @@ export default function Dashboard() {
           </span>
           <button
             type="button"
-            className="font-medium text-brand-600 hover:underline dark:text-brand-400"
+            className="tap-size inline-flex items-center font-medium text-brand-600 hover:underline dark:text-brand-400"
             onClick={() => navigate(`/transactions?categoryId=${unknownId}&from=${s.from}&to=${s.to}`, { state: { back: true } })}
           >
             Review them

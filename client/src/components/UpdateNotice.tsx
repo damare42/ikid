@@ -31,7 +31,7 @@ export default function UpdateNotice() {
       <span className="min-w-0 flex-1">
         {elsewhere
           ? "Ikid was updated in another tab. Reload this one to keep using it."
-          : "A new version of Ikid is ready."}
+          : "A new version of Ikid is ready. Your data stays as it is."}
       </span>
       <div className="flex shrink-0 items-center gap-2">
         {elsewhere ? (

@@ -41,8 +41,11 @@
  * before a single row is written.
  */
 import { z } from "zod";
+import { EXPORT_FORMAT } from "./backupFileCheck.js";
 
-export const EXPORT_FORMAT = "ikid-export";
+// Defined beside the quick "is this a backup file?" check, which the app's
+// pages use without pulling in zod.
+export { EXPORT_FORMAT };
 /**
  * 2 added merchant aliases, investment quarters, `accountType` on assets and
  * `cleared` on transactions. All optional, so a version-1 file still restores.
