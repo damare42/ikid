@@ -35,17 +35,17 @@ export const MANUAL_HASH_PREFIX = "demo-manual-";
  * recognise hashes it wrote. Not SHA-256 and not for anything else.
  */
 export function legacyBrowserDigest(input: string): string {
-  // Fed from backup files: make sure it is a real string, whose length is
-  // its length, whatever the file held.
-  input = String(input);
+  // Fed from backup files: work on the UTF-16 code units of a real string
+  // (split("") yields code units, as charCodeAt does), whatever the file held.
+  const codes = String(input).split("").map((c) => BigInt(c.charCodeAt(0)));
   const OFFSET = 0xcbf29ce4n;
   const PRIME = 0x01000193n;
   const MASK = (1n << 64n) - 1n;
   const lanes: string[] = [];
   for (let seed = 0; seed < 4; seed++) {
     let h = (OFFSET + BigInt(seed) * 0x9e3779b97f4a7c15n) & MASK;
-    for (let i = 0; i < input.length; i++) {
-      h ^= BigInt(input.charCodeAt(i));
+    for (const code of codes) {
+      h ^= code;
       h = (h * PRIME) & MASK;
       h ^= h >> 29n;
     }

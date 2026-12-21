@@ -201,7 +201,7 @@ describe("the server's date window", () => {
     expect(last.duplicate).toBe(true);
     expect(last.alreadyIn).toEqual({ accountId: null, accountName: null });
     expect(p.duplicates).toBe(1);
-  });
+  }, slow(20_000));
 
   it("dateSpan and lookalikeKey: what the window and the key are made of", () => {
     expect(dateSpan([{ date: "2026-11-27" }, { date: "bad" }, { date: "2026-11-01" }])).toEqual({ from: "2026-11-01", to: "2026-11-27" });

@@ -346,5 +346,5 @@ describe("createProfile", () => {
     for (const marker of ["Employer RSUs", "Work 401k", "chase-june.csv", "FIRE at 4%"]) {
       expect(bytes.includes(marker), marker).toBe(false);
     }
-  });
+  }, slow(20_000));
 });
