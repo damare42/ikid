@@ -7,7 +7,7 @@ import type { AssetDTO, AssetKind, NetWorthPoint, NetWorthSummary } from "@share
 import { api } from "../lib/api";
 import { useFetch } from "../hooks/useFetch";
 import { fmtMoney, fmtMonth } from "../lib/format";
-import { Card, EmptyState, ErrorNote, Modal, Spinner, StatCard } from "../components/ui";
+import { Badge, Card, EmptyState, ErrorNote, Modal, Spinner, StatCard } from "../components/ui";
 import { legendLabel, useChartColors } from "../lib/chartColors";
 
 const ASSET_KINDS: { value: AssetKind; label: string }[] = [
@@ -17,6 +17,47 @@ const ASSET_KINDS: { value: AssetKind; label: string }[] = [
   { value: "vehicle", label: "🚗 Vehicle" },
   { value: "other", label: "💰 Other asset" },
 ];
+/**
+ * Investment account types, mirroring services/quarterCore.ts.
+ *
+ * The tax treatment is why these are separate accounts at all, and it is what
+ * the retirement planner needs to know — which of these you can reach before
+ * 59½ and at what cost is the whole bridge calculation.
+ */
+const ACCOUNT_TYPES = [
+  { value: "401k", label: "401(k) / 403(b)" },
+  { value: "rollover-ira", label: "Rollover IRA" },
+  { value: "roth", label: "Roth IRA / Roth 401(k)" },
+  { value: "hsa", label: "HSA" },
+  { value: "rsu", label: "RSU / company stock" },
+  { value: "brokerage", label: "Taxable brokerage" },
+] as const;
+
+/**
+ * The most recent quarter that has finished, and the few before it.
+ *
+ * Mirrors lastClosedQuarter() in services/quarterCore.ts. A quarter you are
+ * standing in has no closing balance yet, so it is never offered.
+ */
+function lastClosedQuarterKey(): string {
+  const now = new Date();
+  const q = Math.floor(now.getUTCMonth() / 3) + 1; // current quarter, 1-4
+  return q === 1 ? `${now.getUTCFullYear() - 1}-Q4` : `${now.getUTCFullYear()}-Q${q - 1}`;
+}
+
+function recentClosedQuarters(count = 4): string[] {
+  const out: string[] = [];
+  let [y, q] = lastClosedQuarterKey().split("-Q").map(Number);
+  for (let i = 0; i < count; i++) {
+    out.push(`${y}-Q${q}`);
+    if (q === 1) { q = 4; y -= 1; } else q -= 1;
+  }
+  return out;
+}
+
+const ACCOUNT_TYPE_LABEL: Record<string, string> =
+  Object.fromEntries(ACCOUNT_TYPES.map((t) => [t.value, t.label]));
+
 const LIABILITY_KINDS: { value: AssetKind; label: string }[] = [
   { value: "mortgage", label: "🏦 Mortgage" },
   { value: "loan", label: "📄 Loan" },
@@ -127,6 +168,10 @@ export default function NetWorth() {
           />
         </>
       )}
+
+      {/* Below the asset tables: the balances are up there, the question of
+          how much of them you actually saved is down here. */}
+      <InvestmentQuarters />
 
       {(adding || editing) && (
         <AssetForm
@@ -301,6 +346,15 @@ function AssetForm({ asset, side, onClose, onSaved }: {
   const [icon, setIcon] = useState(asset?.icon ?? "");
   const [units, setUnits] = useState(asset?.units != null ? String(asset.units) : "");
   const [unitPrice, setUnitPrice] = useState(asset?.unitPrice != null ? String(asset.unitPrice) : "");
+  const [accountType, setAccountType] = useState(asset?.accountType ?? "");
+  // The opening quarter, captured while adding the account. Recording where it
+  // started and where it ended is the whole point of tracking an investment
+  // quarterly, and asking for it here means a new account arrives with a
+  // history instead of a single number and a prompt to come back later.
+  const [quarter, setQuarter] = useState(lastClosedQuarterKey());
+  const [beginning, setBeginning] = useState("");
+  const [contributed, setContributed] = useState("");
+  const [unvested, setUnvested] = useState("");
   const [ratePct, setRatePct] = useState(asset?.ratePct != null ? String(asset.ratePct) : "");
   const [monthlyPayment, setMonthlyPayment] = useState(asset?.monthlyPayment != null ? String(asset.monthlyPayment) : "");
   const [notes, setNotes] = useState(asset?.notes ?? "");
@@ -310,6 +364,10 @@ function AssetForm({ asset, side, onClose, onSaved }: {
   const showUnits = kind === "investment";
   const showLoan = isLiability;
   const unitsValue = (Number(units) || 0) * (Number(unitPrice) || 0);
+  const closingValue = unitsValue > 0 ? unitsValue : Number(value) || 0;
+  // Only RSU grants have a vesting schedule; asking anyone else is noise.
+  const isRsu = accountType === "rsu";
+  const openingGrowth = closingValue - (Number(beginning) || 0) - (Number(contributed) || 0);
 
   async function save() {
     setError(null);
@@ -319,6 +377,7 @@ function AssetForm({ asset, side, onClose, onSaved }: {
       icon: icon.trim() || undefined,
       units: showUnits && Number(units) > 0 ? Number(units) : null,
       unitPrice: showUnits && Number(unitPrice) >= 0 && units ? Number(unitPrice) : null,
+      accountType: showUnits && accountType ? accountType : null,
       ratePct: showLoan && ratePct !== "" ? Number(ratePct) : null,
       monthlyPayment: showLoan && monthlyPayment !== "" ? Number(monthlyPayment) : null,
       notes: notes.trim() || null,
@@ -327,8 +386,24 @@ function AssetForm({ asset, side, onClose, onSaved }: {
       if (asset) {
         await api.patch(`/api/networth/assets/${asset.id}`, body);
       } else {
-        body.value = showUnits && unitsValue > 0 ? Math.round(unitsValue * 100) / 100 : Number(value) || 0;
-        await api.post("/api/networth/assets", body);
+        body.value = showUnits ? Math.round(closingValue * 100) / 100 : Number(value) || 0;
+        const created = await api.post<AssetDTO>("/api/networth/assets", body);
+        // Seed the opening quarter when there is one to seed. Two calls rather
+        // than one fatter create endpoint: both paths are already tested, and
+        // an asset that exists without its first quarter is recoverable — the
+        // Investments card will simply ask for it.
+        // closingValue, not `value`: a holding entered as units × price
+        // leaves the balance box empty, and gating on it would silently skip
+        // the quarter for exactly those accounts.
+        if (showUnits && closingValue > 0) {
+          await api.post(`/api/networth/assets/${created.id}/quarters`, {
+            quarter,
+            beginning: Number(beginning) || 0,
+            contributed: Number(contributed) || 0,
+            closing: closingValue,
+            unvested: isRsu && unvested !== "" ? Number(unvested) || 0 : null,
+          });
+        }
       }
       onSaved();
     } catch (e: any) {
@@ -358,6 +433,9 @@ function AssetForm({ asset, side, onClose, onSaved }: {
               {kinds.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
             </select>
           </div>
+          {/* Investments get their balances in the quarter block below, where
+              the opening figure sits beside the closing one. Everything else
+              has a single current value and asks for it here. */}
           {!asset && !showUnits && (
             <div>
               <label className="label">{isLiability ? "Balance owed ($)" : "Current value ($)"}</label>
@@ -367,27 +445,105 @@ function AssetForm({ asset, side, onClose, onSaved }: {
         </div>
 
         {showUnits && (
+          <div>
+            <label className="label">Account type</label>
+            <select className="input w-full" value={accountType} onChange={(e) => setAccountType(e.target.value)}>
+              <option value="">— Not set —</option>
+              {ACCOUNT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+            </select>
+            {/* Says what the tag is *for*. A type picker with no stated
+                consequence reads as filing admin and gets left on "Not set",
+                and then the planner has nothing to work from. */}
+            <div className="mt-1 text-xs text-slate-400">
+              Sets the tax treatment: used for quarterly contribution-vs-growth, and to fill in
+              the Retirement planner's balances.
+            </div>
+          </div>
+        )}
+
+        {showUnits && !asset && (
+          <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span className="text-[12px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                Opening quarter
+              </span>
+              <select
+                className="input !py-0.5 ml-auto !w-auto text-xs"
+                value={quarter}
+                aria-label="Which quarter"
+                onChange={(e) => setQuarter(e.target.value)}
+              >
+                {recentClosedQuarters().map((q) => <option key={q} value={q}>{q}</option>)}
+              </select>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div>
+                <label className="label">Beginning balance ($)</label>
+                <input type="number" step="any" className="input w-full" value={beginning} onChange={(e) => setBeginning(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">Contributed ($)</label>
+                <input type="number" step="any" className="input w-full" value={contributed} onChange={(e) => setContributed(e.target.value)} />
+              </div>
+              <div>
+                <label className="label">{isRsu ? "Vested at end ($)" : "Ending balance ($)"}</label>
+                <input
+                  type="number" step="any" className="input w-full"
+                  value={unitsValue > 0 ? String(unitsValue) : value}
+                  disabled={unitsValue > 0}
+                  onChange={(e) => setValue(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {/* Unvested is recorded but never added in. A grant you have not
+                vested is conditional on still being there when it does — the
+                balances above are what is actually yours. */}
+            {isRsu && (
+              <div className="mt-2">
+                <label className="label">Still unvested ($)</label>
+                <input type="number" step="any" className="input w-full" value={unvested}
+                  onChange={(e) => setUnvested(e.target.value)} />
+                <div className="mt-1 text-xs text-slate-400">
+                  Tracked and shown separately — not counted in net worth, and not used by the
+                  Retirement planner. It isn't yours until it vests.
+                </div>
+              </div>
+            )}
+            {/* The answer the three boxes exist to produce, shown as they are
+                filled in — otherwise "Contributed" reads as paperwork. */}
+            {closingValue > 0 && (
+              <div className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                The market {openingGrowth >= 0 ? "added" : "took"}{" "}
+                <b className={openingGrowth < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"}>
+                  {fmtMoney(Math.abs(openingGrowth))}
+                </b>{" "}
+                over {quarter}.
+              </div>
+            )}
+            {unitsValue > 0 && (
+              <div className="mt-1 text-xs text-slate-400">Ending balance comes from units × price below.</div>
+            )}
+          </div>
+        )}
+
+        {showUnits && (
           <div className="grid grid-cols-2 gap-2">
+            <div className="col-span-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+              Optional detail
+            </div>
             <div>
-              <label className="label">Units / shares (optional)</label>
+              <label className="label">Units / shares</label>
               <input type="number" step="any" className="input w-full" value={units} onChange={(e) => setUnits(e.target.value)} />
             </div>
             <div>
               <label className="label">Price per unit ($)</label>
               <input type="number" step="any" className="input w-full" value={unitPrice} onChange={(e) => setUnitPrice(e.target.value)} />
             </div>
-            {!asset && (
-              <div className="col-span-2">
-                {unitsValue > 0 ? (
-                  <div className="text-sm text-slate-500">Starting value: <b className="tabular-nums">{fmtMoney(unitsValue)}</b></div>
-                ) : (
-                  <>
-                    <label className="label">Or starting value ($)</label>
-                    <input type="number" step="any" className="input w-full" value={value} onChange={(e) => setValue(e.target.value)} />
-                  </>
-                )}
-              </div>
-            )}
+            <div className="col-span-2 text-xs text-slate-400">
+              Only for a holding you track by share count. A 401(k) statement gives you a balance,
+              not a number of shares — leave these blank and the balances above are enough.
+            </div>
           </div>
         )}
 
@@ -416,6 +572,275 @@ function AssetForm({ asset, side, onClose, onSaved }: {
           <button className="btn-ghost" onClick={onClose}>Cancel</button>
           <button className="btn-primary" onClick={save} disabled={!name.trim()}>
             {asset ? "Save changes" : "Add"}
+          </button>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Quarterly investment tracking
+// ---------------------------------------------------------------------------
+
+interface QuarterRow {
+  quarter: string;
+  beginning: number;
+  contributed: number;
+  closing: number;
+  /** RSU accounts: value still unvested. Never part of `closing`. */
+  unvested?: number;
+  /** How much became yours this quarter. Null when it can't be worked out. */
+  vested: number | null;
+  growth: number;
+  returnPct: number | null;
+}
+interface AccountQuarters {
+  assetId: number;
+  name: string;
+  accountType: string | null;
+  quarters: QuarterRow[];
+  totals: { contributed: number; growth: number; balance: number; contributedShare: number | null; unvested: number };
+  missing: string[];
+}
+
+/**
+ * Investments, by quarter.
+ *
+ * The column that justifies the whole feature is **Growth**. A balance going
+ * from 94,000 to 102,400 looks like an 8,400 gain and is a 2,400 gain on top of
+ * 6,000 you contributed — and a net-worth screen that doesn't separate the two
+ * flatters you in exactly the same direction every quarter of a rising market.
+ *
+ * Quarterly because these numbers come off a statement you have to go and
+ * fetch. Asking monthly gets stale entries or invented ones.
+ */
+function InvestmentQuarters() {
+  const { data, loading, error, refresh } = useFetch<AccountQuarters[]>("/api/networth/investments");
+  const [entering, setEntering] = useState<{ account: AccountQuarters; quarter: string } | null>(null);
+
+  if (loading) return <Card title="📈 Investments by quarter"><Spinner /></Card>;
+  if (error) return <Card title="📈 Investments by quarter"><ErrorNote message={error} /></Card>;
+
+  const accounts = data ?? [];
+  if (accounts.length === 0) {
+    return (
+      <Card title="📈 Investments by quarter">
+        <EmptyState
+          icon="📈"
+          title="No investment accounts yet"
+          hint="Add an asset with type Investment, tag it with an account type, and you can record each quarter's contributions and balance here."
+        />
+      </Card>
+    );
+  }
+
+  const due = accounts.filter((a) => a.missing.length > 0);
+
+  return (
+    <>
+      {/* The nudge, and only when a quarter has actually closed. Nothing
+          appears in between, which is the point of tracking quarterly. */}
+      {due.length > 0 && (
+        <Card className="!border-amber-300 !bg-amber-50 dark:!border-amber-800 dark:!bg-amber-950/40">
+          <div className="text-sm">
+            <b>A quarter has closed.</b>{" "}
+            {due.length === 1
+              ? <>{due[0].name} is waiting for {due[0].missing.join(", ")}.</>
+              : <>{due.length} accounts are waiting for an update.</>}
+            <div className="mt-1 text-xs text-amber-800 dark:text-amber-200">
+              You'll need the closing balance and what you contributed — both are on the statement.
+            </div>
+          </div>
+        </Card>
+      )}
+
+      <Card title="📈 Investments by quarter">
+        <div className="space-y-5">
+          {accounts.map((a) => (
+            <div key={a.assetId}>
+              <div className="mb-2 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="font-semibold">{a.name}</span>
+                {a.accountType
+                  ? <Badge>{ACCOUNT_TYPE_LABEL[a.accountType] ?? a.accountType}</Badge>
+                  : <span className="text-xs text-amber-600">untagged — not counted in the planner</span>}
+                <span className="ml-auto flex gap-2">
+                  {a.missing.map((q) => (
+                    <button key={q} className="btn-ghost !py-0.5 text-xs"
+                      onClick={() => setEntering({ account: a, quarter: q })}>
+                      + {q}
+                    </button>
+                  ))}
+                </span>
+              </div>
+
+              {a.quarters.length === 0 ? (
+                <p className="text-sm text-slate-500">No quarters recorded yet.</p>
+              ) : (
+                <>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                      <thead>
+                        <tr className="border-b border-slate-200 dark:border-slate-800">
+                          <th className="th">Quarter</th>
+                          <th className="th text-right">Started at</th>
+                          <th className="th text-right">You put in</th>
+                          <th className="th text-right">Growth</th>
+                          <th className="th text-right">Ended at</th>
+                          <th className="th text-right">Return</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                        {[...a.quarters].reverse().map((q) => (
+                          <tr key={q.quarter}>
+                            <td className="td whitespace-nowrap">{q.quarter}</td>
+                            <td className="td text-right tabular-nums">{fmtMoney(q.beginning)}</td>
+                            <td className="td text-right tabular-nums">{fmtMoney(q.contributed)}</td>
+                            {/* Growth is the one number here that can be
+                                negative and mean something, so it is the one
+                                that gets a colour — and a sign, never colour
+                                alone. */}
+                            <td className={`td text-right tabular-nums ${q.growth < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"}`}>
+                              {q.growth >= 0 ? "+" : "−"}{fmtMoney(Math.abs(q.growth))}
+                            </td>
+                            <td className="td text-right font-semibold tabular-nums">{fmtMoney(q.closing)}</td>
+                            <td className="td text-right tabular-nums text-slate-500">
+                              {q.returnPct == null ? "—" : `${q.returnPct > 0 ? "+" : ""}${q.returnPct}%`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500">
+                    {fmtMoney(a.totals.balance)} total — {fmtMoney(a.totals.contributed)} of it you put in,{" "}
+                    {a.totals.growth >= 0 ? "" : "−"}{fmtMoney(Math.abs(a.totals.growth))} from the market
+                    {a.totals.contributedShare != null &&
+                      <> ({Math.round(a.totals.contributedShare * 100)}% your own money)</>}.
+                    {/* "plus", not part of the total. The wording is the
+                        whole point: this is a promise, not a balance. */}
+                    {a.totals.unvested > 0 && (
+                      <> Plus <b>{fmtMoney(a.totals.unvested)}</b> unvested, not counted above.</>
+                    )}
+                  </p>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      {entering && (
+        <QuarterForm
+          account={entering.account}
+          quarter={entering.quarter}
+          onClose={() => setEntering(null)}
+          onSaved={() => { setEntering(null); refresh(); }}
+        />
+      )}
+    </>
+  );
+}
+
+function QuarterForm({ account, quarter, onClose, onSaved }: {
+  account: AccountQuarters;
+  quarter: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  // The opening balance is the previous quarter's close — the same moment, so
+  // it is shown rather than asked for. Only the very first quarter of an
+  // account has nothing to carry forward.
+  const prior = account.quarters.at(-1);
+  const [beginning, setBeginning] = useState(prior ? String(prior.closing) : "");
+  const [contributed, setContributed] = useState("");
+  const [closing, setClosing] = useState("");
+  // Carried forward as a starting point: unvested usually shrinks gradually,
+  // so last quarter's figure is a better default than an empty box.
+  const [unvested, setUnvested] = useState(prior?.unvested != null ? String(prior.unvested) : "");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const isRsu = account.accountType === "rsu";
+
+  const growth =
+    (Number(closing) || 0) - (Number(beginning) || 0) - (Number(contributed) || 0);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await api.post(`/api/networth/assets/${account.assetId}/quarters`, {
+        quarter,
+        beginning: prior ? undefined : Number(beginning) || 0,
+        contributed: Number(contributed) || 0,
+        closing: Number(closing) || 0,
+        unvested: isRsu && unvested !== "" ? Number(unvested) || 0 : null,
+      });
+      onSaved();
+    } catch (e: any) {
+      setError(e.message);
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title={`${account.name} — ${quarter}`} onClose={onClose}>
+      <div className="space-y-3">
+        {error && <ErrorNote message={error} />}
+        <div>
+          <label className="label">Balance at the start</label>
+          <input type="number" step="any" className="input w-full" value={beginning}
+            disabled={Boolean(prior)}
+            onChange={(e) => setBeginning(e.target.value)} />
+          {prior && (
+            <div className="mt-1 text-xs text-slate-400">
+              Carried forward from {prior.quarter}'s closing balance — the same moment, so it isn't
+              asked twice.
+            </div>
+          )}
+        </div>
+        <div>
+          <label className="label">What you contributed</label>
+          <input type="number" step="any" className="input w-full" autoFocus value={contributed}
+            onChange={(e) => setContributed(e.target.value)} placeholder="0" />
+          <div className="mt-1 text-xs text-slate-400">
+            Everything that went in: your deferrals and any employer match. Negative for a withdrawal.
+          </div>
+        </div>
+        <div>
+          <label className="label">{isRsu ? "Vested at the end" : "Balance at the end"}</label>
+          <input type="number" step="any" className="input w-full" value={closing}
+            onChange={(e) => setClosing(e.target.value)} />
+        </div>
+
+        {isRsu && (
+          <div>
+            <label className="label">Still unvested</label>
+            <input type="number" step="any" className="input w-full" value={unvested}
+              onChange={(e) => setUnvested(e.target.value)} />
+            <div className="mt-1 text-xs text-slate-400">
+              Shown separately, never added to your net worth — it isn't yours until it vests.
+            </div>
+          </div>
+        )}
+
+        {/* Shown live, because it is the answer the three inputs exist to
+            produce and seeing it move is what makes the contribution box feel
+            worth filling in. */}
+        {closing !== "" && (
+          <div className="rounded-lg bg-slate-100 p-3 text-sm dark:bg-slate-800">
+            The market {growth >= 0 ? "added" : "took"}{" "}
+            <b className={growth < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400"}>
+              {fmtMoney(Math.abs(growth))}
+            </b>{" "}
+            this quarter.
+          </div>
+        )}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button className="btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" onClick={save} disabled={saving || closing === ""}>
+            {saving ? "Saving…" : "Save"}
           </button>
         </div>
       </div>

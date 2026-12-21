@@ -12,11 +12,17 @@
  * normally gets from Prisma. So the demo can't drift from the product — if the
  * generator changes, this changes with it.
  *
- * Everything here is per-tab and lives in memory. Reload and it regenerates,
- * identically, because the generator is seeded.
+ * The store lives in memory while the page is open and is saved to this
+ * browser's IndexedDB after every change (see persist.ts), so a reload picks
+ * up where the visitor left off. Only the first visit — or a reset — runs the
+ * generator. Where IndexedDB is unavailable it degrades to the old behaviour:
+ * in memory, regenerated on reload.
  */
 import { DEFAULT_CATEGORIES, DEFAULT_RULES } from "@engine/defaults.js";
 import { loadDemoInto, type DemoDb } from "@engine/demoData.js";
+import {
+  SNAPSHOT_VERSION, defaultBackend, requestDurableStorage, type PersistBackend, type Snapshot,
+} from "./persist.js";
 
 export interface Row {
   id: number;
@@ -28,6 +34,8 @@ export interface DemoStore {
   account: Row[];
   category: Row[];
   merchant: Row[];
+  /** Names merged into a merchant, so the next import lands on it (see merchantRepo.upsertByName). */
+  merchantAlias: Row[];
   tag: Row[];
   transaction: Row[];
   rule: Row[];
@@ -35,6 +43,7 @@ export interface DemoStore {
   goal: Row[];
   asset: Row[];
   assetSnapshot: Row[];
+  investmentQuarter: Row[];
   import: Row[];
   setting: Row[];
   savedCalculation: Row[];
@@ -42,8 +51,8 @@ export interface DemoStore {
 }
 
 const EMPTY = (): DemoStore => ({
-  account: [], category: [], merchant: [], tag: [], transaction: [], rule: [],
-  budget: [], goal: [], asset: [], assetSnapshot: [], import: [], setting: [],
+  account: [], category: [], merchant: [], merchantAlias: [], tag: [], transaction: [], rule: [],
+  budget: [], goal: [], asset: [], assetSnapshot: [], investmentQuarter: [], import: [], setting: [],
   savedCalculation: [], conversation: [],
 });
 
@@ -136,6 +145,7 @@ function demoDbAdapter(): DemoDb {
     goal: model("goal"),
     asset: model("asset"),
     assetSnapshot: model("assetSnapshot"),
+    investmentQuarter: model("investmentQuarter"),
     import: model("import"),
     setting: model("setting"),
   } as unknown as DemoDb;
@@ -160,30 +170,211 @@ function seedCategoriesAndRules(): void {
   }
 }
 
-let seeded: Promise<void> | null = null;
+// ---------------------------------------------------------------------------
+// Persistence
+// ---------------------------------------------------------------------------
+
+let backend: PersistBackend | null = defaultBackend();
+let lastSavedAt: string | null = null;
+/** Why the last save failed, if it did — surfaced in the UI rather than lost. */
+let saveError: string | null = null;
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingSave: Promise<void> | null = null;
+/** Set when another tab saved; the next request reloads before reading. */
+let staleFromOtherTab = false;
+
+const SAVE_DELAY_MS = 250;
+const channel: BroadcastChannel | null =
+  typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ikid-store") : null;
+const TAB_ID = Math.random().toString(36).slice(2);
+// Node (where the tests run) has BroadcastChannel too, and an open one keeps
+// the process alive. Browsers have no unref and don't need one.
+(channel as unknown as { unref?: () => void } | null)?.unref?.();
+
+/** Swap the storage backend. Tests use this; `null` turns persistence off. */
+export function setPersistBackend(b: PersistBackend | null): void {
+  backend = b;
+  seeded = null;
+  lastSavedAt = null;
+  saveError = null;
+}
+
+export interface PersistStatus {
+  enabled: boolean;
+  lastSavedAt: string | null;
+  error: string | null;
+  lastExportAt: string | null;
+}
 
 /**
- * Build the demo world. Idempotent and cached: every handler awaits this, so
+ * When this browser last produced a backup. A settings row so it's kept with
+ * the data; left out of the export file itself (see backup.ts).
+ */
+export const LAST_EXPORT_KEY = "browserLastExportAt";
+
+export const persistStatus = (): PersistStatus => ({
+  enabled: backend != null,
+  lastSavedAt,
+  error: saveError,
+  lastExportAt: (store.setting.find((s) => s.key === LAST_EXPORT_KEY)?.value as string) ?? null,
+});
+
+async function writeNow(): Promise<void> {
+  if (!backend) return;
+  const snapshot: Snapshot<DemoStore> = {
+    version: SNAPSHOT_VERSION,
+    savedAt: new Date().toISOString(),
+    nextId,
+    store,
+  };
+  try {
+    await backend.save(snapshot);
+    const first = lastSavedAt == null;
+    lastSavedAt = snapshot.savedAt;
+    saveError = null;
+    channel?.postMessage({ type: "saved", from: TAB_ID, savedAt: snapshot.savedAt });
+    if (first) void requestDurableStorage();
+  } catch (e) {
+    // Quota exceeded, storage cleared mid-session, private mode… The session
+    // keeps working in memory; the UI says the changes aren't being kept.
+    saveError = (e as Error)?.message || "Couldn't save to browser storage.";
+  }
+}
+
+/**
+ * Save soon. Called after every request that can change data; a burst of
+ * changes (a bulk edit, a merge) collapses into one write.
+ */
+export function scheduleSave(): void {
+  if (!backend) return;
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    pendingSave = writeNow().finally(() => {
+      pendingSave = null;
+    });
+  }, SAVE_DELAY_MS);
+}
+
+/** Write any scheduled save immediately — on page hide, and in tests. */
+export async function flush(): Promise<void> {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    pendingSave = writeNow().finally(() => {
+      pendingSave = null;
+    });
+  }
+  await pendingSave;
+}
+
+const hasUnsavedChanges = (): boolean => saveTimer != null || pendingSave != null;
+
+/** Load a usable snapshot, or null if there is none / it can't be trusted. */
+async function loadSnapshot(): Promise<Snapshot<DemoStore> | null> {
+  if (!backend) return null;
+  try {
+    const snap = (await backend.load()) as Snapshot<DemoStore> | null;
+    if (!snap || snap.version !== SNAPSHOT_VERSION || !snap.store) return null;
+    // Tolerate a snapshot missing a table added since it was written.
+    return { ...snap, store: { ...EMPTY(), ...snap.store } };
+  } catch (e) {
+    saveError = (e as Error)?.message || "Couldn't read browser storage.";
+    return null;
+  }
+}
+
+if (channel) {
+  channel.onmessage = (ev: MessageEvent) => {
+    const msg = ev.data as { type?: string; from?: string } | null;
+    if (msg?.type === "saved" && msg.from !== TAB_ID) staleFromOtherTab = true;
+  };
+}
+
+if (typeof window !== "undefined") {
+  // The debounce would otherwise lose the last change when a tab is closed
+  // within SAVE_DELAY_MS of making it. IndexedDB writes started during
+  // pagehide generally complete.
+  window.addEventListener("pagehide", () => void flush());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void flush();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Startup
+// ---------------------------------------------------------------------------
+
+let seeded: Promise<void> | null = null;
+
+async function generate(): Promise<void> {
+  store = EMPTY();
+  nextId = 0;
+  seedCategoriesAndRules();
+  await loadDemoInto(demoDbAdapter(), { anchor: new Date() });
+}
+
+/**
+ * Make the store ready. Idempotent and cached: every handler awaits this, so
  * whichever screen loads first pays the cost and the rest are instant.
  *
- * The anchor is today, deliberately. A demo whose newest transaction is from
- * two years ago looks abandoned, and the bills projections would have nothing
- * to project.
+ * A saved snapshot wins. Without one, the world is generated and saved
+ * straight away, so the second visit opens on the same data as the first
+ * rather than on a regeneration anchored to a different day.
+ *
+ * The generator's anchor is today, deliberately. A demo whose newest
+ * transaction is from two years ago looks abandoned, and the bills
+ * projections would have nothing to project.
  */
 export function ready(): Promise<void> {
+  // Another tab saved since we last read. Pick its version up — unless this
+  // tab has its own changes still on the way to disk, in which case those
+  // are newer and win (last writer wins, at whole-store granularity).
+  if (staleFromOtherTab && seeded && !hasUnsavedChanges()) {
+    staleFromOtherTab = false;
+    seeded = null;
+  }
   if (!seeded) {
     seeded = (async () => {
-      store = EMPTY();
-      nextId = 0;
-      seedCategoriesAndRules();
-      await loadDemoInto(demoDbAdapter(), { anchor: new Date() });
+      const snap = await loadSnapshot();
+      if (snap) {
+        store = snap.store;
+        nextId = snap.nextId;
+        lastSavedAt = snap.savedAt;
+        return;
+      }
+      await generate();
+      scheduleSave();
     })();
   }
   return seeded;
 }
 
+/**
+ * Clear everything and keep only the default categories and rules — the same
+ * starting point `npm start` gives a fresh install. This is "start with my
+ * own data": the generated world is gone, and nothing in the store is marked
+ * as demo, so the banner disappears.
+ */
+export async function startEmpty(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  await pendingSave;
+  seeded = (async () => {
+    store = EMPTY();
+    nextId = 0;
+    seedCategoriesAndRules();
+  })();
+  await seeded;
+  await writeNow();
+}
+
 /** Throw the world away and rebuild it — what the "Reset demo" button does. */
-export function reset(): Promise<void> {
-  seeded = null;
-  return ready();
+export async function reset(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  await pendingSave;
+  seeded = generate();
+  await seeded;
+  await writeNow();
 }

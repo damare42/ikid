@@ -24,11 +24,13 @@
  * daily opens the app to an empty dashboard for the first week.
  */
 
+import { monthKeyOf, today } from "./calendar.js";
+
 /** A month key, `YYYY-MM`. */
 export type MonthKey = string;
 
-export const monthKeyOfDate = (d: Date): MonthKey =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+/** The month of a stored date (calendar day at UTC midnight — see calendar.ts). */
+export const monthKeyOfDate = (d: Date): MonthKey => monthKeyOf(d);
 
 /** What a month contains, as far as choosing one to look at is concerned. */
 export interface MonthActivity {
@@ -55,16 +57,19 @@ const isSubstantial = (m: MonthActivity) => m.hasIncome && m.hasSpending;
  *                   silently moved to a different one would be worse than an
  *                   empty screen.
  * @param months     what each month with any activity actually contains.
- * @param today      injected so this is testable without mocking the clock.
+ * @param now        the clock, injected so this is testable without mocking it
+ *                   ("this month" is the month it is where the user is) — or
+ *                   the current month itself, for a caller whose "now" is a
+ *                   stored date rather than the clock (the demo's newest row).
  */
 export function resolveMonth(
   requested: string | undefined,
   months: Iterable<MonthActivity>,
-  today: Date = new Date(),
+  now: Date | MonthKey = new Date(),
 ): MonthKey {
   if (requested && /^\d{4}-\d{2}$/.test(requested)) return requested;
 
-  const current = monthKeyOfDate(today);
+  const current = typeof now === "string" ? now : monthKeyOf(today(now));
   const all = [...months].sort((a, b) => a.key.localeCompare(b.key));
   if (all.length === 0) return current;
 

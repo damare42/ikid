@@ -1,5 +1,392 @@
 # Changelog
 
+## Unreleased
+
+**The demo has investment history, so the feature isn't empty there**
+
+The demo's two investment accounts were untagged with no quarters, so a visitor
+met an amber "a quarter has closed" nag and two empty tables — the feature
+looking broken on the one page most people ever see.
+
+They're now tagged (brokerage and 401(k)) with six quarters each, **derived
+from the same monthly snapshots the net-worth chart is built from** rather than
+generated alongside. That matters: a parallel series would drift the first time
+either was touched, and the disagreement would look like a bug in the feature
+rather than in the fixture. The contribution figures are the generator's real
+ones, so the growth column isn't fiction.
+
+Some of those quarters are down. A demo where every quarter is up teaches
+people to ignore the column that exists to show when they aren't.
+
+**RSUs: vested and unvested are tracked apart**
+
+An RSU account now records how much is **still unvested** alongside the vested
+balance, each quarter — matching what an equity portal shows.
+
+Unvested is **never added to anything**. Not net worth, not the retirement
+planner. Unvested shares are a promise conditional on still being employed when
+they vest; leave, and they're gone. Counting them as a balance overstates what
+you have, and letting them reach the retirement bridge is the sharper version of
+the same mistake — that calculation is deciding whether you can afford to stop
+working, and shares you may never receive are the last thing that belongs in it.
+
+It's shown rather than hidden: "Plus $80,000 unvested, not counted above." The
+wording is the feature.
+
+Two smaller things fall out of the split:
+
+- **Growth is computed on the vested balance only.** Unvested value rising with
+  the share price is a bigger promise, not a gain you've made.
+- **The quarter reports what actually vested** — the fall in unvested value —
+  and says nothing rather than guessing when the previous quarter's figure is
+  unknown. A new grant landing (unvested going *up*) reports zero vested, not
+  negative.
+
+The fields only appear on accounts tagged RSU, and the labels change with them
+("Vested at end" rather than "Ending balance").
+
+**Adding an investment account asks for the quarter, not a single number**
+
+The new-account form now has an **Opening quarter** block — beginning balance,
+contributed, ending balance — so an account arrives with a history rather than
+one figure and a prompt to come back later. The quarter defaults to the one
+that most recently closed and the growth figure updates as you type, which is
+what makes the "Contributed" box feel like it's for something rather than
+paperwork.
+
+**Units and price per unit moved below, under "Optional detail."** They were
+first and the balance was a footnote, which is backwards: a 401(k) statement
+gives you a dollar figure, not a share count, so share tracking is the
+exception. Fill them in and the ending balance is derived from them; leave them
+blank and the balances are enough.
+
+**Fix: an investment account could only be added as $0**
+
+The new-asset form hid the value box whenever units were available — which is
+always, for investments — leaving a footnote labelled "Or starting value"
+tucked under Units/shares as the only way to enter a balance. Units are marked
+optional and a 401(k) statement gives you a dollar figure rather than a share
+count, so the ordinary case was being served by the fallback, and anyone who
+didn't notice it added the account as empty.
+
+"Current value ($)" is now a first-class field for investments too. Units and
+price stay below as optional detail: fill them in and the value is worked out
+from them and the box says so, otherwise you type the balance.
+
+**Investments: what you put in, and what the market did**
+
+A balance cannot answer "how am I doing". An account that went from $94,000 to
+$102,400 looks like an $8,400 gain and may be a $2,400 gain on top of $6,000 of
+your own payroll deferrals — and a net-worth screen that doesn't separate the
+two flatters you in the same direction every quarter of a rising market.
+
+Investment assets can now carry an **account type** — 401(k)/403(b), rollover
+IRA, Roth, HSA, RSU, or taxable brokerage — and a **quarterly record**: opening
+balance, what you contributed, closing balance. The app derives the rest.
+
+Quarterly on purpose. These numbers come off a statement you have to go and
+fetch; asking monthly gets you stale entries or invented ones, and four times a
+year is a chore people finish. Nothing nags you in between — the prompt only
+appears once a quarter has actually closed, and never for the quarter you're
+standing in, whose closing balance doesn't exist yet.
+
+Three storage rules keep a series honest, each with a test:
+
+- **The opening balance is carried, never retyped.** A quarter's open and the
+  previous quarter's close are the same moment; letting them differ puts an
+  invisible discontinuity in the series that no screen can explain. Only an
+  account's first quarter asks.
+- **Correcting a quarter moves every later opening balance with it**, or fixing
+  a typo in Q1 leaves Q2 opening at the old number — the same discontinuity by
+  another route.
+- **A quarter writes a net-worth snapshot**, so the Investments view and the
+  net-worth chart can't disagree about the same account.
+
+Returns use Modified Dietz — contributions are credited with half a quarter of
+exposure, because payroll deferrals arrive across the quarter rather than on day
+one. Counting them as present throughout understates the return; counting them
+as absent overstates it.
+
+**The Retirement planner can start from these balances.** Its four buckets are
+the same four tax treatments, which is why the account types are what they are.
+It's offered as a button rather than applied on load: those inputs may have been
+tuned deliberately for a what-if, and overwriting that silently has no undo.
+Roth *basis* comes from recorded contributions, not the balance — the bridge
+planner spends basis before 59½ and can't touch the earnings, so using the
+balance would overstate what's reachable early.
+
+Also fixed while building this: **creating an asset with a zero value no longer
+writes a snapshot.** A snapshot asserts "this was worth nothing on this date",
+which is usually a placeholder rather than a fact — and because an asset shows
+its latest snapshot, today's placeholder zero outranked every balance you then
+back-filled. You'd add a 401(k), record last quarter, and net worth would still
+read zero.
+
+Investment balances already only move when a snapshot exists — net-worth history
+carries the last known value forward rather than interpolating — so quarterly
+updates don't invent month-to-month movement in between.
+
+
+**Fix: transactions on the 1st counted toward the previous month (west of UTC)**
+
+Dates are stored as calendar days at UTC midnight, but month windows were
+built in local time. In the Americas, every transaction on the 1st (salary,
+rent) fell into the previous month, and the next month's 1st fell into
+this one. A test month with $1,000 salary on 1 October showed October as
+$0 income in New York. East of UTC, the previous month's last day leaked in
+instead. CI runs in UTC, where the two agree, so nothing caught it.
+
+- Affected: the dashboard, monthly, weekly and yearly series, the month
+  breakdown, the spending plan, budgets, insights, the heatmap, net-worth
+  history, goal deadlines (a 1 April deadline read as March), and the
+  transaction list's "to" date filter (filtering to 31 October also showed
+  1 November). Both the installed app and the browser version were affected.
+- All calendar arithmetic now goes through `server/src/services/calendar.ts`,
+  in UTC. Local time is read in exactly one place: "today" is the date where
+  the user is.
+- Net-worth values are now stored as calendar days too. They used to be local
+  noon, or the moment of saving, which on a western evening was already
+  tomorrow.
+- A lint rule rejects local-time date getters and `new Date(y, m, d)` in
+  server code and the browser engine. `month-boundaries.test.ts` runs both
+  apps in New York, Los Angeles, Kiritimati (UTC+14) and UTC.
+- Your data is unchanged and needs no migration: stored dates were already
+  correct, only how they were grouped was wrong.
+
+**The browser version: start with your own data, and import statements**
+
+- **Start with my own data** clears the demo to an empty Ikid (default
+  categories and rules), saved in the browser. Reset and load-demo refuse to
+  run over your own data.
+- **Statement import works in the browser.** CSV and PDF files are read inside
+  the tab and never uploaded. Preview uses the server's own parsing,
+  categorisation and duplicate detection, now shared as `importCore.ts`; PDFs
+  are read with pdf.js, which a test checks gives the same rows as the
+  server's pdf-parse on a real PDF. Learned rules and merchant merges carry
+  over to later imports, as on the server.
+- Import into the generated demo is refused, so a real statement never mixes
+  with invented transactions.
+- **Backup and restore in the browser.** "Download a backup" saves the same
+  lossless JSON export an install makes, and it restores (merge or replace)
+  in the browser or in an install. Previously the browser's export link
+  pointed at a server that isn't there, and its export was partial. A strip
+  reminds you when you have data and no backup in the last 30 days. The
+  `.db` controls are hidden in the browser, where there is no database file.
+- The browser version no longer re-saves everything on every page view (the
+  usage ping counted as a change).
+
+**The browser version now remembers what you do**
+
+The in-browser app used to live in memory only: reload, and everything you'd
+changed was regenerated away. It now saves to the browser's own storage
+(IndexedDB) after every change and picks up where you left off — no server, no
+account, nothing sent anywhere. First step towards a version anyone can use
+from a link without installing anything.
+
+- Saves are debounced into one atomic write and flushed when the tab is hidden.
+- Snapshots are versioned; an incompatible one is ignored, not misread.
+- Open tabs pick up each other's saves; ↺ Reset clears the saved copy too.
+- If the browser can't store data (private window, quota), the banner says so
+  instead of letting changes vanish silently.
+
+**Fix: merchant variants of your own shops wouldn't stay merged**
+
+"Walmart", "WAL-MART" and "WM SUPERCENTER" have always collapsed into one
+merchant; "Maleda Market" and "Maleda" didn't. Two separate causes, both fixed.
+
+**1. The city/state stripper was eating the merchant's name.** `extractMerchant`
+removed a trailing city and state code with `[A-Z .]+` for the city — and a
+character class containing a space matches *across* words, so it deleted
+everything between the first word and the state:
+
+    HOME DEPOT ATLANTA GA          ->  "Home"
+    TRADER JOES DECATUR GA         ->  "Trader"
+    WHOLE FOODS MARKET ATLANTA GA  ->  "Whole"
+    MALEDA MARKET ATLANTA GA       ->  "Maleda"
+
+That is how one shop becomes two merchants: the same store arrives as "Maleda
+Market" on a line without a city and "Maleda" on one with it. It had also
+quietly disabled every brand alias needing more than one word, since
+`^HOME DEPOT` cannot match "Home".
+
+Now it takes one city word, and a second only when the first is the tail of a
+famously two-word city ("SANDY SPRINGS", "NEW YORK"), with a short list of
+business words — MARKET, GRILL, PHARMACY — that are never a city in that
+position. Erring short leaves a stray city word occasionally, which is visible
+and fixable; erring long deletes the merchant's own name and looks like correct
+output, which is how "Home Depot" became "Home" and stayed that way.
+
+**2. Merges didn't survive the next import.** The brand list is applied on every
+merchant upsert, so Walmart could never come apart. A merge *you* performed only
+rewrote existing rows — so the next statement containing "MALEDA MARKET" found
+no merchant by that name and created it again, right beside the one it had just
+been folded into. The merge appeared to work and then silently came undone.
+
+Merges are now remembered: a new `MerchantAlias` table records each source name
+against the target, and merchant lookup consults it before anything else. Your
+own merges now behave exactly like the built-in brand list. Only actual merges
+write rows there, so it records decisions rather than guesses.
+
+**Merged merchants are named after the spelling you see most**, not the shortest
+one — "Maleda Market" over "Maleda" when that's what the statements say. The
+shortest name is still what decides things *belong* together, which is a
+different question from what to call the result. Brand groups keep the brand
+name, or the usage rule would relabel Walmart as "WM Supercenter".
+
+Existing data: press **Auto-merge similar** in Settings → Merchants once after
+upgrading. It'll combine what's already split and remember it.
+
+Also, the demo's Auto-merge was a stub that returned zero and reported success.
+It runs the real grouping now — the pure half moved to `merchantCore.ts` so the
+demo can import it without dragging Prisma into the bundle.
+
+**Fix: the row menu opened about two rows too low**
+
+Reported as intermittent, which is what made it interesting. The placement
+arithmetic was right — measured in a real browser against a copy of the app's
+shell, the menu landed 4px under its trigger in every variant.
+
+The cause was one line of CSS. `.card` runs `animation: rise` on mount, and
+`rise` animates `transform`. A transformed element becomes the containing block
+for its `position: fixed` descendants, so for the 0.35s that animation runs, a
+menu positioned from `getBoundingClientRect()` — viewport coordinates — is
+resolved against the *card* instead of the window, landing offset by the card's
+distance from the top of the viewport. The sticky header plus the page padding.
+About two table rows.
+
+And re-renders restart the animation, so it happened after every refresh rather
+than only on first load — hence "sometimes".
+
+The menu now portals to `document.body`, which is what mature menu components
+do and for this exact reason: nothing between it and the root can establish a
+containing block, clip it, or trap it in a stacking context. Fixed positioning
+still does the job it was chosen for, keeping the menu out of the table's
+`overflow-x-auto` wrapper.
+
+While in there: the menu now follows its trigger as you scroll instead of
+closing, and closes only once the row leaves the viewport; focus is set with
+`preventScroll`, so opening a menu can't scroll the page under it; and the
+trigger gained a caret, since "⋯" says there is more but not that it opens
+downward.
+
+The hazard is noted in `index.css` next to the animation, because the next
+`position: fixed` thing placed inside a card will hit it too.
+
+**One row menu instead of Edit and Delete side by side**
+
+Twenty-five rows of two buttons each is a lot of chrome for actions you take
+occasionally — and it leaves a destructive action permanently one mis-aimed tap
+from a routine one. Both now live behind a single "⋯" per row.
+
+The menu is fixed-positioned and measured from its trigger, which looks like
+over-engineering and isn't: the table sits inside `overflow-x-auto`, and CSS
+promotes the other axis to `auto` as soon as one axis isn't `visible`. An
+ordinary absolutely-positioned dropdown is therefore clipped by the scroll
+container on exactly the rows where it opens downward — the last ones on the
+page. It flips upward when there's no room below, closes on Escape, outside
+click, scroll and resize, and returns focus to the trigger.
+
+The geometry lives in `lib/menuPosition.ts` as a pure function, because a menu
+rendered off-screen still "works": every handler fires, nothing throws, there's
+just nothing to see, and you'd only catch it by scrolling to the last row of a
+long table and clicking. A test sweeping every trigger position found an
+off-by-four — with exactly enough room below, the menu didn't flip and the 4px
+gap pushed its last four pixels past the bottom of the window.
+
+**Delete transactions, find duplicates, and undo it**
+
+There was no way to remove a transaction from the UI at all — the API had a
+delete route, nothing called it. Now there's Delete on each row, in the edit
+dialog, and on the bulk bar.
+
+**Undo rather than a confirm.** The server returns the full rows it deleted, and
+the client holds them for ten seconds behind an Undo. That is real undo without
+an `archived` column and every query, total and report in the app learning to
+exclude it. It also beats a dialog: people dismiss confirms reflexively, and a
+confirm does nothing once the thing is actually gone. A single row deletes
+straight away; bulk still asks, because ten rows vanishing at once is harder to
+recognise as a mistake from the list afterwards.
+
+The toast waits ten seconds, not three — the moment you realise you deleted the
+wrong row is the moment after you look at the list again — and its timer stops
+on hover, so reaching for Undo isn't a race.
+
+**Finding them.** Worth knowing first: `Transaction.hash` is `@unique`, so exact
+duplicates cannot exist. Anything duplicated got there one of two ways, and the
+new **Find possible duplicates** view separates them:
+
+- **Imported over a warning.** When someone ticks "import anyway", the row is
+  stored with a `:dup-` suffix on its hash so the unique constraint lets it
+  through. That marker means the app already knows, exactly and for free, which
+  rows were double-entered. No guessing.
+- **Same merchant and amount within three days.** The case the hash genuinely
+  can't see: one charge, two postings, a description the bank reworded.
+
+Three days, not thirty, and merchant has to match. A tool that calls every
+Netflix payment a duplicate gets dismissed unread — and then the one time it's
+right, you click through it anyway. Running an earlier, looser version over a
+year of data paired a $5.98 transit fare with a $5.98 coffee the next day: same
+number, unrelated events, and the offered action is deletion. Erring narrow
+misses some real duplicates, which is the right way to be wrong here.
+
+Groups are ordered certain-first then by amount, largest first, so working down
+the list is working through the part that distorts the numbers most. Nothing is
+deleted automatically and there's no "remove all" — the exact group could
+support one, the near-match group couldn't, and a button that's safe for half
+its input is worse than no button.
+
+**The demo now contains one deliberate double-charge**, because the screen was
+otherwise permanently empty there — and an empty screen reads as "this feature
+does nothing" rather than "your books are clean". Both legs cost the same, so
+every accounting invariant still holds.
+
+Two things the existing guards caught while building it: the planted row used a
+category that isn't in the defaults, and its description — "…PURCHASE" —
+contains "chase", which tripped the real-brand-name tripwire.
+
+**Bulk edit sets the category, not just the account**
+
+Ticking rows in Transactions could only ever do one thing to them: assign an
+account. Categorizing — the far more common cleanup after an import — had to be
+done a row at a time.
+
+The bar is now `Set [Account ▾] to [value ▾]` rather than a bare account
+dropdown, which keeps it to one row on a phone and makes a third field cost
+nothing later.
+
+Three decisions behind it:
+
+- **A transfer-type category sets `isTransfer`.** This is the one that would
+  have been a real bug. Transfers and Savings are excluded from income and
+  spending through that flag, so moving nine months of internal transfers into
+  the Transfers category *without* setting it leaves them counted as spending —
+  and every total on the dashboard, every savings rate and every budget is
+  quietly wrong, with nothing on screen to suggest it. Single-transaction edits
+  already did this; bulk now does too, and a test fails if it stops.
+- **It sets the flag, never clears it.** Moving rows into an ordinary category
+  leaves an existing transfer flag alone, matching what a single edit does. The
+  flag is also set by hand and by transfer detection, and a recategorize is not
+  evidence that something stopped being a transfer.
+- **No rule learning.** Editing one transaction remembers merchant → category
+  and applies it to future imports, which is right when you have looked at the
+  row in front of you. From a bulk selection it would write a rule for every
+  distinct merchant in it, so one careless drag teaches the importer a dozen
+  wrong associations that then apply silently, forever, to data that doesn't
+  exist yet. The bar says so in a line when a category is chosen, because
+  behaviour that differs from the obvious neighbouring case should say so rather
+  than surprise someone later.
+
+Also: **"Select all N matching" now confirms before it writes.** One click
+selects everything behind the current filter and the next can rewrite all of
+it, with no undo. Ticking thirty boxes is a decision made thirty times; this is
+a decision made once, about a number you may not have read. Explicitly ticked
+rows still apply without a dialog — a confirm on the ordinary case is one
+people learn to dismiss unread, which would cost the warning its meaning where
+it matters.
+
+An empty id list is now rejected rather than treated as "no ids, so match
+everything", which would have turned a stray click into a full-ledger rewrite.
+
 ## 0.7.0 — early-access routes, a real address, installable on a phone
 
 Desktop installers build from the `v0.7.0` tag as usual. There is no mobile app

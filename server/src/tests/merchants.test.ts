@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalMerchantName, computeMerchantGroups } from "../services/merchantService.js";
+import { aliasKey, canonicalMerchantName, computeMerchantGroups } from "../services/merchantCore.js";
 
 describe("canonicalMerchantName", () => {
   it("maps known brand variants", () => {
@@ -56,5 +56,89 @@ describe("computeMerchantGroups", () => {
     ];
     const groups = computeMerchantGroups(merchants);
     expect(groups.size).toBe(0); // "Ga" is under 4 chars — too risky
+  });
+});
+
+/**
+ * The reported bug: "Maleda Market" and "Maleda" stayed separate while Walmart
+ * variants merged fine.
+ *
+ * Two independent causes, both fixed, both pinned here — and the second only
+ * matters because of what the import pipeline does *after* a merge.
+ */
+describe("the Maleda case", () => {
+  it("groups the variants, and names the group after the common spelling", () => {
+    // "Maleda" is shorter, so the prefix rule uses it to decide these belong
+    // together — but it is not what the group should be *called*. Ninety
+    // receipts say "Maleda Market"; three say "Maleda".
+    const groups = computeMerchantGroups([
+      { id: 1, name: "Maleda Market", transactionCount: 90 },
+      { id: 2, name: "Maleda", transactionCount: 3 },
+    ]);
+    expect(groups.get("Maleda Market")?.sort()).toEqual([1, 2]);
+    expect(groups.has("Maleda")).toBe(false);
+  });
+
+  it("still names brand groups after the brand, not the commonest variant", () => {
+    // The usage rule must not override the brand list: "WM Supercenter" on a
+    // hundred rows is still Walmart. This is the regression the usage rule
+    // would otherwise introduce.
+    const groups = computeMerchantGroups([
+      { id: 1, name: "WM Supercenter", transactionCount: 100 },
+      { id: 2, name: "Wal-Mart", transactionCount: 2 },
+    ]);
+    expect(groups.get("Walmart")?.sort()).toEqual([1, 2]);
+  });
+
+  it("is order-independent when usage ties", () => {
+    const a = computeMerchantGroups([
+      { id: 1, name: "Maleda Market", transactionCount: 5 },
+      { id: 2, name: "Maleda", transactionCount: 5 },
+    ]);
+    const b = computeMerchantGroups([
+      { id: 2, name: "Maleda", transactionCount: 5 },
+      { id: 1, name: "Maleda Market", transactionCount: 5 },
+    ]);
+    expect([...a.keys()]).toEqual([...b.keys()]);
+  });
+
+  it("falls back to the shorter name when nothing has counts", () => {
+    // Callers that don't pass counts (the demo, older code) keep the old,
+    // predictable behaviour rather than getting an arbitrary winner.
+    const groups = computeMerchantGroups([
+      { id: 1, name: "Maleda Market" },
+      { id: 2, name: "Maleda" },
+    ]);
+    expect(groups.get("Maleda")?.sort()).toEqual([1, 2]);
+  });
+});
+
+/**
+ * The key a remembered merge is stored under.
+ *
+ * This is the mechanism that makes a merge survive the next import — the thing
+ * the built-in brand list always had and a user's own merge never did. Its
+ * failure mode is silence: a writer and reader that normalise differently
+ * never error, they just miss, and the merchant quietly reappears. So the
+ * normalisation is one function and these are its edges.
+ */
+describe("alias keys", () => {
+  it("ignores case and surrounding space", () => {
+    expect(aliasKey("Maleda Market")).toBe(aliasKey("  MALEDA MARKET  "));
+    expect(aliasKey("maleda market")).toBe("MALEDA MARKET");
+  });
+
+  it("ignores how much space is between words", () => {
+    // Statement lines arrive with doubled spaces often enough to matter.
+    expect(aliasKey("MALEDA  MARKET")).toBe("MALEDA MARKET");
+  });
+
+  it("keeps genuinely different names apart", () => {
+    expect(aliasKey("Maleda")).not.toBe(aliasKey("Maleda Market"));
+  });
+
+  it("is idempotent", () => {
+    // It is applied on write and again on read; the second pass must not move.
+    expect(aliasKey(aliasKey("  Maleda   Market "))).toBe(aliasKey("  Maleda   Market "));
   });
 });

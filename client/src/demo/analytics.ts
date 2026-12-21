@@ -15,6 +15,9 @@ import { buildInsights } from "@engine/insightsCore.js";
 import { findRecurring, type RecurringCharge } from "@engine/recurringCore.js";
 import { CSP_BUCKETS, isFixedCost } from "@engine/cspCore.js";
 import { resolveMonth, type MonthActivity } from "@engine/periodCore.js";
+import {
+  addDays, addMonths, daysInMonth, endOfDay, monthEnd, monthKey, monthStart, yearMonthOf, ymdOf,
+} from "@engine/calendar.js";
 import { num, route, str } from "./router.js";
 import { allTxns, asDate, categoryDTO, latestDate, merchantDTO, txnDTO, ymd } from "./data.js";
 import { handle } from "./router.js";
@@ -65,11 +68,11 @@ function monthActivity(): MonthActivity[] {
 
 export function monthlySeries(months = 12): MonthlyPoint[] {
   const now = latestDate();
-  const from = new Date(now.getFullYear(), now.getMonth() - months + 1, 1);
+  const from = addMonths(now, -(months - 1));
   const txns = slim(from);
   const map = new Map<string, MonthlyPoint>();
   for (let i = 0; i < months; i++) {
-    const d = new Date(from.getFullYear(), from.getMonth() + i, 1);
+    const d = addMonths(from, i);
     if (d > now) break;
     map.set(monthKeyOf(d), { month: monthKeyOf(d), income: 0, expenses: 0, savings: 0, investments: 0 });
   }
@@ -93,15 +96,11 @@ route("GET /api/analytics/monthly", ({ query }) => monthlySeries(num(query, "mon
 
 route("GET /api/analytics/weekly", ({ query }) => {
   const weeks = num(query, "weeks") ?? 12;
-  const now = latestDate();
-  const from = new Date(now);
-  from.setDate(from.getDate() - weeks * 7);
+  const from = addDays(latestDate(), -weeks * 7);
   const map = new Map<string, { week: string; spending: number }>();
   for (const t of slim(from)) {
     if (!isExpense(t)) continue;
-    const d = new Date(t.date);
-    d.setDate(d.getDate() - d.getDay()); // week starts Sunday
-    const key = d.toISOString().slice(0, 10);
+    const key = ymdOf(addDays(t.date, -t.date.getUTCDay())); // week starts Sunday
     const p = map.get(key) ?? { week: key, spending: 0 };
     p.spending = round2(p.spending + -t.amount);
     map.set(key, p);
@@ -112,7 +111,7 @@ route("GET /api/analytics/weekly", ({ query }) => {
 route("GET /api/analytics/yearly", () => {
   const map = new Map<string, MonthlyPoint>();
   for (const t of slim()) {
-    const key = String(t.date.getFullYear());
+    const key = String(t.date.getUTCFullYear());
     const p = map.get(key) ?? { month: key, income: 0, expenses: 0, savings: 0, investments: 0 };
     if (isIncome(t)) p.income = round2(p.income + t.amount);
     if (isExpense(t)) p.expenses = round2(p.expenses + -t.amount);
@@ -208,9 +207,9 @@ route("GET /api/analytics/largest", ({ query }) => {
 });
 
 route("GET /api/analytics/heatmap", ({ query }) => {
-  const year = num(query, "year") ?? latestDate().getFullYear();
+  const year = num(query, "year") ?? latestDate().getUTCFullYear();
   const map = new Map<string, number>();
-  for (const t of slim(new Date(year, 0, 1), new Date(year, 11, 31, 23, 59, 59))) {
+  for (const t of slim(monthStart(year, 1), monthEnd(year, 12))) {
     if (!isExpense(t)) continue;
     const key = t.date.toISOString().slice(0, 10);
     map.set(key, round2((map.get(key) ?? 0) + -t.amount));
@@ -240,12 +239,10 @@ route("GET /api/analytics/csp", ({ query }) => {
   const ytd = str(query, "range") === "ytd";
   const now = latestDate();
   // Same default as the dashboard summary — see the note there.
-  const month = ytd ? undefined : resolveMonth(str(query, "month"), monthActivity(), now);
-  const [y, m] = month
-    ? month.split("-").map(Number)
-    : [now.getFullYear(), now.getMonth() + 1];
-  const from = ytd ? new Date(y, 0, 1) : new Date(y, m - 1, 1);
-  const to = ytd ? now : new Date(y, m, 0, 23, 59, 59);
+  const month = ytd ? undefined : resolveMonth(str(query, "month"), monthActivity(), monthKeyOf(now));
+  const [y, m] = month ? month.split("-").map(Number) : yearMonthOf(now);
+  const from = monthStart(y, ytd ? 1 : m);
+  const to = ytd ? endOfDay(now) : monthEnd(y, m);
 
   const detail: Record<string, Map<string, CatRow>> = {
     fixed: new Map(), investments: new Map(), savings: new Map(), guiltFree: new Map(),
@@ -280,12 +277,10 @@ route("GET /api/analytics/csp", ({ query }) => {
     categories: cats(b.key),
   }));
   const allocated = round2(buckets.reduce((s, b) => s + b.total, 0));
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   return {
-    month: ytd ? `${y}-YTD` : `${y}-${pad(m)}`,
-    from: localDate(from),
-    to: localDate(to),
+    month: ytd ? `${y}-YTD` : monthKey(y, m),
+    from: ymdOf(from),
+    to: ymdOf(to),
     income: round2(income),
     allocated,
     unallocated: round2(income - allocated),
@@ -302,7 +297,7 @@ route("GET /api/analytics/month-breakdown", ({ query }) => {
   const income = new Map<string, CatRow>();
   const expenses = new Map<string, CatRow>();
   const investments = new Map<string, CatRow>();
-  for (const t of slim(new Date(y, m - 1, 1), new Date(y, m, 0, 23, 59, 59))) {
+  for (const t of slim(monthStart(y, m), monthEnd(y, m))) {
     const target = isIncome(t) ? income : isInvestment(t) ? investments : isExpense(t) ? expenses : null;
     if (!target) continue;
     const p = target.get(t.categoryName) ?? {
@@ -318,7 +313,7 @@ route("GET /api/analytics/month-breakdown", ({ query }) => {
   return {
     month: ym,
     from: `${y}-${pad(m)}-01`,
-    to: `${y}-${pad(m)}-${pad(new Date(y, m, 0).getDate())}`,
+    to: `${y}-${pad(m)}-${pad(daysInMonth(y, m))}`,
     income: sort(income), expenses: sort(expenses), investments: sort(investments),
     totalIncome: sum(income), totalExpenses: sum(expenses), totalInvestments: sum(investments),
   };
@@ -358,10 +353,10 @@ route("GET /api/analytics/summary", async ({ query }) => {
   // something in it. The generated dataset stops at the day it was built, so on
   // the 1st of a month the "current" month is empty and the dashboard came up
   // blank — which is exactly how CI found this.
-  const month = resolveMonth(str(query, "month"), monthActivity(), now);
+  const month = resolveMonth(str(query, "month"), monthActivity(), monthKeyOf(now));
   const [y, m] = month.split("-").map(Number);
-  const from = ytd ? new Date(y, 0, 1) : new Date(y, m - 1, 1);
-  const to = ytd ? now : new Date(y, m, 0, 23, 59, 59);
+  const from = monthStart(y, ytd ? 1 : m);
+  const to = ytd ? endOfDay(now) : monthEnd(y, m);
   const txns = slim(from, to);
 
   let income = 0;
@@ -410,8 +405,6 @@ route("GET /api/analytics/summary", async ({ query }) => {
     categoryTotals: categoryBreakdown(from, to),
   });
 
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const summary: DashboardSummary = {
     month: ytd ? `${y}-YTD` : month,
     income, spending, netSavings,
@@ -419,8 +412,8 @@ route("GET /api/analytics/summary", async ({ query }) => {
     cashFlow,
     largestCategories: categoryBreakdown(from, to).slice(0, 6)
       .map((c) => ({ id: c.id, name: c.name, color: c.color, total: c.total })),
-    from: localDate(from),
-    to: localDate(to),
+    from: ymdOf(from),
+    to: ymdOf(to),
     recentTransactions: recent,
     budgets,
     healthScore: health.score,
@@ -448,10 +441,11 @@ route("GET /api/analytics/summary", async ({ query }) => {
  */
 route("GET /api/analytics/insights", () => {
   const now = latestDate();
-  const curFrom = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const curTo = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
-  const prevFrom = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-  const prevTo = new Date(now.getFullYear(), now.getMonth() - 1, 0, 23, 59, 59);
+  const [y, m] = yearMonthOf(now);
+  const curFrom = monthStart(y, m - 1);
+  const curTo = monthEnd(y, m - 1);
+  const prevFrom = monthStart(y, m - 2);
+  const prevTo = monthEnd(y, m - 2);
   return buildInsights({
     currentCategories: categoryBreakdown(curFrom, curTo),
     previousCategories: categoryBreakdown(prevFrom, prevTo),

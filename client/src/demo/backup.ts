@@ -1,0 +1,319 @@
+/**
+ * Backup and restore for the browser version.
+ *
+ * In a browser, the data lives in this site's storage, and "clear browsing
+ * data" deletes it. So the JSON export is the backup, and it has to be the
+ * real one: the same lossless `ikid-export` document the installed app writes
+ * (built by the server's own `toExportDocument`), and restorable with the same
+ * merge/replace semantics (`importExport` in backupRestore.ts), validated by
+ * the same `parseExportDocument`. A file exported here imports into an
+ * install, and the other way round — the browser is never a dead end.
+ *
+ * The only thing that isn't the server's code is the part that touches tables:
+ * gathering rows into a `RawSnapshot`, and writing a parsed document back.
+ */
+import {
+  ImportFormatError, emptySummary, importKey, parseExportDocument, referencedNames, toExportDocument,
+  type ImportSummary, type RawSnapshot,
+} from "@engine/exportService.js";
+import { DemoHttpError, route } from "./router.js";
+import { LAST_EXPORT_KEY, db, insert, scheduleSave, type DemoStore, type Row } from "./store.js";
+import { asDate } from "./data.js";
+import { isDemoData } from "./imports.js";
+
+export { LAST_EXPORT_KEY };
+
+const byId = (rows: Row[]) => new Map(rows.map((r) => [r.id, r]));
+const nameOf = (m: Map<number, Row>, id: unknown) => {
+  const r = id == null ? undefined : m.get(id as number);
+  return r ? { name: String(r.name) } : null;
+};
+
+/** Rows joined the way `buildExport` asks Prisma for them. */
+export function rawSnapshot(store: DemoStore): RawSnapshot {
+  const accounts = byId(store.account);
+  const categories = byId(store.category);
+  const merchants = byId(store.merchant);
+  const imports = byId(store.import);
+  const sortByName = (rows: Row[]) => [...rows].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+
+  return {
+    accounts: sortByName(store.account).map((a) => ({
+      name: String(a.name), type: String(a.type ?? "checking"), currency: String(a.currency ?? "USD"),
+    })),
+    categories: sortByName(store.category).map((c) => ({
+      name: String(c.name), type: String(c.type), color: String(c.color ?? "#64748b"),
+    })),
+    merchants: sortByName(store.merchant).map((m) => ({ name: String(m.name) })),
+    tags: sortByName(store.tag).map((t) => ({ name: String(t.name) })),
+    imports: [...store.import]
+      .sort((a, b) => asDate(a.importedAt).getTime() - asDate(b.importedAt).getTime())
+      .map((i) => ({
+        filename: String(i.filename),
+        fileType: String(i.fileType ?? "csv"),
+        status: String(i.status ?? "completed"),
+        transactionCount: Number(i.transactionCount ?? 0),
+        duplicateCount: Number(i.duplicateCount ?? 0),
+        importedAt: asDate(i.importedAt),
+        account: nameOf(accounts, i.accountId),
+      })),
+    transactions: [...store.transaction]
+      .sort((a, b) => asDate(a.date).getTime() - asDate(b.date).getTime() || a.id - b.id)
+      .map((t) => {
+        const imp = t.importId == null ? undefined : imports.get(t.importId as number);
+        return {
+          date: asDate(t.date),
+          description: String(t.description),
+          amount: Number(t.amount),
+          balance: (t.balance as number | null) ?? null,
+          type: String(t.type ?? (Number(t.amount) >= 0 ? "credit" : "debit")),
+          refNumber: (t.refNumber as string | null) ?? null,
+          notes: (t.notes as string | null) ?? null,
+          hash: String(t.hash),
+          isTransfer: Boolean(t.isTransfer),
+          category: nameOf(categories, t.categoryId),
+          merchant: nameOf(merchants, t.merchantId),
+          account: nameOf(accounts, t.accountId),
+          import: imp ? { filename: String(imp.filename), importedAt: asDate(imp.importedAt) } : null,
+          tags: [],
+        };
+      }),
+    rules: [...store.rule]
+      .sort((a, b) => String(a.keyword).localeCompare(String(b.keyword)))
+      .filter((r) => categories.has(r.categoryId as number))
+      .map((r) => ({
+        keyword: String(r.keyword), priority: Number(r.priority ?? 0), source: String(r.source ?? "user"),
+        category: { name: String(categories.get(r.categoryId as number)!.name) },
+      })),
+    budgets: store.budget
+      .filter((b) => categories.has(b.categoryId as number))
+      .map((b) => ({
+        monthlyLimit: Number(b.monthlyLimit),
+        category: { name: String(categories.get(b.categoryId as number)!.name) },
+      })),
+    goals: store.goal.map((g) => ({
+      name: String(g.name), icon: String(g.icon ?? "🎯"), targetAmount: Number(g.targetAmount ?? 0),
+      currentSaved: Number(g.currentSaved ?? 0), monthlyContribution: Number(g.monthlyContribution ?? 0),
+      deadline: g.deadline ? asDate(g.deadline) : null,
+    })),
+    assets: sortByName(store.asset).map((a) => ({
+      name: String(a.name), kind: String(a.kind), isLiability: Boolean(a.isLiability), icon: String(a.icon ?? "💰"),
+      units: (a.units as number | null) ?? null, unitPrice: (a.unitPrice as number | null) ?? null,
+      ratePct: (a.ratePct as number | null) ?? null, monthlyPayment: (a.monthlyPayment as number | null) ?? null,
+      notes: (a.notes as string | null) ?? null,
+      snapshots: store.assetSnapshot
+        .filter((s) => s.assetId === a.id)
+        .sort((x, y) => asDate(x.date).getTime() - asDate(y.date).getTime())
+        .map((s) => ({ date: asDate(s.date), value: Number(s.value) })),
+    })),
+    settings: store.setting
+      .filter((s) => s.key !== LAST_EXPORT_KEY)
+      .map((s) => ({ key: String(s.key), value: String(s.value) })),
+    savedCalculations: store.savedCalculation.map((c) => ({
+      kind: String(c.kind), name: String(c.name), inputs: String(c.inputs ?? "{}"),
+    })),
+    conversations: store.conversation.map((c) => ({ title: String(c.title), messages: String(c.messages ?? "[]") })),
+  };
+}
+
+function setSetting(key: string, value: string): void {
+  const found = db().setting.find((s) => s.key === key);
+  if (found) found.value = value;
+  // Settings are keyed by `key`, not id — same as the seeding adapter.
+  else db().setting.push({ key, value } as unknown as Row);
+}
+
+route("GET /api/settings/export.json", () => {
+  const doc = toExportDocument(rawSnapshot(db()), {
+    profile: isDemoData() ? "demo" : "browser",
+    appVersion: "browser",
+  });
+  // A GET doesn't normally save; this one records that a backup now exists.
+  setSetting(LAST_EXPORT_KEY, doc.exportedAt);
+  scheduleSave();
+  return doc;
+});
+
+// ---------------------------------------------------------------------------
+// Restore — importExport, against the in-memory tables
+// ---------------------------------------------------------------------------
+
+type Mode = "merge" | "replace";
+
+const TABLES_CLEARED_BY_REPLACE: (keyof DemoStore)[] = [
+  "transaction", "assetSnapshot", "asset", "import", "rule", "budget", "goal", "tag",
+  "merchant", "merchantAlias", "category", "account", "savedCalculation", "conversation",
+];
+
+export function restore(input: unknown, mode: Mode): ImportSummary {
+  const { data } = parseExportDocument(input); // throws ImportFormatError
+  const store = db();
+  const summary = emptySummary();
+
+  if (mode === "replace") {
+    for (const t of TABLES_CLEARED_BY_REPLACE) store[t] = [];
+    // Replace means "this file is the data now", including whether it's demo.
+    store.setting = store.setting.filter((s) => s.key === LAST_EXPORT_KEY);
+  }
+
+  const refs = referencedNames(data);
+  const findOrCreate = (
+    table: "account" | "category" | "merchant" | "tag",
+    names: Set<string>,
+    make: (name: string) => Record<string, unknown>,
+    count: keyof ImportSummary,
+  ) => {
+    const ids = new Map<string, number>();
+    for (const name of names) {
+      const found = store[table].find((r) => r.name === name);
+      if (found) { ids.set(name, found.id); continue; }
+      ids.set(name, insert(table, make(name)).id);
+      summary[count]++;
+    }
+    return ids;
+  };
+
+  const accountMeta = new Map(data.accounts.map((a) => [a.name, a]));
+  const accountIds = findOrCreate("account", refs.accounts, (name) => ({
+    name, type: accountMeta.get(name)?.type ?? "checking", currency: accountMeta.get(name)?.currency ?? "USD",
+  }), "accounts");
+  const categoryMeta = new Map(data.categories.map((c) => [c.name, c]));
+  const categoryIds = findOrCreate("category", refs.categories, (name) => ({
+    name, type: categoryMeta.get(name)?.type ?? "expense", color: categoryMeta.get(name)?.color ?? "#64748b",
+  }), "categories");
+  const merchantIds = findOrCreate("merchant", refs.merchants, (name) => ({ name }), "merchants");
+  findOrCreate("tag", refs.tags, (name) => ({ name }), "tags");
+
+  const importIds = new Map<string, number>();
+  for (const i of data.imports) {
+    const importedAt = new Date(i.importedAt);
+    const found = store.import.find(
+      (r) => r.filename === i.filename && asDate(r.importedAt).getTime() === importedAt.getTime(),
+    );
+    if (found) { importIds.set(importKey(i), found.id); continue; }
+    const row = insert("import", {
+      filename: i.filename, fileType: i.fileType, status: i.status,
+      transactionCount: i.transactionCount, duplicateCount: i.duplicateCount, importedAt,
+      accountId: i.account ? accountIds.get(i.account) ?? null : null,
+    });
+    importIds.set(importKey(i), row.id);
+    summary.imports++;
+  }
+
+  const existing = new Set(store.transaction.map((t) => String(t.hash)));
+  for (const t of data.transactions) {
+    if (existing.has(t.hash)) { summary.duplicateTransactions++; continue; }
+    insert("transaction", {
+      date: new Date(t.date),
+      description: t.description,
+      amount: t.amount,
+      balance: t.balance ?? null,
+      type: t.type ?? (t.amount >= 0 ? "credit" : "debit"),
+      refNumber: t.refNumber ?? null,
+      notes: t.notes ?? null,
+      hash: t.hash,
+      isTransfer: t.isTransfer ?? false,
+      cleared: false,
+      categoryId: t.category ? categoryIds.get(t.category) ?? null : null,
+      merchantId: t.merchant ? merchantIds.get(t.merchant) ?? null : null,
+      accountId: t.account ? accountIds.get(t.account) ?? null : null,
+      importId: t.import ? importIds.get(importKey(t.import)) ?? null : null,
+      createdAt: new Date(),
+    });
+    existing.add(t.hash);
+    summary.transactions++;
+  }
+
+  for (const r of data.rules) {
+    const categoryId = categoryIds.get(r.category);
+    if (!categoryId) continue;
+    const found = store.rule.find((x) => x.keyword === r.keyword && x.categoryId === categoryId);
+    if (found) Object.assign(found, { priority: r.priority, source: r.source });
+    else insert("rule", { keyword: r.keyword, categoryId, priority: r.priority, source: r.source });
+    summary.rules++;
+  }
+
+  for (const b of data.budgets) {
+    const categoryId = categoryIds.get(b.category);
+    if (!categoryId) continue;
+    const found = store.budget.find((x) => x.categoryId === categoryId);
+    if (found) found.monthlyLimit = b.monthlyLimit;
+    else insert("budget", { categoryId, monthlyLimit: b.monthlyLimit });
+    summary.budgets++;
+  }
+
+  for (const g of data.goals) {
+    if (store.goal.some((x) => x.name === g.name)) continue;
+    insert("goal", {
+      name: g.name, icon: g.icon ?? "🎯", targetAmount: g.targetAmount, currentSaved: g.currentSaved,
+      monthlyContribution: g.monthlyContribution, deadline: g.deadline ? new Date(g.deadline) : null,
+      createdAt: new Date(),
+    });
+    summary.goals++;
+  }
+
+  for (const a of data.assets) {
+    if (store.asset.some((x) => x.name === a.name)) continue;
+    const row = insert("asset", {
+      name: a.name, kind: a.kind, isLiability: a.isLiability, icon: a.icon ?? "💰",
+      units: a.units ?? null, unitPrice: a.unitPrice ?? null, ratePct: a.ratePct ?? null,
+      monthlyPayment: a.monthlyPayment ?? null, notes: a.notes ?? null, createdAt: new Date(),
+    });
+    for (const s of a.snapshots) insert("assetSnapshot", { assetId: row.id, date: new Date(s.date), value: s.value });
+    summary.assets++;
+  }
+
+  for (const [key, value] of Object.entries(data.settings)) {
+    if (key === LAST_EXPORT_KEY) continue;
+    setSetting(key, value);
+    summary.settings++;
+  }
+
+  for (const c of data.savedCalculations) {
+    if (store.savedCalculation.some((x) => x.name === c.name && x.kind === c.kind)) continue;
+    insert("savedCalculation", { kind: c.kind, name: c.name, inputs: JSON.stringify(c.inputs), createdAt: new Date() });
+    summary.savedCalculations++;
+  }
+
+  for (const c of data.conversations) {
+    if (store.conversation.some((x) => x.title === c.title)) continue;
+    insert("conversation", { title: c.title, messages: c.messages, createdAt: new Date(), updatedAt: new Date() });
+    summary.conversations++;
+  }
+
+  return summary;
+}
+
+route("POST /api/settings/import.json", async ({ body, query }) => {
+  const mode: Mode = query.get("mode") === "replace" ? "replace" : "merge";
+  // Merging a real backup into the generated demo would mix invented and real
+  // transactions — the one thing the browser version never does.
+  if (mode === "merge" && isDemoData()) {
+    throw new DemoHttpError(
+      400,
+      "This browser is showing demo data. Use “Import JSON (replace all)” to restore your backup in its place.",
+    );
+  }
+
+  let payload: unknown;
+  if (body instanceof FormData) {
+    const file = body.get("file");
+    if (!(file instanceof File)) throw new DemoHttpError(400, "No export file uploaded (field name: file).");
+    try {
+      payload = JSON.parse(await file.text());
+    } catch {
+      throw new DemoHttpError(400, "That file isn't valid JSON.");
+    }
+  } else if (body && typeof body === "object" && "format" in body) {
+    payload = body;
+  } else {
+    throw new DemoHttpError(400, "No export file uploaded (field name: file).");
+  }
+
+  try {
+    return { ok: true, mode, summary: restore(payload, mode) };
+  } catch (e) {
+    if (e instanceof ImportFormatError) throw new DemoHttpError(400, e.message);
+    throw e;
+  }
+});

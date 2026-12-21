@@ -127,6 +127,12 @@ function InfoTip({ children }: { children: React.ReactNode }) {
   );
 }
 
+interface InvestmentPrefill {
+  available: boolean;
+  accounts: { name: string; type: string; balance: number }[];
+  balances: { trad: number; roth: number; rothBasis: number; brokerage: number; hsa: number };
+}
+
 export default function Retirement() {
   const c = useChartColors();
   // About you
@@ -154,6 +160,9 @@ export default function Retirement() {
   const [rmdAge, setRmdAge] = useState<"73" | "75">("75");
 
   const [result, setResult] = useState<SimResult | null>(null);
+  // Balances rolled up from the accounts tagged in Net Worth. Null until
+  // fetched; `available` false when nothing is tagged.
+  const [prefill, setPrefill] = useState<InvestmentPrefill | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showTable, setShowTable] = useState(false);
 
@@ -222,6 +231,9 @@ export default function Retirement() {
 
   // Prefill spending from the user's real 12-month average, once.
   useEffect(() => {
+    api.get<InvestmentPrefill>("/api/networth/investments/retirement-prefill")
+      .then(setPrefill)
+      .catch(() => {});
     api.get<{ annualSpending: number; monthsOfData: number }>("/api/retirement/prefill")
       .then((p) => { if (p.annualSpending > 0) setSpending(String(p.annualSpending)); })
       .catch(() => {});
@@ -328,6 +340,35 @@ export default function Retirement() {
           summary={`${fmtMoney(Number(tradBal) + Number(rothBal) + Number(brokBal) + Number(hsaBal))} invested · ${fmtMoney(Number(tradCon) + Number(rothCon) + Number(brokCon) + Number(hsaCon))}/yr going in`}
         >
           <div className="space-y-2 text-sm">
+            {/* Offered, not applied automatically.
+                These four boxes are the inputs to a projection someone may
+                have tuned deliberately — a what-if with deliberately altered
+                balances is a legitimate thing to be looking at, and silently
+                overwriting it on page load would destroy that with no undo.
+                So it is one button, and it says what it will do. */}
+            {prefill?.available && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-100 p-2 dark:bg-slate-800">
+                <span className="text-xs text-slate-600 dark:text-slate-300">
+                  Net Worth has {prefill.accounts.length} tagged account{prefill.accounts.length === 1 ? "" : "s"}
+                  {" "}worth {fmtMoney(
+                    prefill.balances.trad + prefill.balances.roth +
+                    prefill.balances.brokerage + prefill.balances.hsa)}.
+                </span>
+                <button
+                  className="btn-ghost !py-0.5 ml-auto text-xs"
+                  onClick={() => {
+                    const b = prefill.balances;
+                    setTradBal(String(b.trad));
+                    setRothBal(String(b.roth));
+                    setRothBasis(String(b.rothBasis));
+                    setBrokBal(String(b.brokerage));
+                    setHsaBal(String(b.hsa));
+                  }}
+                >
+                  Use these balances
+                </button>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2">
               <Num label="401k + Trad IRA" value={tradBal} onChange={setTradBal} />
               <Num label="Contribution /yr" value={tradCon} onChange={setTradCon} hint="incl. employer match" />

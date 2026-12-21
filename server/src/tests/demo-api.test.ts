@@ -12,7 +12,8 @@
  * the app's own accounting invariants, and the operations that genuinely can't
  * work in a web page say so instead of pretending.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { AccountDTO, CategoryDTO, TransactionDTO } from "@shared/types";
 import { DemoHttpError, handle, ready } from "../../../client/src/demo/index.js";
 
 const get = (url: string) => handle("GET", url, undefined);
@@ -63,12 +64,37 @@ describe("the generated world", () => {
     expect(summary.income).toBeGreaterThan(0);
     expect(summary.spending).toBeGreaterThan(0);
     // netSavings must be exactly income - spending, or the dashboard is
-    // internally inconsistent.
+    // internally inconsistent. This holds on any month, finished or not.
     expect(summary.netSavings).toBeCloseTo(summary.income - summary.spending, 2);
-    // A demo where you spend more than you earn every month sells nothing, and
-    // one saving 90% is not believable.
-    expect(summary.savingsRate).toBeGreaterThan(0);
-    expect(summary.savingsRate).toBeLessThan(0.75);
+  });
+
+  it("generates a plausible year — earning more than you spend, but not absurdly", async () => {
+    // Deliberately measured over *completed* months.
+    //
+    // This assertion used to run on whatever month the dashboard opened on,
+    // which is usually the current, partial one — and the sign of a partial
+    // month depends on what day you look. The demo pays salary on the 15th and
+    // the last day of the month, so between those two dates income is half a
+    // month while spending has accrued for two or three weeks, and the savings
+    // rate is legitimately negative. The test passed early in the month and
+    // failed in the middle of it, which is a property of the calendar rather
+    // than of the data.
+    //
+    // The claim worth protecting is about the generated world: a demo where
+    // you outspend your income every month sells nothing, and one saving 90%
+    // is not believable. That is a statement about finished months.
+    const months = (await get("/api/analytics/monthly?months=13")) as {
+      month: string; income: number; expenses: number; savings: number;
+    }[];
+    const current = new Date().toISOString().slice(0, 7);
+    const complete = months.filter((m) => m.month < current);
+    expect(complete.length).toBeGreaterThan(3);
+
+    for (const m of complete) {
+      expect(m.savings, `${m.month} spent more than it earned`).toBeGreaterThan(0);
+      const rate = m.savings / m.income;
+      expect(rate, `${m.month} saved an implausible share`).toBeLessThan(0.75);
+    }
   });
 
   it("regenerates identically — the same demo for every visitor", async () => {
@@ -288,5 +314,222 @@ describe("what the demo refuses to fake", () => {
     };
     expect(doc.format).toBe("ikid-export");
     expect(doc.data.transactions.length).toBeGreaterThan(100);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Bulk editing.
+ *
+ * Selecting rows and setting their account has been possible for a while;
+ * setting their category is new, and it carries one trap. Transfer-type
+ * categories (Transfers, Savings) are excluded from income and spending via the
+ * `isTransfer` flag. Move nine months of internal transfers into the Transfers
+ * category without setting that flag and they keep counting as spending — so
+ * every total on the dashboard, every savings rate, and every budget is wrong,
+ * with nothing on screen to suggest it. A single-transaction edit already
+ * handles this; bulk has to as well, which is why it is pinned here.
+ *
+ * These run against the demo's implementation, which is the mirror of the
+ * server route. That mirroring is the recurring bug in this codebase, so the
+ * two are written together and read together.
+ */
+describe("bulk editing transactions", () => {
+  const listAll = async () =>
+    ((await get("/api/transactions?page=1&pageSize=5")) as { items: TransactionDTO[] }).items;
+  const categoryNamed = async (name: string) =>
+    ((await get("/api/categories")) as CategoryDTO[]).find((c) => c.name === name)!;
+
+  beforeEach(async () => { await post("/api/demo/reset"); });
+
+  it("sets the category on exactly the ids given", async () => {
+    const rows = await listAll();
+    const target = await categoryNamed("Groceries");
+    const ids = rows.slice(0, 3).map((t) => t.id);
+    const res = (await post("/api/transactions/assign-category",
+      { categoryId: target.id, ids })) as { updated: number };
+    expect(res.updated).toBe(3);
+
+    const after = await listAll();
+    for (const t of after.slice(0, 3)) expect(t.category?.id).toBe(target.id);
+    // The fourth row was not selected and must be untouched.
+    expect(after[3].category?.id).toBe(rows[3].category?.id);
+  });
+
+  it("flags rows as transfers when the category is a transfer type", async () => {
+    // The trap. Without this the money shows up as spending forever.
+    const transfers = await categoryNamed("Transfers");
+    expect(transfers.type).toBe("transfer");
+
+    const rows = await listAll();
+    const plain = rows.filter((t) => !t.isTransfer).slice(0, 2);
+    expect(plain.length).toBe(2);
+
+    const res = (await post("/api/transactions/assign-category",
+      { categoryId: transfers.id, ids: plain.map((t) => t.id) })) as { updated: number; flagged: number };
+    expect(res.flagged).toBe(2);
+
+    const after = await listAll();
+    for (const id of plain.map((t) => t.id)) {
+      expect(after.find((t) => t.id === id)!.isTransfer).toBe(true);
+    }
+  });
+
+  it("never clears a transfer flag it didn't set", async () => {
+    // Setting only, matching a single edit. The flag is also set by hand and by
+    // transfer detection; a recategorize is not evidence that something stopped
+    // being a transfer, and silently undoing that work would be worse than
+    // leaving it.
+    const transfers = await categoryNamed("Transfers");
+    const groceries = await categoryNamed("Groceries");
+    const rows = await listAll();
+    const id = rows[0].id;
+
+    await post("/api/transactions/assign-category", { categoryId: transfers.id, ids: [id] });
+    await post("/api/transactions/assign-category", { categoryId: groceries.id, ids: [id] });
+
+    const after = (await listAll()).find((t) => t.id === id)!;
+    expect(after.category?.id).toBe(groceries.id);
+    expect(after.isTransfer).toBe(true);
+  });
+
+  it("clears the category when asked", async () => {
+    const rows = await listAll();
+    await post("/api/transactions/assign-category", { categoryId: null, ids: [rows[0].id] });
+    expect((await listAll()).find((t) => t.id === rows[0].id)!.category).toBeNull();
+  });
+
+  it("applies to everything matching a filter, and nothing else", async () => {
+    // This is the "Select all 1,400 matching" path. It sends a filter rather
+    // than 1,400 ids, so the filter is what stands between one click and
+    // recategorizing the entire ledger.
+    const target = await categoryNamed("Groceries");
+    const all = (await get("/api/transactions?page=1&pageSize=1")) as { total: number };
+    const matching = (await get("/api/transactions?page=1&pageSize=1&search=coffee")) as { total: number };
+    expect(matching.total).toBeGreaterThan(0);
+    expect(matching.total).toBeLessThan(all.total);
+
+    const res = (await post("/api/transactions/assign-category",
+      { categoryId: target.id, filter: { search: "coffee" } })) as { updated: number };
+    expect(res.updated).toBe(matching.total);
+  });
+
+  it("still assigns accounts, which is what the bar used to do", async () => {
+    const accounts = (await get("/api/accounts")) as AccountDTO[];
+    const rows = await listAll();
+    const res = (await post("/api/transactions/assign-account",
+      { accountId: accounts[0].id, ids: [rows[0].id] })) as { updated: number };
+    expect(res.updated).toBe(1);
+    expect((await listAll()).find((t) => t.id === rows[0].id)!.account?.id).toBe(accounts[0].id);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+/**
+ * Delete, undo, and the duplicates view.
+ *
+ * Deletion is the only irreversible thing the app does, and the reason to offer
+ * it — clearing duplicates — is exactly where being wrong is easy: two rows
+ * that look identical, one of which should stay. So the round trip matters as
+ * much as the delete: the server hands back everything needed to put the row
+ * back, and restoring has to produce the same transaction, not an approximation
+ * of it.
+ */
+describe("deleting transactions, and taking it back", () => {
+  beforeEach(async () => { await post("/api/demo/reset"); });
+
+  const firstTwo = async () =>
+    ((await get("/api/transactions?page=1&pageSize=2")) as { items: TransactionDTO[] }).items;
+  const total = async () =>
+    ((await get("/api/transactions?page=1&pageSize=1")) as { total: number }).total;
+
+  it("deletes the rows asked for and no others", async () => {
+    const before = await total();
+    const [a] = await firstTwo();
+    const res = (await post("/api/transactions/bulk-delete", { ids: [a.id] })) as
+      { deleted: number; restore: unknown[] };
+    expect(res.deleted).toBe(1);
+    expect(await total()).toBe(before - 1);
+  });
+
+  it("hands back enough to restore the row exactly", async () => {
+    // If the payload were lossy the undo would quietly produce a *different*
+    // transaction — same amount, missing its category or its cleared flag —
+    // and nothing on screen would say so.
+    const before = await total();
+    const [a] = await firstTwo();
+    const res = (await post("/api/transactions/bulk-delete", { ids: [a.id] })) as
+      { restore: unknown[] };
+
+    await post("/api/transactions/restore", { rows: res.restore });
+    expect(await total()).toBe(before);
+
+    const back = ((await get(`/api/transactions?page=1&pageSize=50&search=${encodeURIComponent(a.description)}`)) as
+      { items: TransactionDTO[] }).items.find((t) => t.amount === a.amount && t.date === a.date);
+    expect(back).toBeTruthy();
+    expect(back!.description).toBe(a.description);
+    expect(back!.category?.id).toBe(a.category?.id);
+    expect(back!.isTransfer).toBe(a.isTransfer);
+  });
+
+  it("deletes several at once", async () => {
+    const before = await total();
+    const rows = await firstTwo();
+    const res = (await post("/api/transactions/bulk-delete", { ids: rows.map((r) => r.id) })) as
+      { deleted: number };
+    expect(res.deleted).toBe(2);
+    expect(await total()).toBe(before - 2);
+  });
+});
+
+describe("the duplicates view", () => {
+  beforeEach(async () => { await post("/api/demo/reset"); });
+
+  it("answers, and groups whatever it finds", async () => {
+    const res = (await get("/api/transactions/duplicates")) as {
+      groups: { confidence: string; explanation: string; rows: { id: number }[] }[];
+    };
+    expect(Array.isArray(res.groups)).toBe(true);
+    for (const g of res.groups) {
+      // A group of one is not a duplicate, and would offer to delete the only
+      // copy of something.
+      expect(g.rows.length).toBeGreaterThan(1);
+      expect(g.explanation.length).toBeGreaterThan(20);
+      expect(["exact", "likely"]).toContain(g.confidence);
+    }
+  });
+
+  it("finds the double-charge the dataset deliberately contains", async () => {
+    // The demo generator plants one: same amount, next day, a description the
+    // merchant worded differently — the case the import hash genuinely cannot
+    // catch, since identical rows are rejected outright by a unique constraint.
+    //
+    // This also guards the wiring. The first version of the demo route derived
+    // the date with String(t.date).slice(0, 10), and the demo store keeps dates
+    // as Date objects, so every comparison silently became NaN and the view
+    // reported nothing at all. It looked like a clean ledger.
+    const res = (await get("/api/transactions/duplicates")) as {
+      groups: { rows: { description: string }[] }[];
+    };
+    const found = res.groups.find((g) =>
+      g.rows.every((r) => r.description.toUpperCase().includes("HOLLOWAY HARDWARE")));
+    expect(found, "the planted duplicate was not detected").toBeTruthy();
+    expect(found!.rows).toHaveLength(2);
+  });
+
+  it("doesn't flag the demo's recurring bills", async () => {
+    // The demo generates a year of subscriptions and rent at steady amounts.
+    // If the matcher's day window were loose, those would fill this view with
+    // false positives — and the demo is where most people meet the feature.
+    const res = (await get("/api/transactions/duplicates")) as {
+      groups: { rows: { description: string }[] }[];
+    };
+    const flagged = res.groups.flatMap((g) => g.rows.map((r) => r.description.toUpperCase()));
+    for (const recurring of ["RENT", "NETFLIX", "SPOTIFY"]) {
+      const hits = flagged.filter((d) => d.includes(recurring));
+      expect(hits.length, `${recurring} was flagged as a duplicate`).toBe(0);
+    }
   });
 });

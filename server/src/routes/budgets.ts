@@ -3,17 +3,17 @@ import { z } from "zod";
 import { asyncHandler, parse } from "../lib/errors.js";
 import { budgetRepo } from "../repositories/index.js";
 import { budgetStatus } from "../services/budgetService.js";
+import { today, yearMonthOf } from "../services/calendar.js";
 
 export const budgetsRouter = Router();
 
 budgetsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
-    const now = new Date();
     const month = typeof req.query.month === "string" ? req.query.month : "";
     const [y, m] = month.match(/^\d{4}-\d{2}$/)
       ? month.split("-").map(Number)
-      : [now.getFullYear(), now.getMonth() + 1];
+      : yearMonthOf(today());
     res.json(await budgetStatus(y, m));
   }),
 );

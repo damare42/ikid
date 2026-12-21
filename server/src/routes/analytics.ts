@@ -6,6 +6,7 @@ import {
   recurringPayments, heatmap, savingsAnalysis, monthBreakdown, cspBreakdown, categoryMerchants,
 } from "../services/analyticsService.js";
 import { generateInsights } from "../services/insightsService.js";
+import { monthKeyOf, today } from "../services/calendar.js";
 
 export const analyticsRouter = Router();
 
@@ -65,7 +66,7 @@ analyticsRouter.get("/recurring", asyncHandler(async (_req, res) => {
 }));
 
 analyticsRouter.get("/heatmap", asyncHandler(async (req, res) => {
-  res.json(await heatmap(Number(req.query.year) || new Date().getFullYear()));
+  res.json(await heatmap(Number(req.query.year) || today().getUTCFullYear()));
 }));
 
 analyticsRouter.get("/csp", asyncHandler(async (req, res) => {
@@ -78,7 +79,7 @@ analyticsRouter.get("/csp", asyncHandler(async (req, res) => {
 analyticsRouter.get("/month-breakdown", asyncHandler(async (req, res) => {
   const month = typeof req.query.month === "string" && /^\d{4}-\d{2}$/.test(req.query.month)
     ? req.query.month
-    : `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`;
+    : monthKeyOf(today());
   res.json(await monthBreakdown(month));
 }));
 
