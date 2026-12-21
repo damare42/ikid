@@ -79,6 +79,16 @@ if (/PrismaClient|@prisma\/client/.test(bundle)) {
   pass("no server database code");
 }
 
+// A Node built-in has no browser equivalent: an import of one either breaks
+// the bundle at load or was quietly aliased to a stand-in, which is how the
+// demo once hashed real transactions with a fake SHA-256.
+const nodeImport = bundle.match(/(?:from\s*|import\s*\(\s*|require\s*\(\s*)["']node:[a-z_/]+["']/);
+if (nodeImport) {
+  fail(`A Node built-in is imported by the demo bundle — found: ${nodeImport[0]} — and it can't run in a browser.`);
+} else {
+  pass("no Node built-in imports");
+}
+
 // --- asset URLs match where this is actually served from ---
 const html = fs.existsSync(path.join(dir, "index.html"))
   ? fs.readFileSync(path.join(dir, "index.html"), "utf8")

@@ -13,6 +13,7 @@
     "generate": "tsx prisma/setup.ts --generate-only",
     "db:setup": "tsx prisma/setup.ts",
     "db:reset": "tsx prisma/setup.ts --reset",
+    "pretest": "npm run generate",
     "test": "vitest run"
   },
   "prisma": {
