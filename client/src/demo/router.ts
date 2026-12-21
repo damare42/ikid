@@ -5,7 +5,7 @@
  * are registered against "METHOD /api/path" and may use `:params`, so the
  * routing table reads like the Express one it stands in for.
  */
-import { ready, scheduleSave } from "./store.js";
+import { ReadOnlyError, ready, readOnlyState, scheduleSave } from "./store.js";
 
 export interface DemoRequest {
   method: string;
@@ -74,9 +74,17 @@ export async function handle(method: string, url: string, body: unknown): Promis
   const found = match(method, path);
   if (!found) throw new DemoHttpError(404, `Not available in the demo: ${method} ${path}`);
 
+  // Saved data this page can't use is kept by refusing every change — reset,
+  // start-own, load-demo and restore included — before a handler runs.
+  const locked = readOnlyState();
+  if (locked && found.saves) throw new DemoHttpError(409, locked.message);
+
   await new Promise((r) => setTimeout(r, 60));
   try {
     return await found.handler({ method, path, query, params: found.params, body });
+  } catch (e) {
+    if (e instanceof ReadOnlyError) throw new DemoHttpError(409, e.message);
+    throw e;
   } finally {
     // Anything but a read may have changed the store. Saving on a failed
     // request too is deliberate: a handler can mutate and then throw, and

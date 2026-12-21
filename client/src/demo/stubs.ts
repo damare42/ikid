@@ -9,7 +9,7 @@
 import { DemoHttpError, route } from "./router.js";
 import { DEMO_GENERATED_AT_KEY, DEMO_SEED } from "@shared/demo";
 import { isDemoData } from "./imports.js";
-import { db, persistStatus, reset, startEmpty } from "./store.js";
+import { db, persistStatus, readOnlyState, reset, startEmpty } from "./store.js";
 import { allTxns } from "./data.js";
 
 const CANNOT = (what: string, why: string) => () => {
@@ -78,6 +78,7 @@ const holdsOwnData = (): boolean => {
 route("GET /api/demo/status", () => {
   const demo = isDemoData();
   const ownData = holdsOwnData();
+  const locked = readOnlyState();
   const d = db();
   return {
     isDemo: demo,
@@ -86,8 +87,10 @@ route("GET /api/demo/status", () => {
     generatedAt: (d.setting.find((s) => s.key === DEMO_GENERATED_AT_KEY)?.value as string) ?? null,
     range: null,
     authEnabled: false,
-    canLoadHere: !demo && !ownData,
-    blockedReason: demo
+    canLoadHere: !demo && !ownData && !locked,
+    blockedReason: locked
+      ? locked.message
+      : demo
       ? "You're already looking at demo data."
       : ownData
         ? "This browser already holds your own data. Demo data only loads into an empty browser, so nothing of yours is ever written over."

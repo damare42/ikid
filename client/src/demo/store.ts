@@ -17,11 +17,15 @@
  * up where the visitor left off. Only the first visit — or a reset — runs the
  * generator. Where IndexedDB is unavailable it degrades to the old behaviour:
  * in memory, regenerated on reload.
+ *
+ * Saved data this build can't use — written by a newer build, or unreadable —
+ * is never replaced. The page opens read-only instead (see `readOnlyState`).
  */
 import { DEFAULT_CATEGORIES, DEFAULT_RULES } from "@engine/defaults.js";
 import { loadDemoInto, type DemoDb } from "@engine/demoData.js";
 import {
-  SNAPSHOT_VERSION, defaultBackend, requestDurableStorage, type PersistBackend, type Snapshot,
+  CURRENT_SCHEMA, defaultBackend, readSnapshot, requestDurableStorage,
+  type PersistBackend, type Snapshot, type SnapshotSchema,
 } from "./persist.js";
 
 export interface Row {
@@ -191,12 +195,45 @@ const TAB_ID = Math.random().toString(36).slice(2);
 // the process alive. Browsers have no unref and don't need one.
 (channel as unknown as { unref?: () => void } | null)?.unref?.();
 
+/**
+ * The stored-shape version and migrations this build uses. Only tests change
+ * it, to exercise a version bump without making one.
+ */
+let schema: SnapshotSchema = CURRENT_SCHEMA;
+
+/**
+ * Why this page won't change anything, if it won't. Set when the saved record
+ * is from a newer build or can't be read: the page then shows an empty,
+ * read-only Ikid and never writes, so the record survives untouched for a
+ * reload (or the right build) to pick up.
+ */
+export interface ReadOnlyState {
+  reason: "newer" | "unreadable";
+  /** Plain-words explanation, shown in the banner and on any refused change. */
+  message: string;
+  /** The technical cause, for unreadable — kept out of the main sentence. */
+  detail: string | null;
+}
+
+let readOnly: ReadOnlyState | null = null;
+
+export const readOnlyState = (): ReadOnlyState | null => readOnly;
+
 /** Swap the storage backend. Tests use this; `null` turns persistence off. */
 export function setPersistBackend(b: PersistBackend | null): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
   backend = b;
   seeded = null;
   lastSavedAt = null;
   saveError = null;
+  readOnly = null;
+}
+
+/** Tests only: pretend this build is at another snapshot version. */
+export function setSnapshotSchema(s: SnapshotSchema = CURRENT_SCHEMA): void {
+  schema = s;
+  setPersistBackend(backend);
 }
 
 export interface PersistStatus {
@@ -204,6 +241,7 @@ export interface PersistStatus {
   lastSavedAt: string | null;
   error: string | null;
   lastExportAt: string | null;
+  readOnly: ReadOnlyState | null;
 }
 
 /**
@@ -217,12 +255,15 @@ export const persistStatus = (): PersistStatus => ({
   lastSavedAt,
   error: saveError,
   lastExportAt: (store.setting.find((s) => s.key === LAST_EXPORT_KEY)?.value as string) ?? null,
+  readOnly,
 });
 
 async function writeNow(): Promise<void> {
-  if (!backend) return;
+  // Read-only means the record on disk is something this page can't use;
+  // writing anything would replace it. This is the guarantee, not the router.
+  if (!backend || readOnly) return;
   const snapshot: Snapshot<DemoStore> = {
-    version: SNAPSHOT_VERSION,
+    version: schema.version,
     savedAt: new Date().toISOString(),
     nextId,
     store,
@@ -246,7 +287,7 @@ async function writeNow(): Promise<void> {
  * changes (a bulk edit, a merge) collapses into one write.
  */
 export function scheduleSave(): void {
-  if (!backend) return;
+  if (!backend || readOnly) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -270,17 +311,37 @@ export async function flush(): Promise<void> {
 
 const hasUnsavedChanges = (): boolean => saveTimer != null || pendingSave != null;
 
-/** Load a usable snapshot, or null if there is none / it can't be trusted. */
-async function loadSnapshot(): Promise<Snapshot<DemoStore> | null> {
-  if (!backend) return null;
-  try {
-    const snap = (await backend.load()) as Snapshot<DemoStore> | null;
-    if (!snap || snap.version !== SNAPSHOT_VERSION || !snap.store) return null;
-    // Tolerate a snapshot missing a table added since it was written.
-    return { ...snap, store: { ...EMPTY(), ...snap.store } };
-  } catch (e) {
-    saveError = (e as Error)?.message || "Couldn't read browser storage.";
-    return null;
+const NEWER_MESSAGE =
+  "This data was saved by a newer version of Ikid. Reload the page to get the update — nothing has been changed.";
+const UNREADABLE_MESSAGE =
+  "Ikid couldn't read the data saved in this browser, so it hasn't touched it. Reload the page to try again. " +
+  "If this keeps happening, open Ikid in the browser where you last used it, or restore a backup there.";
+
+/**
+ * What to start from. `absent` and `ok` are safe to use and save over; the
+ * other two put the page in read-only mode so the stored record is kept.
+ */
+async function loadSnapshot(): Promise<
+  | { kind: "absent" }
+  | { kind: "ok"; snapshot: Snapshot<DemoStore>; migrated: boolean }
+  | { kind: "readOnly"; state: ReadOnlyState }
+> {
+  if (!backend) return { kind: "absent" };
+  const result = await readSnapshot(backend, schema);
+  switch (result.kind) {
+    case "absent":
+      return result;
+    case "ok":
+      return {
+        kind: "ok",
+        // Tolerate a snapshot missing a table added since it was written.
+        snapshot: { ...result.snapshot, store: { ...EMPTY(), ...result.snapshot.store } as DemoStore },
+        migrated: result.migratedFrom != null,
+      };
+    case "newer":
+      return { kind: "readOnly", state: { reason: "newer", message: NEWER_MESSAGE, detail: null } };
+    case "unreadable":
+      return { kind: "readOnly", state: { reason: "unreadable", message: UNREADABLE_MESSAGE, detail: result.error } };
   }
 }
 
@@ -318,8 +379,9 @@ async function generate(): Promise<void> {
  * Make the store ready. Idempotent and cached: every handler awaits this, so
  * whichever screen loads first pays the cost and the rest are instant.
  *
- * A saved snapshot wins. Without one, the world is generated and saved
- * straight away, so the second visit opens on the same data as the first
+ * A saved snapshot wins; an older one is migrated and saved back. One this
+ * build can't use leaves the page read-only (see `ReadOnlyState`). Only when
+ * nothing is saved at all is the world generated and saved straight away, so the second visit opens on the same data as the first
  * rather than on a regeneration anchored to a different day.
  *
  * The generator's anchor is today, deliberately. A demo whose newest
@@ -336,11 +398,22 @@ export function ready(): Promise<void> {
   }
   if (!seeded) {
     seeded = (async () => {
-      const snap = await loadSnapshot();
-      if (snap) {
-        store = snap.store;
-        nextId = snap.nextId;
-        lastSavedAt = snap.savedAt;
+      const loaded = await loadSnapshot();
+      readOnly = null;
+      if (loaded.kind === "ok") {
+        store = loaded.snapshot.store;
+        nextId = loaded.snapshot.nextId;
+        lastSavedAt = loaded.snapshot.savedAt;
+        // Brought forward from an older build: store it in the new shape.
+        if (loaded.migrated) scheduleSave();
+        return;
+      }
+      if (loaded.kind === "readOnly") {
+        // Show nothing rather than guess at a shape this build doesn't know,
+        // and write nothing so the record is there when the page can read it.
+        store = EMPTY();
+        nextId = 0;
+        readOnly = loaded.state;
         return;
       }
       await generate();
@@ -350,6 +423,13 @@ export function ready(): Promise<void> {
   return seeded;
 }
 
+/** Thrown when something tries to change data while the page is read-only. */
+export class ReadOnlyError extends Error {}
+
+export function refuseIfReadOnly(): void {
+  if (readOnly) throw new ReadOnlyError(readOnly.message);
+}
+
 /**
  * Clear everything and keep only the default categories and rules — the same
  * starting point `npm start` gives a fresh install. This is "start with my
@@ -357,6 +437,8 @@ export function ready(): Promise<void> {
  * as demo, so the banner disappears.
  */
 export async function startEmpty(): Promise<void> {
+  await ready();
+  refuseIfReadOnly();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
   await pendingSave;
@@ -371,6 +453,8 @@ export async function startEmpty(): Promise<void> {
 
 /** Throw the world away and rebuild it — what the "Reset demo" button does. */
 export async function reset(): Promise<void> {
+  await ready();
+  refuseIfReadOnly();
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
   await pendingSave;

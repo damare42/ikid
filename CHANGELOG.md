@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+**The browser version never saves over data it can't read**
+
+Data saved in the browser was treated as "nothing here" whenever it came from
+another version of Ikid or a read hiccupped — and the sample data was then
+generated and saved over it. An update, an old copy of the page still cached,
+or one bad read from browser storage could wipe someone's records.
+
+Now data from an older version is updated in place and kept. Data from a newer
+version, or data that can't be read, is left exactly as it is: the page opens
+read-only, refuses every change (including reset, restore and "start with my
+own data"), and the banner explains what happened and offers a reload.
+
 **The demo has investment history, so the feature isn't empty there**
 
 The demo's two investment accounts were untagged with no quarters, so a visitor

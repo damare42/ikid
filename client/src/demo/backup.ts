@@ -17,7 +17,7 @@ import {
   type ImportSummary, type RawSnapshot,
 } from "@engine/exportService.js";
 import { DemoHttpError, route } from "./router.js";
-import { LAST_EXPORT_KEY, db, insert, scheduleSave, type DemoStore, type Row } from "./store.js";
+import { LAST_EXPORT_KEY, db, insert, refuseIfReadOnly, scheduleSave, type DemoStore, type Row } from "./store.js";
 import { asDate } from "./data.js";
 import { isDemoData } from "./imports.js";
 
@@ -124,6 +124,9 @@ function setSetting(key: string, value: string): void {
 }
 
 route("GET /api/settings/export.json", () => {
+  // Read-only shows an empty store in place of data it couldn't load; a
+  // "backup" of that would be an empty file that looks like a real one.
+  refuseIfReadOnly();
   const doc = toExportDocument(rawSnapshot(db()), {
     profile: isDemoData() ? "demo" : "browser",
     appVersion: "browser",

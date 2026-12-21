@@ -20,9 +20,12 @@
  *  - **IndexedDB, not localStorage.** IndexedDB stores via structured clone,
  *    so `Date` values come back as `Date`s instead of strings, and its quota is
  *    far above localStorage's ~5 MB.
- *  - **Versioned.** A snapshot written by a build with a different shape is
- *    not loaded; the caller starts fresh rather than feeding old rows to code
- *    that no longer understands them.
+ *  - **Versioned, and never overwritten blind.** A snapshot from an older
+ *    build is migrated forward (`MIGRATIONS`). One from a newer build, or one
+ *    that can't be read at all, is left exactly as it is: the caller opens
+ *    read-only and saves nothing, because the alternative — treating it as
+ *    "no data" and saving sample data over it — destroys someone's records
+ *    on an update, a stale cached page or a transient storage error.
  *  - **Injectable.** The backend is an interface so tests (which run in Node,
  *    with no IndexedDB) can use an in-memory one with the same semantics.
  *
@@ -31,7 +34,11 @@
  * it, so export is the backup.
  */
 
-/** Bump when the stored shape changes incompatibly. */
+/**
+ * Bump when the stored shape changes, and add the step from the old version to
+ * `MIGRATIONS` in the same change — a version with no path forward is
+ * treated as unreadable, which keeps the data safe but locks the person out.
+ */
 export const SNAPSHOT_VERSION = 1;
 
 export interface Snapshot<S = unknown> {
@@ -45,6 +52,102 @@ export interface PersistBackend {
   load(): Promise<Snapshot | null>;
   save(snapshot: Snapshot): Promise<void>;
   clear(): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Reading a snapshot safely
+// ---------------------------------------------------------------------------
+
+/** One step forward: the store as written by version `v`, reshaped for `v + 1`. */
+export type Migration = (store: Record<string, unknown>) => Record<string, unknown>;
+
+/**
+ * Keyed by the version a step starts from: `MIGRATIONS[1]` turns a version-1
+ * store into a version-2 one. Empty while the shape has never changed.
+ */
+export const MIGRATIONS: Readonly<Record<number, Migration>> = {};
+
+export interface SnapshotSchema {
+  version: number;
+  migrations: Readonly<Record<number, Migration>>;
+}
+
+export const CURRENT_SCHEMA: SnapshotSchema = { version: SNAPSHOT_VERSION, migrations: MIGRATIONS };
+
+/**
+ * What the backend holds, as far as it's safe to act on.
+ *
+ *  - `absent`     nothing stored: a first visit.
+ *  - `ok`         current version; `migratedFrom` is set when it was older
+ *                 and has been brought forward (it still needs saving).
+ *  - `newer`      written by a newer build. Not loaded, never written over.
+ *  - `unreadable` the read failed, the record is malformed, or a migration
+ *                 failed. Not loaded, never written over.
+ */
+export type LoadResult<S> =
+  | { kind: "absent" }
+  | { kind: "ok"; snapshot: Snapshot<S>; migratedFrom?: number }
+  | { kind: "newer"; version: number }
+  | { kind: "unreadable"; error: string };
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Decide what a stored value is, migrating an older one forward. Pure apart
+ * from calling the migrations; never throws.
+ */
+export function classifySnapshot(
+  raw: unknown,
+  schema: SnapshotSchema = CURRENT_SCHEMA,
+): LoadResult<Record<string, unknown>> {
+  if (raw == null) return { kind: "absent" };
+  if (!isObject(raw)) return { kind: "unreadable", error: "The saved data isn't in a shape Ikid recognises." };
+  const { version } = raw;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 0) {
+    return { kind: "unreadable", error: "The saved data has no version Ikid recognises." };
+  }
+  if (version > schema.version) return { kind: "newer", version };
+  if (!isObject(raw.store) || typeof raw.nextId !== "number" || !Number.isFinite(raw.nextId)) {
+    return { kind: "unreadable", error: "The saved data is incomplete." };
+  }
+
+  let store: Record<string, unknown> = raw.store;
+  for (let v = version; v < schema.version; v++) {
+    const step = schema.migrations[v];
+    if (!step) return { kind: "unreadable", error: `No way to update data saved by version ${v}.` };
+    try {
+      store = step(store);
+    } catch (e) {
+      return { kind: "unreadable", error: `Updating the saved data failed: ${(e as Error)?.message ?? e}` };
+    }
+    if (!isObject(store)) return { kind: "unreadable", error: `Updating the saved data from version ${v} failed.` };
+  }
+  for (const rows of Object.values(store)) {
+    if (!Array.isArray(rows)) return { kind: "unreadable", error: "The saved data is incomplete." };
+  }
+
+  const snapshot: Snapshot<Record<string, unknown>> = {
+    version: schema.version,
+    savedAt: typeof raw.savedAt === "string" ? raw.savedAt : new Date().toISOString(),
+    nextId: raw.nextId,
+    store,
+  };
+  return version < schema.version ? { kind: "ok", snapshot, migratedFrom: version } : { kind: "ok", snapshot };
+}
+
+/** Read and classify. A backend that throws is `unreadable`, not `absent`. */
+export async function readSnapshot(
+  backend: PersistBackend,
+  schema: SnapshotSchema = CURRENT_SCHEMA,
+): Promise<LoadResult<Record<string, unknown>>> {
+  let raw: unknown;
+  try {
+    raw = await backend.load();
+  } catch (e) {
+    return { kind: "unreadable", error: (e as Error)?.message || "Couldn't read browser storage." };
+  }
+  return classifySnapshot(raw, schema);
 }
 
 // ---------------------------------------------------------------------------

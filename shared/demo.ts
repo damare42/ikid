@@ -79,6 +79,20 @@ export interface BrowserStorageStatus {
   error: string | null;
   /** ISO timestamp of the last JSON backup downloaded from this browser. */
   lastExportAt: string | null;
+  /**
+   * Set when the saved data can't be used by this page — written by a newer
+   * version, or unreadable. Nothing is loaded or saved; every change is
+   * refused so the stored data is kept as it is.
+   */
+  readOnly?: BrowserReadOnlyState | null;
+}
+
+export interface BrowserReadOnlyState {
+  reason: "newer" | "unreadable";
+  /** Plain-words explanation for the banner. */
+  message: string;
+  /** Technical cause, when there is one. */
+  detail: string | null;
 }
 
 /**

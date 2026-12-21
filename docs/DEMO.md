@@ -61,9 +61,22 @@ generator only runs on the first visit and on **↺ Reset**. Nothing is sent
 anywhere; the data lives in this browser for this site.
 
 - **One whole-store snapshot**, so a save is atomic.
-- **Versioned** (`SNAPSHOT_VERSION`): a snapshot from an incompatible build is
-  ignored and the world regenerated, rather than loaded into code that no
-  longer understands it.
+- **Versioned** (`SNAPSHOT_VERSION`), and **saved data is never written over
+  because this page can't use it.** On load the record is one of:
+  - *nothing saved* — first visit: the sample data is generated and saved.
+  - *current version* — loaded.
+  - *older version* — brought forward one step at a time by `MIGRATIONS` in
+    `persist.ts` (keyed by the version a step starts from), loaded, and saved
+    in the new shape. Bumping `SNAPSHOT_VERSION` means adding that step in the
+    same change; a missing step counts as unreadable.
+  - *newer version* (an old cached page opening data from a newer build), or
+    *unreadable* (the read failed, the record is malformed, or a migration
+    threw) — nothing is loaded and nothing is saved. The page opens empty and
+    **read-only**: every change through the in-browser API is refused with a
+    409 and a plain explanation, and so are reset, start-with-my-own-data,
+    load-demo, restore and backup download. The banner says what happened and
+    offers **Reload** — which picks up an update, or retries a read that
+    failed for a passing reason. There is deliberately no "start over" there.
 - **Other tabs** pick up a newer save on their next request. Two tabs editing
   at once is last-writer-wins for the whole store.
 - **Where storage is unavailable or a save fails** (private window, quota),

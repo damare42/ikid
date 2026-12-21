@@ -23,7 +23,7 @@
  *              slate-950 on amber-300  8.93:1   chip
  */
 import { useEffect, useRef, useState } from "react";
-import type { BrowserStorageStatus, DemoLoadResultDTO, DemoStatusDTO } from "@shared/demo";
+import type { BrowserReadOnlyState, BrowserStorageStatus, DemoLoadResultDTO, DemoStatusDTO } from "@shared/demo";
 import { api } from "../lib/api";
 import { DATA_CHANGED_EVENT, downloadBrowserBackup } from "../lib/browserBackup";
 import { useFetch } from "../hooks/useFetch";
@@ -59,6 +59,9 @@ export default function DemoBanner() {
   const [error, setError] = useState<string | null>(null);
 
   if (!data) return null;
+  // Saved data this page can't use. Says so and offers a reload — and nothing
+  // else: no reset, no "start with my own data", nothing that could replace it.
+  if (data.browserStorage?.readOnly) return <ReadOnlyNotice state={data.browserStorage.readOnly} />;
   // Browser version holding the visitor's own data: no demo strip, but still
   // say so if nothing is being saved.
   if (!data.isDemo) {
@@ -137,6 +140,36 @@ export default function DemoBanner() {
         </div>
       )}
       <StorageWarning storage={data.browserStorage} />
+    </div>
+  );
+}
+
+/**
+ * Browser version, when the saved data was written by a newer Ikid or couldn't
+ * be read. The page is empty and changes are refused, so this has to explain
+ * why — in words for someone who has never heard of a snapshot version — and
+ * reassure them their data is still there. Reload is the only action: it
+ * picks up an update, or retries a read that failed for a passing reason.
+ */
+function ReadOnlyNotice({ state }: { state: BrowserReadOnlyState }) {
+  return (
+    <div className="no-print border-l-2 border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
+      <div
+        role="alert"
+        className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-3 gap-y-1 text-[13px]"
+      >
+        <DemoChip>Read-only</DemoChip>
+        <span className="min-w-0 flex-1 text-slate-700 dark:text-slate-300">
+          <b className="text-amber-800 dark:text-amber-300">
+            {state.reason === "newer" ? "Your data is safe, but this page is out of date." : "Your data hasn't been changed."}
+          </b>{" "}
+          {state.message}
+          {state.detail && <span className="text-slate-600 dark:text-slate-400"> (Details: {state.detail})</span>}
+        </span>
+        <button className="btn-primary shrink-0 !py-1 text-xs" onClick={() => window.location.reload()}>
+          Reload
+        </button>
+      </div>
     </div>
   );
 }
