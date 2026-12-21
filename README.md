@@ -18,7 +18,7 @@ run it on.
 
 ## Quick start
 
-Requires **Node.js 20+** ([download](https://nodejs.org)).
+Requires **Node.js 20.19+** ([download](https://nodejs.org)).
 
 ```bash
 npm install
