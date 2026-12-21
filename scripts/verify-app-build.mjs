@@ -13,10 +13,14 @@
  *  - it keeps data, under its own storage namespace — never the demo's, which
  *    shares the origin;
  *  - it makes no third-party requests (the webfonts are stripped).
+ *
+ * Both browser builds also get the checks in lib/shell-checks.mjs: a strict
+ * Content-Security-Policy, no inline code, and every file precached.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkShell } from "./lib/shell-checks.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = path.join(root, "site", "app");
@@ -157,6 +161,9 @@ if (!fs.existsSync(path.join(dir, "sw.js"))) {
 } else {
   pass("service worker present");
 }
+
+// --- strict CSP, no inline code, everything precached (lib/shell-checks.mjs) ---
+checkShell(dir, { pass, fail });
 
 for (const m of ok) console.log(`  ok   ${m}`);
 for (const m of problems) console.error(`  FAIL ${m}`);

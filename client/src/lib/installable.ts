@@ -20,7 +20,9 @@
  * Someone who ran the web app on localhost and later opens the desktop app hits
  * the same origin, and would otherwise inherit a worker nothing will clean up.
  */
+import { flushSaves } from "./api";
 import { STORAGE } from "./build";
+import { startWatchingShellUpdates } from "./shellUpdate";
 
 /** The worker's URL, carrying this build's storage namespace. Relative to the page. */
 export const serviceWorkerUrl = (): string => `sw.js?ns=${encodeURIComponent(STORAGE.namespace)}`;
@@ -49,7 +51,18 @@ export function registerServiceWorker(): void {
     // `ns` names this build's cache. The app and the demo share an origin,
     // and Cache Storage is per origin, so each worker keeps to its own (see
     // public/sw.js and lib/build.ts).
-    void navigator.serviceWorker.register(serviceWorkerUrl(), { scope: "./" }).catch(() => {
+    //
+    // Once registered, watch for a new version waiting, and offer it rather
+    // than apply it (lib/shellUpdate.ts).
+    const container = navigator.serviceWorker;
+    void container.register(serviceWorkerUrl(), { scope: "./" }).then((registration) => {
+      startWatchingShellUpdates({
+        container,
+        registration,
+        saveFirst: flushSaves,
+        reload: () => window.location.reload(),
+      });
+    }).catch(() => {
       // An unavailable worker costs the install prompt and nothing else. The
       // app works; there is nothing here worth interrupting anyone over.
     });

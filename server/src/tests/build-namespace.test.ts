@@ -99,10 +99,11 @@ describe("nothing in client/src names browser storage by hand", () => {
   });
 
   it("has no ikid-named string that is a storage name", () => {
-    // Names that look like storage but aren't: DOM events, an SVG id, the
-    // export format's tag and the backup file's name.
+    // Names that look like storage but aren't: DOM events, the message that
+    // tells the service worker to apply an update, an SVG id, the export
+    // format's tag and the backup file's name.
     const notStorage = new Set([
-      "ikid:data-changed", "ikid:open-import", "ikid:import-dialog", "ikid:unauthorized",
+      "ikid:data-changed", "ikid:open-import", "ikid:import-dialog", "ikid:unauthorized", "ikid:apply-update",
       "ikid-brand-grad", "ikid-export", "ikid-backup-",
     ]);
     const found: string[] = [];

@@ -30,6 +30,7 @@ import Settings from "./pages/Settings";
 import Bills from "./pages/Bills";
 import Reconcile from "./pages/Reconcile";
 import DemoBanner from "./components/DemoBanner";
+import UpdateNotice from "./components/UpdateNotice";
 
 interface ProfilesInfo {
   active: string;
@@ -631,45 +632,49 @@ export default function App() {
   // read-only notice is shown rather than the welcome screen.
   const firstRun = IS_DEMO && storage?.firstRun === true;
   return (
-    <HashRouter>
-      <Routes>
-        {/* Public — no sign-in required */}
-        <Route path="/welcome" element={<Landing />} />
-        {/* Browser build: the first-visit choice. Only while there is one to
-            make; the installed build never has this screen. */}
-        <Route
-          path="/start"
-          element={
-            firstRun ? (
-              <Start
-                storageEnabled={storage?.enabled !== false}
-                onChosen={() => {
-                  setStorage((s) => (s ? { ...s, firstRun: false } : s));
-                  window.location.hash = "#/";
-                }}
-              />
-            ) : (
-              <Navigate to="/" replace />
-            )
-          }
-        />
-        {/* There is nothing to sign up to in the demo: no server, no accounts.
-            Showing the form and failing on submit would waste someone's time
-            and teach them the wrong thing about the product. */}
-        <Route path="/signup" element={IS_DEMO ? <Landing /> : <SignupScreen />} />
-        <Route
-          path="*"
-          element={
-            firstRun ? (
-              <Navigate to="/start" replace />
-            ) : auth?.enabled && !auth.signedIn ? (
-              <LoginScreen status={auth} onSignedIn={() => location.reload()} />
-            ) : (
-              <Shell auth={auth} />
-            )
-          }
-        />
-      </Routes>
-    </HashRouter>
+    <>
+      {/* Outside the routes, so a new version is offered on every screen. */}
+      <UpdateNotice />
+      <HashRouter>
+        <Routes>
+          {/* Public — no sign-in required */}
+          <Route path="/welcome" element={<Landing />} />
+          {/* Browser build: the first-visit choice. Only while there is one to
+              make; the installed build never has this screen. */}
+          <Route
+            path="/start"
+            element={
+              firstRun ? (
+                <Start
+                  storageEnabled={storage?.enabled !== false}
+                  onChosen={() => {
+                    setStorage((s) => (s ? { ...s, firstRun: false } : s));
+                    window.location.hash = "#/";
+                  }}
+                />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          {/* There is nothing to sign up to in the demo: no server, no accounts.
+              Showing the form and failing on submit would waste someone's time
+              and teach them the wrong thing about the product. */}
+          <Route path="/signup" element={IS_DEMO ? <Landing /> : <SignupScreen />} />
+          <Route
+            path="*"
+            element={
+              firstRun ? (
+                <Navigate to="/start" replace />
+              ) : auth?.enabled && !auth.signedIn ? (
+                <LoginScreen status={auth} onSignedIn={() => location.reload()} />
+              ) : (
+                <Shell auth={auth} />
+              )
+            }
+          />
+        </Routes>
+      </HashRouter>
+    </>
   );
 }

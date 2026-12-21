@@ -216,6 +216,12 @@ full minor list.
     - no third-party anything;
     - pdf.js precached so PDFs import offline;
     - an update is applied only when the user accepts it.
+
+    **Done (December 2026).** The app and the demo carry a meta
+    Content-Security-Policy with nothing beyond `'self'` (and `data:` for the
+    favicon); the build verifiers check it and that the page has no inline
+    code. The service worker installs every built file, the pdf.js worker
+    included, and serves the version it holds until **Update now**.
 15. **Install prompt**, after the first import:
     - Chrome, Edge and Android: the real **Install** button;
     - iOS: a short "Share → Add to Home Screen" illustration, with the reason

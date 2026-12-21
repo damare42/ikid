@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**Ikid in a browser runs only its own code, works offline, and updates when you say so**
+
+- The app and the demo now tell the browser to run and load nothing that
+  didn't come from their own site: no other origin, no inline script, no
+  eval (a Content-Security-Policy in the page). The build checks the policy
+  is there and that the page needs nothing it forbids.
+- The service worker now keeps every file of the version you're using,
+  including the PDF reader, so a PDF statement imports with the network off.
+- A new version no longer takes over by itself. When one is ready, a small
+  notice says **A new version of Ikid is ready** with **Update now** and
+  **Later**. Update now saves anything still waiting to be saved, then
+  reloads once into the new version. It stays out of the way during an
+  import. If you update in one tab, the others say so and offer a reload.
+
 **Ikid in a browser gets its own address; the demo forgets again**
 
 The site now builds two things from the same client: the app at `app/`, and

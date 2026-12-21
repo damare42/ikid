@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkShell } from "./lib/shell-checks.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dir = path.join(root, "site", "demo");
@@ -139,6 +140,9 @@ if (/\bindexedDB\b/.test(bundle)) {
 } else {
   pass("no IndexedDB: nothing is kept across a reload");
 }
+
+// --- strict CSP, no inline code, everything precached (lib/shell-checks.mjs) ---
+checkShell(dir, { pass, fail });
 
 for (const m of ok) console.log(`  ok   ${m}`);
 for (const m of problems) console.error(`  FAIL ${m}`);

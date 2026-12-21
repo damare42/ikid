@@ -1,8 +1,10 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { namespaceFor } from "../server/src/services/storageNamespace";
+import { injectCsp, injectPrecache, precacheManifest } from "../server/src/services/shellSecurity";
 
 /**
  * The demo's asset URLs are absolute from the site root, so they depend on
@@ -59,11 +61,16 @@ type HostedBuild = "demo" | "app";
  * The service worker still registers in both, so both work offline. That has
  * no such downside and is a fair demonstration of the claim that nothing
  * leaves your machine.
+ *
+ * Both also get a strict Content-Security-Policy (server/src/services/
+ * shellSecurity.ts): nothing runs or loads unless it came from this site.
+ * Only these two — the dev server needs inline scripts for hot reload, and the
+ * installed app is served by its own server.
  */
 const hostedHtml = (build: HostedBuild) => ({
   name: "ikid-hosted-html",
-  transformIndexHtml(html: string) {
-    const out = html
+  transformIndexHtml(html: string, ctx: { server?: unknown }) {
+    const out = (ctx.server ? html : injectCsp(html))
       .replace(/\s*<link rel="preconnect" href="https:\/\/fonts\.[^"]*"[^>]*>/g, "")
       .replace(/\s*<link[^>]*href="https:\/\/fonts\.googleapis\.com[^"]*"[^>]*>/g, "");
     if (build === "app") return out;
@@ -81,22 +88,57 @@ const hostedHtml = (build: HostedBuild) => ({
  * same origin, and so the verifier can check the value rather than trust a
  * relative path. The demo ships no manifest at all.
  */
-const hostedManifest = (build: HostedBuild, outDir: () => string) => ({
-  name: "ikid-hosted-manifest",
+function hostedManifest(build: HostedBuild, dir: string): void {
+  const file = path.join(dir, "manifest.webmanifest");
+  if (!fs.existsSync(file)) return;
+  if (build === "demo") {
+    fs.rmSync(file);
+    return;
+  }
+  const appPath = `${siteConfig.base}app/`;
+  const manifest = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+  manifest.id = appPath;
+  manifest.start_url = appPath;
+  manifest.scope = appPath;
+  fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+/**
+ * Writes the list of every file this build emitted into its sw.js, so the
+ * service worker installs all of them — the pdf.js worker included, which is
+ * what lets a PDF statement import with the network off — and pins the page
+ * to that version until the person accepts an update (public/sw.js).
+ *
+ * Runs after the manifest step, because the demo's list must not name the
+ * manifest it deletes.
+ */
+function hostedPrecache(dir: string): void {
+  const files: { path: string; hash: string }[] = [];
+  const walk = (sub: string) => {
+    for (const e of fs.readdirSync(path.join(dir, sub), { withFileTypes: true })) {
+      const rel = sub ? `${sub}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(rel);
+      else {
+        const bytes = fs.readFileSync(path.join(dir, rel));
+        files.push({ path: rel, hash: crypto.createHash("sha256").update(bytes).digest("hex") });
+      }
+    }
+  };
+  walk("");
+  const sw = path.join(dir, "sw.js");
+  fs.writeFileSync(sw, injectPrecache(fs.readFileSync(sw, "utf8"), precacheManifest(files)));
+}
+
+/**
+ * Both steps in one hook, in order: Rollup runs closeBundle hooks of different
+ * plugins in parallel, and the precache list has to see the finished output.
+ */
+const hostedOutput = (build: HostedBuild, outDir: () => string) => ({
+  name: "ikid-hosted-output",
   apply: "build" as const,
   closeBundle() {
-    const file = path.join(outDir(), "manifest.webmanifest");
-    if (!fs.existsSync(file)) return;
-    if (build === "demo") {
-      fs.rmSync(file);
-      return;
-    }
-    const appPath = `${siteConfig.base}app/`;
-    const manifest = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
-    manifest.id = appPath;
-    manifest.start_url = appPath;
-    manifest.scope = appPath;
-    fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+    hostedManifest(build, outDir());
+    hostedPrecache(outDir());
   },
 });
 
@@ -109,7 +151,7 @@ export default defineConfig(({ mode }) => {
     ...(hosted ? { base: `${siteConfig.base}${hosted}/` } : {}),
     plugins: [
       react(),
-      ...(hosted ? [hostedHtml(hosted), hostedManifest(hosted, () => outDir)] : []),
+      ...(hosted ? [hostedHtml(hosted), hostedOutput(hosted, () => outDir)] : []),
       {
         name: "ikid-out-dir",
         configResolved(config: { root: string; build: { outDir: string } }) {

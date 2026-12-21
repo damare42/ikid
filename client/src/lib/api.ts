@@ -72,6 +72,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+/**
+ * Write any change still waiting to be saved in this browser, now. Before an
+ * update reloads the page (lib/shellUpdate.ts). Nothing to do when a server
+ * holds the data.
+ */
+export async function flushSaves(): Promise<void> {
+  if (import.meta.env.VITE_IKID_DEMO === "1") {
+    const { flush } = await import("@demo");
+    await flush();
+  }
+}
+
 export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body?: unknown) =>

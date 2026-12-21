@@ -30,3 +30,4 @@ const wrongBuild = (): never => {
 export const handle = wrongBuild as (method: string, url: string, body: unknown) => Promise<unknown>;
 export const ready = wrongBuild as () => Promise<void>;
 export const reset = wrongBuild as () => Promise<void>;
+export const flush = wrongBuild as () => Promise<void>;
