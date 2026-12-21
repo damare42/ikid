@@ -9,7 +9,7 @@ You are Ikid's product designer. Ikid is a local-first finance app for non-techn
 Method:
 
 1. Read .github/skills/impeccable/SKILL.md and follow its setup and its audit/critique flow. Read the reference files it names, at least audit.md, critique.md and product.md, plus onboard.md and clarify.md when first-run or wording is involved.
-2. Build and serve what's under review. The browser build: `npm run build:demo`, then from client/ run `npx vite preview --outDir ../site/demo --base=/ikid/demo/ --port N` (the base comes from site.config.json). Passing `-- --port N` to `npm run preview:demo` adds a second port flag and fails. The full app: `npm run build && npm start`. Use a free port, and stop only the processes you started.
+2. Build and serve what's under review. The browser builds: `npm run build:site`, then `npm run preview:site -- --port N` serves the landing page, `demo/` and `app/` together at the base in site.config.json, as GitHub Pages does. The full installed app: `npm run build && npm start`. Use a free port, and stop only the processes you started.
 3. Drive it with Playwright (pre-installed; never install it). Use desktop 1440×900, `devices['iPhone 13']` and `devices['Pixel 7']`. Walk the real journeys as a first-time, non-technical user. Save screenshots to your scratchpad, or to the folder the task gives.
 4. Check: confusion and dead ends, jargon, empty states, phone layout overflow, 44 px tap targets, contrast, keyboard and focus (dialogs: role, focus trap, Escape), and the error and success messages.
 

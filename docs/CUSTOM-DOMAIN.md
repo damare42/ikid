@@ -1,5 +1,13 @@
 # Moving the site to a real domain
 
+> **Status (December 2026):** the domain is **`www.moneychecked.com`**, with the
+> apex redirecting to it. The repo side (step 4) is done: `site.config.json`,
+> `site/CNAME` and every absolute URL point there, and the site now has three
+> parts on that one origin — the landing page, `demo/` and `app/`
+> (`npm run build:site`, previewed with `npm run preview:site`). What's left is
+> the owner's: steps 2, 3 and 5 below (verify the domain with GitHub, the DNS
+> records, the Pages custom-domain setting and Enforce HTTPS).
+
 Today the site and demo live at `https://damare42.github.io/ikid/`. This moves
 them to a domain you own, keeping GitHub Pages as the host.
 
@@ -120,7 +128,7 @@ sed -i '' 's#https://damare42.github.io/ikid/#https://www.example.com/#g' \
 
 # 4. Check it before pushing. This is the same check CI runs.
 node scripts/verify-site-urls.mjs
-npm run build:demo
+npm run build:site
 ```
 
 `verify-site-urls.mjs` fails if the CNAME, the config and the URLs disagree —

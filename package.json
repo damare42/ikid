@@ -22,7 +22,7 @@
     "test": "npm test --workspace server",
     "lint": "eslint server/src client/src --ext .ts,.tsx --max-warnings 0",
     "format": "prettier --write \"{server,client,shared}/**/*.{ts,tsx,css,json}\"",
-    "preview:demo": "npm run preview:demo --workspace client"
+    "preview:site": "node scripts/preview-site.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",

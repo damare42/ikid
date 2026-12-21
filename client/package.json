@@ -8,8 +8,7 @@
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview",
     "build:demo": "vite build --mode demo --outDir ../site/demo --emptyOutDir",
-    "build:app": "vite build --mode app --outDir ../site/app --emptyOutDir",
-    "preview:demo": "vite preview --outDir ../site/demo --base=/ikid/demo/ --port 4173"
+    "build:app": "vite build --mode app --outDir ../site/app --emptyOutDir"
   },
   "dependencies": {
     "papaparse": "^5.7.0",

@@ -66,23 +66,22 @@ Leave out developers, anyone who has seen Ikid, and family who know you built it
 ### Which version
 
 - **Live app, for the real results:** `https://www.moneychecked.com/app/`. Once it's live, use it for every session and ignore the local preview.
-- **Local preview, for dry runs only.** Installing doesn't work there, so skip Task 3 and don't count these sessions towards Q1. iPhones also only install from a secure `https://` address, and a local preview is `http://`. "Where is my data?" will say "Not guaranteed" on a phone; that's expected.
+- **Local preview, for dry runs only.** It runs the real app (`/app/`), but installing doesn't work there, so skip Task 3 and don't count these sessions towards Q1. iPhones only install from a secure `https://` address, and a local preview is `http://`. "Where is my data?" will say "Not guaranteed" on a phone; that's expected.
 
 ### Local preview (copy and paste, in the project folder)
 
 ```bash
 npm install
-npm run build:demo
-npm run preview:demo --workspace client -- --host
+npm run build:site
+npm run preview:site -- --host
 ```
 
-If `npm run` lists a `build:app` script by then, use it and its matching
-preview script instead. That's the version people will really get. After
-Phase 2 the demo build forgets everything on reload, which breaks Task 7.
+Use the **app**, not the demo: the demo forgets everything on reload, which
+breaks Task 7.
 
 The last command prints two addresses:
-- **Local** (e.g. `http://localhost:4173/ikid/demo/`): use it on your computer.
-- **Network** (e.g. `http://192.168.1.23:4173/ikid/demo/`): type it into the participant's phone. The phone must be on the **same Wi-Fi**.
+- **Local** (`http://localhost:4173/`): add `app/` and use it on your computer — `http://localhost:4173/app/`.
+- **On your network** (e.g. `http://192.168.1.23:4173/`): type it into the participant's phone, with `app/` on the end. The phone must be on the **same Wi-Fi**.
 
 If the phone can't connect:
 - allow the connection when your computer asks (Windows: on **private** networks);

@@ -20,9 +20,27 @@ the demo** to the demo.
   worker's cache and the small settings kept in local storage. Before this,
   each one's service worker deleted the other's cached files.
 
-If you kept your own data in the demo before this change, it is still in
-this browser but the demo no longer reads it. A way to move it to the app is
-next on the list.
+The published demo never kept data, so nobody has data to move: keeping
+data in the demo only ever existed on this unreleased branch.
+
+**Paying off a credit card no longer counts as income**
+
+A card statement lists your payment as a credit ("CAPITAL ONE MOBILE PYMT",
+"PAYMENT THANK YOU"), and Ikid counted it as money coming in. It now knows the
+usual ways card issuers write a card payment ("MOBILE PYMT", "ONLINE PYMT",
+"PYMT THANK YOU", "INTERNET PAYMENT", "AUTOMATIC PAYMENT") and treats them as
+a move between your own accounts, on the card and on the checking account that
+paid it. The words are specific on purpose: a bare "ONLINE PAYMENT" would also
+catch real bills.
+
+**The site's address is www.moneychecked.com**
+
+`site.config.json` now points at `https://www.moneychecked.com/`, `site/CNAME`
+tells GitHub Pages the domain, and the checker also covers the 404 page's link
+home. `npm run preview:site` serves the built site the way Pages does
+(`--host` to open it from a phone on the same Wi-Fi). See
+`docs/CUSTOM-DOMAIN.md` for the DNS steps, which must be done before this is
+merged.
 
 **The Planner uses your imported month, not $0**
 

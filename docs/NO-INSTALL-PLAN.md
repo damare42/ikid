@@ -221,8 +221,10 @@ full minor list.
     - iOS: a short "Share → Add to Home Screen" illustration, with the reason
       ("so Safari doesn't clear it").
     - On iOS the welcome screen offers "install first" _before_ data goes in.
-16. **Moving people over:** anyone who already used "start with my own data" on
-    the old address gets a one-click "back up here, restore there" path.
+16. ~~**Moving people over**~~ — not needed. Keeping your own data in the
+    demo only ever existed on the unreleased Phase 0–2 branch; the published
+    demo never stored anything, so nobody has data at the old address. (The
+    move is still possible by hand: Backup in one, Restore in the other.)
 
 ### Phase 3 — App lock
 

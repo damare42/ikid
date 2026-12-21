@@ -62,6 +62,8 @@ const checks = [
   ["index.html", /<meta name="twitter:image" content="([^"]+)"/, `${siteUrl}og.png`, "twitter:image"],
   ["sitemap.xml", /<loc>([^<]+)<\/loc>/, siteUrl, "sitemap <loc>"],
   ["robots.txt", /Sitemap:\s*(\S+)/, `${siteUrl}sitemap.xml`, "robots.txt Sitemap"],
+  // 404.html is served at any missing path, so its way home must be absolute.
+  ["404.html", /<a class="btn" href="([^"]+)">/, cfg.base, "404 page's link home"],
 ];
 
 for (const [file, pattern, expected, label] of checks) {

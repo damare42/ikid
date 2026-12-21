@@ -345,3 +345,42 @@ describe("the Planner after a first import (browser build)", () => {
     expect(profile.savingsRate).toBe(0.63);
   });
 });
+
+describe("paying off a credit card is a move between your own accounts", () => {
+  // docs/USER-TEST.md sample C: a card statement with Debit/Credit columns.
+  const CARD = [
+    "Transaction Date,Posted Date,Card No.,Description,Category,Debit,Credit",
+    "2026-11-03,2026-11-04,1234,TARGET 00012345,Merchandise,42.17,",
+    "2026-11-09,2026-11-10,1234,SHELL OIL 57442,Gas/Automotive,38.90,",
+    "2026-11-15,2026-11-16,1234,SPOTIFY USA,Other Services,11.99,",
+    "2026-11-20,2026-11-21,1234,CAPITAL ONE MOBILE PYMT,Payment/Credit,,250.00",
+    "2026-11-22,2026-11-23,1234,DOORDASH*THAI PLACE,Dining,31.40,",
+    "2026-11-28,2026-11-29,1234,COSTCO WHSE #0123,Merchandise,156.02,",
+  ].join("\n");
+
+  it("the $250 card payment isn't income (browser build)", async () => {
+    await startOwn();
+    const p = await bPreview(CARD);
+    expect(p.rows.find((r) => r.description.includes("MOBILE PYMT"))?.transfer).toBe(true);
+    await bCommit(p);
+    const s = (await demo.handle("GET", "/api/analytics/summary?month=2026-11", undefined)) as DashboardSummary;
+    expect(s.income).toBe(0);
+    expect(s.spending).toBeCloseTo(280.48, 2);
+  }, 30_000);
+
+  it("the same on the server", async () => {
+    await freshServerDb();
+    const p = await sPreview(CARD);
+    await sCommit(p);
+    const s = await dashboardSummary("2026-11");
+    expect(s.income).toBe(0);
+    expect(s.spending).toBeCloseTo(280.48, 2);
+  }, 60_000);
+
+  it("the same payment seen from the checking account that paid it", () => {
+    expect(isTransferDescription("CAPITAL ONE MOBILE PYMT 8841", TRANSFER_KEYWORDS, PERSON_PAYMENT_KEYWORDS)).toBe(true);
+    expect(isTransferDescription("DISCOVER ONLINE PYMT 1122", TRANSFER_KEYWORDS, PERSON_PAYMENT_KEYWORDS)).toBe(true);
+    expect(isTransferDescription("COMCAST CABLE 800-266-2278", TRANSFER_KEYWORDS, PERSON_PAYMENT_KEYWORDS)).toBe(false);
+  });
+});
+

@@ -202,17 +202,19 @@ itself.
 npm run build:demo      # → site/demo/, then scripts/verify-demo-build.mjs
 npm run build:app       # → site/app/,  then scripts/verify-app-build.mjs
 npm run build:site      # both — what the Pages workflow runs
-npm run preview:demo    # → http://localhost:4173/ikid/demo/
+npm run preview:site    # → http://localhost:4173/ (demo/ and app/), as Pages serves it
 ```
 
-To try the demo and the app together, serve the whole `site/` directory at the
-base path (any static server that maps `/ikid/` to `site/`); `vite preview`
-serves only one build.
+`preview:site` (`scripts/preview-site.mjs`) serves the whole `site/` directory
+at the base path from `site.config.json`, so the landing page, the demo and the
+app share one origin exactly as they do in production. Add `-- --host` to reach
+it from a phone on the same Wi-Fi. `vite preview` serves only one build.
 
 **Opening `site/demo/index.html` directly will not work**, and neither will
 serving `site/` at a web root. The bundle's asset URLs are absolute, so they
-depend on where the site is deployed: `/ikid/demo/assets/…` under the GitHub
-Pages project path today, `/demo/assets/…` under a custom domain.
+depend on where the site is deployed: `/demo/assets/…` at
+`www.moneychecked.com`, `/ikid/demo/assets/…` under the old GitHub Pages
+project path.
 
 That base comes from **`site.config.json`** at the repo root, which
 `vite.config.ts` reads for the demo build and `verify-demo-build.mjs` reads to
@@ -222,8 +224,8 @@ time in the site's canonical URLs, and a wrong base doesn't error. It emits a
 perfectly valid page whose every asset 404s. See
 [CUSTOM-DOMAIN.md](CUSTOM-DOMAIN.md).
 
-`preview:demo` runs Vite's preview server with the same base, which is the only
-local setup that matches production.
+`preview:site` serves with the same base, which is the only local setup that
+matches production.
 
 That delegates to the `client` workspace and then runs
 `scripts/verify-demo-build.mjs`. **The working directory matters**: Tailwind

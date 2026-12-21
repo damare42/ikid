@@ -326,6 +326,14 @@ export const TRANSFER_KEYWORDS = [
   "APPLECARD GSBANK",
   "ONLINE PAYMENT TO",
   "ACH PMT",
+  // How card issuers write "you paid your card" — on the card statement and on
+  // the checking account that paid it. Specific on purpose: a bare "PAYMENT"
+  // or "ONLINE PAYMENT" would also catch real bills.
+  "MOBILE PYMT",
+  "ONLINE PYMT",
+  "PYMT THANK YOU",
+  "INTERNET PAYMENT",
+  "AUTOMATIC PAYMENT",
 ];
 
 /**
