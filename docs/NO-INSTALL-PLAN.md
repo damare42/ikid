@@ -125,6 +125,22 @@ Each numbered item is about one PR. Files and tests for each are in the
 
 ### Phase 0 — make the branch safe (before anyone keeps real data in it)
 
+**Done (December 2026).** Items 1–5 are on `claude/exciting-cannon-7zrs5p`,
+each with tests that fail on the old code. Found along the way and fixed: a
+new profile in the installed app inherited the previous profile's
+investments. Small leftovers, deliberately not fixed yet:
+
+- `GET /api/settings/export` records the last-backup time with a save that
+  bypasses the two-tab check; if it collides, that timestamp can be dropped.
+- Pages don't refetch on `ikid:data-changed`, so after another tab's change a
+  screen can stay stale until Refresh or the next navigation.
+- The Web Lock name `ikid-write` is a fixed string, like the database and
+  channel names; item 12 namespaces it.
+- In the browser, manual entries get random keys rather than content hashes,
+  so they never count as duplicates there (the server's do).
+- Browser backups don't carry which transactions a tag is on (the browser
+  has no per-transaction tags).
+
 1. **Never overwrite data the app can't read.**
    - `loadSnapshot` reports absent / ok / older / newer / error.
    - Older snapshots get a migration.
