@@ -73,6 +73,9 @@ const NAV_GROUPS = [
 
 type NavEntry = { to: string; label: string; icon: string };
 
+/** Under the navigation. The browser build has no SQLite: say what's true there. */
+const FOOTER_LINE = IS_DEMO ? "Saved in this browser · nothing uploaded" : "100% local · SQLite · no cloud";
+
 /**
  * One navigation link, shared by the desktop rail and the mobile drawer.
  *
@@ -210,7 +213,7 @@ function MobileNav({ open, onClose, onSearch }: {
           ))}
         </div>
         <div className="mt-5 border-t border-slate-100 pt-3 text-[12px] text-slate-400 dark:border-slate-800">
-          100% local · SQLite · no cloud
+          {FOOTER_LINE}
         </div>
       </nav>
     </div>
@@ -231,6 +234,8 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
   const navigate = useNavigate();
 
   useEffect(() => {
+    // The browser build has one set of data and no profiles to switch.
+    if (IS_DEMO) return;
     api.get<ProfilesInfo>("/api/profiles").then(setInfo).catch(() => {});
   }, []);
   useEffect(() => {
@@ -279,21 +284,29 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
         // 34px for a mouse; `tap-size` makes it 44px on a touch screen.
         className="tap-size grid h-[34px] w-[34px] place-items-center rounded-chrome bg-brand-600 text-sm font-bold text-white"
         onClick={() => setOpen((o) => !o)}
-        title={who}
-        aria-label="Account menu"
+        title={IS_DEMO ? "Menu" : who}
+        aria-label={IS_DEMO ? "Menu" : "Account menu"}
+        aria-expanded={open}
       >
-        {initial}
+        {IS_DEMO ? (
+          // A person, not a letter: there's no name here to take one from.
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" />
+          </svg>
+        ) : initial}
       </button>
       {open && (
         <div className="absolute right-0 top-11 z-30 w-[212px] border border-slate-200 bg-white py-1 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
           <div className="flex items-center justify-between px-3 py-2">
-            <span className="truncate text-sm font-semibold">{who}</span>
+            <span className="truncate text-sm font-semibold">{IS_DEMO ? "Stored on this device" : who}</span>
             {auth?.isAdmin && (
               <span className="rounded-chrome bg-brand-100 px-1.5 py-0.5 text-[12px] font-semibold text-brand-800 dark:bg-brand-900/40 dark:text-brand-200">admin</span>
             )}
           </div>
 
-          {!auth?.enabled && info && (
+          {!IS_DEMO && !auth?.enabled && info && (
             <div className="border-t border-slate-100 py-1 dark:border-slate-800">
               <div className="px-3 py-1 text-[12px] font-semibold uppercase tracking-widest text-slate-400">Profiles</div>
               {info.profiles.map((p) => (
@@ -483,7 +496,7 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
         </nav>
         {!railCollapsed && (
           <div className="mt-4 border-t border-slate-100 pt-3 text-[12px] text-slate-400 dark:border-slate-800">
-            100% local · SQLite · no cloud
+            {FOOTER_LINE}
           </div>
         )}
       </aside>

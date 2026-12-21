@@ -300,7 +300,7 @@ describe("writes actually write", () => {
 describe("what the demo refuses to fake", () => {
   const refusals: [string, RegExp][] = [
     ["/api/settings/backup", /no database file/i],
-    ["/api/imports/preview", /pre-filled|demo/i],
+    ["/api/imports/preview", /pre-filled|sample data/i],
     ["/api/auth/login", /no accounts/i],
     ["/api/profiles", /separate database file/i],
   ];

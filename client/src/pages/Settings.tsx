@@ -1,13 +1,32 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import type { CategoryDTO, RuleDTO, SettingsDTO, ImportDTO, AccountDTO, MerchantDTO } from "@shared/types";
 import { api, IS_DEMO } from "../lib/api";
-import { DATA_CHANGED_EVENT, announceDataChanged, downloadBrowserBackup } from "../lib/browserBackup";
-import type { DemoStatusDTO } from "@shared/demo";
+import { announceDataChanged, saveBackupFile } from "../lib/browserBackup";
+import { backupReadyLine } from "../lib/backupNudge";
+import { requestDurableStorage } from "../lib/durableStorage";
+import { setFlash } from "../lib/flash";
+import {
+  MERGE_HELP, MERGE_LABEL, REFUSED_LINE, REMOVED_BY_LINE, STORED_LINE, backupStatusLine, keptLine, mergedLine,
+  replaceConfirmCopy, restoredLine, storageSizeLine, unsavedWarning,
+} from "../lib/settingsCopy";
 import { useFetch } from "../hooks/useFetch";
 import { setCurrency } from "../lib/format";
-import { Badge, Card, ErrorNote, Spinner } from "../components/ui";
+import { Badge, Card, ConfirmDialog, ErrorNote, Spinner, SuccessNote } from "../components/ui";
 import { PasswordInput } from "../components/PasswordInput";
-import { DemoModeCard } from "../components/DemoBanner";
+import { DemoModeCard, SampleDataCard, useDemoStatus } from "../components/DemoBanner";
+
+/** Which card a message belongs to: it's shown inside that card, not at the top of the page. */
+type CardKey = "merchants" | "rules" | "imports" | "profile" | "security" | "data" | "db";
+type Note = { card: CardKey; text: string; kind: "ok" | "error" };
+
+function CardNote({ note, card }: { note: Note | null; card: CardKey }) {
+  if (!note || note.card !== card || !note.text) return null;
+  return (
+    <div className="mb-3">
+      {note.kind === "ok" ? <SuccessNote message={note.text} /> : <ErrorNote message={note.text} />}
+    </div>
+  );
+}
 
 export default function Settings({ onThemeChange }: { onThemeChange: (t: string) => void }) {
   const { data: settings, setData: setSettings } = useFetch<SettingsDTO>("/api/settings");
@@ -16,8 +35,12 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
   const { data: imports, refresh: refreshImports } = useFetch<ImportDTO[]>("/api/imports");
   const { data: accounts, refresh: refreshAccounts } = useFetch<AccountDTO[]>("/api/accounts");
   const { data: merchants, refresh: refreshMerchants } = useFetch<MerchantWithCount[]>("/api/merchants");
-  const [msg, setMsg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<Note | null>(null);
+  const [assignAsk, setAssignAsk] = useState<{ im: ImportDTO; acc: AccountDTO }[] | null>(null);
+  const [dbRestore, setDbRestore] = useState<File | null>(null);
+
+  const ok = (card: CardKey) => (text: string) => setNote({ card, text, kind: "ok" });
+  const fail = (card: CardKey) => (text: string) => setNote(text ? { card, text, kind: "error" } : null);
 
   async function patchSettings(patch: Partial<SettingsDTO>) {
     const updated = await api.patch<SettingsDTO>("/api/settings", patch);
@@ -30,58 +53,85 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
   async function backup() {
     try {
       const r = await api.post<{ file: string }>("/api/settings/backup");
-      setMsg(`Backup created: ${r.file} (in database/backups/)`);
+      ok("db")(`Backup created: ${r.file} (in database/backups/)`);
     } catch (e: any) {
-      setError(e.message);
+      fail("db")(e.message);
+    }
+  }
+
+  async function restoreDb(f: File) {
+    setDbRestore(null);
+    try {
+      const form = new FormData();
+      form.append("file", f);
+      const r = await api.upload<{ note: string }>("/api/settings/restore-upload", form);
+      ok("db")(r.note);
+    } catch (e: any) {
+      fail("db")(e.message);
     }
   }
 
   async function recategorize(all: boolean) {
-    setMsg(null);
+    setNote(null);
     const r = await api.post<{ scanned: number; updated: number }>("/api/transactions/recategorize", { onlyUnknown: !all });
-    setMsg(`Re-applied rules: ${r.updated} of ${r.scanned} transactions updated.`);
+    ok("rules")(`Re-applied rules: ${r.updated} of ${r.scanned} transactions updated.`);
   }
 
   async function detectTransfers() {
-    setMsg(null);
+    setNote(null);
     const r = await api.post<{ scanned: number; flagged: number }>("/api/transactions/detect-transfers");
-    setMsg(`Transfer scan: flagged ${r.flagged} of ${r.scanned} transactions as transfers (excluded from income/spending).`);
+    ok("rules")(
+      IS_DEMO
+        ? `Checked ${r.scanned} transactions and found ${r.flagged} moves between your accounts. They're left out of your totals.`
+        : `Transfer scan: flagged ${r.flagged} of ${r.scanned} transactions as transfers (excluded from income/spending).`,
+    );
+  }
+
+  async function assignAll(matches: { im: ImportDTO; acc: AccountDTO }[]) {
+    setAssignAsk(null);
+    let total = 0;
+    for (const m of matches) {
+      const r = await api.post<{ updated: number }>(`/api/imports/${m.im.id}/assign-account`, { accountId: m.acc.id });
+      total += r.updated;
+    }
+    refreshImports(); refreshAccounts();
+    ok("imports")(`Assigned ${total} transaction(s) across ${matches.length} import(s) by filename.`);
   }
 
   if (!settings) return <Spinner />;
 
-  return (
-    <div className="max-w-4xl space-y-4">
-      <h1 className="font-heading text-2xl font-extrabold tracking-tight">Settings</h1>
-      {msg && <div className="rounded-lg border border-brand-300 bg-brand-50 p-3 text-sm text-brand-800 dark:border-brand-800 dark:bg-brand-900/20 dark:text-brand-200">{msg}</div>}
-      {error && <ErrorNote message={error} />}
-
-      <Card title="Preferences">
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <div>
-            <label className="label">Currency</label>
-            <select className="input w-full" value={settings.currency} onChange={(e) => patchSettings({ currency: e.target.value })}>
-              {["USD", "EUR", "GBP", "CAD", "ETB"].map((c) => <option key={c}>{c}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="label">Date format</label>
-            <select className="input w-full" value={settings.dateFormat} onChange={(e) => patchSettings({ dateFormat: e.target.value })}>
-              <option>MM/DD/YYYY</option>
-              <option>DD/MM/YYYY</option>
-              <option>YYYY-MM-DD</option>
-            </select>
-          </div>
-          <div>
-            <label className="label">Theme</label>
-            <select className="input w-full" value={settings.theme} onChange={(e) => patchSettings({ theme: e.target.value as SettingsDTO["theme"] })}>
-              <option value="system">System</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </div>
+  const preferences = (
+    <Card title="Preferences">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <div>
+          <label className="label">Currency</label>
+          <select className="input w-full" value={settings.currency} onChange={(e) => patchSettings({ currency: e.target.value })}>
+            {["USD", "EUR", "GBP", "CAD", "ETB"].map((c) => <option key={c}>{c}</option>)}
+          </select>
         </div>
-      </Card>
+        <div>
+          <label className="label">Date format</label>
+          <select className="input w-full" value={settings.dateFormat} onChange={(e) => patchSettings({ dateFormat: e.target.value })}>
+            <option>MM/DD/YYYY</option>
+            <option>DD/MM/YYYY</option>
+            <option>YYYY-MM-DD</option>
+          </select>
+        </div>
+        <div>
+          <label className="label">Theme</label>
+          <select className="input w-full" value={settings.theme} onChange={(e) => patchSettings({ theme: e.target.value as SettingsDTO["theme"] })}>
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </div>
+      </div>
+    </Card>
+  );
+
+  const everyday: ReactNode = (
+    <>
+      {preferences}
 
       <Card title="Accounts">
         <AccountsEditor accounts={accounts ?? []} onChanged={refreshAccounts} />
@@ -99,7 +149,7 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
             title='Merge variants automatically, e.g. "Ipic Atlanta" + "Ipic Atlanta Boca Raton" → "IPIC", "Maleda Market" + "Maleda" → "Maleda Market", "WM Supercenter" → "Walmart". Merges are remembered, so future imports land on the merged merchant.'
             onClick={async () => {
               const r = await api.post<{ groups: number; merchantsTouched: number }>("/api/merchants/normalize");
-              setMsg(
+              ok("merchants")(
                 r.groups > 0
                   // Worth saying "and remembered": until now a merge lasted
                   // until the next statement re-created the variant, which is
@@ -114,6 +164,7 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
           </button>
         }
       >
+        <CardNote note={note} card="merchants" />
         <MerchantsEditor merchants={merchants ?? []} onChanged={refreshMerchants} />
       </Card>
 
@@ -121,12 +172,23 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
         title={`Categorization Rules (${rules?.length ?? 0})`}
         action={
           <div className="flex flex-wrap gap-2">
-            <button className="btn-ghost !py-1 text-xs" onClick={() => recategorize(false)}>Apply to Unknown</button>
+            <button className="btn-ghost !py-1 text-xs" onClick={() => recategorize(false)}>
+              {IS_DEMO ? "Re-check uncategorised" : "Apply to Unknown"}
+            </button>
             <button className="btn-ghost !py-1 text-xs" onClick={() => recategorize(true)}>Re-apply to all</button>
-            <button className="btn-ghost !py-1 text-xs" onClick={detectTransfers} title="Flag card payments and savings moves so they don't count as income or spending">Detect transfers</button>
+            <button
+              className="btn-ghost !py-1 text-xs"
+              onClick={detectTransfers}
+              title={IS_DEMO
+                ? "Card payments and moves to savings, so they don't count as income or spending"
+                : "Flag card payments and savings moves so they don't count as income or spending"}
+            >
+              {IS_DEMO ? "Find moves between my accounts" : "Detect transfers"}
+            </button>
           </div>
         }
       >
+        <CardNote note={note} card="rules" />
         <RulesEditor rules={rules ?? []} categories={categories ?? []} onChanged={refreshRules} />
       </Card>
 
@@ -137,19 +199,12 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
             <button
               className="btn-ghost !py-1 text-xs"
               title="Match each import's filename to an account (e.g. 'chase-oct.csv' → Chase) and assign its transactions"
-              onClick={async () => {
+              onClick={() => {
                 const matches = (imports ?? [])
                   .map((im) => ({ im, acc: matchAccountByFilename(im.filename, accounts ?? []) }))
-                  .filter((m) => m.acc && m.im.accountId !== m.acc.id);
-                if (matches.length === 0) { setMsg("No new filename→account matches found."); return; }
-                if (!confirm(`Assign ${matches.length} import(s) to accounts matched from their filenames?`)) return;
-                let total = 0;
-                for (const m of matches) {
-                  const r = await api.post<{ updated: number }>(`/api/imports/${m.im.id}/assign-account`, { accountId: m.acc!.id });
-                  total += r.updated;
-                }
-                refreshImports(); refreshAccounts();
-                setMsg(`Assigned ${total} transaction(s) across ${matches.length} import(s) by filename.`);
+                  .filter((m): m is { im: ImportDTO; acc: AccountDTO } => m.acc != null && m.im.accountId !== m.acc.id);
+                if (matches.length === 0) { ok("imports")("No new filename→account matches found."); return; }
+                setAssignAsk(matches);
               }}
             >
               ✨ Auto-assign by filename
@@ -157,6 +212,7 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
           ) : undefined
         }
       >
+        <CardNote note={note} card="imports" />
         {!imports?.length ? (
           <div className="text-sm text-slate-500">No imports yet.</div>
         ) : (
@@ -178,7 +234,7 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
                     im={im}
                     accounts={accounts ?? []}
                     onChanged={() => { refreshImports(); refreshAccounts(); }}
-                    onMessage={setMsg}
+                    onMessage={ok("imports")}
                   />
                 ))}
               </tbody>
@@ -186,101 +242,332 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
           </div>
         )}
       </Card>
+    </>
+  );
 
-      <Card title="Profile">
-        <ProfileEditor onMessage={setMsg} />
-      </Card>
+  return (
+    <div className="max-w-4xl space-y-4">
+      <h1 className="font-heading text-2xl font-extrabold tracking-tight">Settings</h1>
 
-      <Card title="Security & Accounts">
-        <SecurityEditor onMessage={setMsg} />
-      </Card>
+      {IS_DEMO ? (
+        // Browser build: what someone keeping their money in a browser needs
+        // first — how to keep a copy, and where the data actually is. No
+        // profile, password or database file: none of those exist here, and
+        // a form that then refuses is worse than no form.
+        <>
+          <Card title="Backup & restore">
+            <CardNote note={note} card="data" />
+            <BrowserBackup onMessage={ok("data")} onError={fail("data")} />
+          </Card>
+          <Card title="Where is my data?">
+            <WhereIsMyData />
+          </Card>
+          {everyday}
+          <SampleDataCard />
+        </>
+      ) : (
+        <>
+          {everyday}
 
-      <DemoModeCard onMessage={setMsg} />
+          <Card title="Profile">
+            <CardNote note={note} card="profile" />
+            <ProfileEditor onMessage={ok("profile")} />
+          </Card>
 
-      <Card title="Your data — take it anywhere">
-        <PortableData onMessage={setMsg} onError={setError} />
-      </Card>
+          <Card title="Security & Accounts">
+            <CardNote note={note} card="security" />
+            <SecurityEditor onMessage={ok("security")} />
+          </Card>
 
-      {/* The browser version has no database file — the JSON export above is
-          its backup, and the card above says so. */}
-      {!IS_DEMO && <Card title="Database">
-        <div className="flex flex-wrap gap-2">
-          <button className="btn-primary" onClick={backup}>Backup database</button>
-          <a className="btn-ghost" href="/api/settings/export" download>Export .db file</a>
-          <label className="btn-ghost cursor-pointer">
-            Restore from .db file
-            <input
-              type="file"
-              accept=".db"
-              className="hidden"
-              onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (!f || !confirm("Restore will overwrite your current database. Continue?")) return;
-                const form = new FormData();
-                form.append("file", f);
-                const r = await api.upload<{ note: string }>("/api/settings/restore-upload", form);
-                setMsg(r.note);
-              }}
+          <DemoModeCard />
+
+          <Card title="Your data — take it anywhere">
+            <CardNote note={note} card="data" />
+            <PortableData
+              onMessage={ok("data")}
+              onError={fail("data")}
+              onImported={() => { refreshImports(); refreshAccounts(); refreshCats(); refreshRules(); refreshMerchants(); }}
             />
-          </label>
-        </div>
-        <p className="mt-2 text-xs text-slate-500">
-          Everything lives in <code>database/ikid.db</code> on this machine. Backups are written to <code>database/backups/</code>.
-        </p>
-      </Card>}
+          </Card>
+
+          <Card title="Database">
+            <CardNote note={note} card="db" />
+            <div className="flex flex-wrap gap-2">
+              <button className="btn-primary" onClick={backup}>Backup database</button>
+              <a className="btn-ghost" href="/api/settings/export" download>Export .db file</a>
+              <label className="btn-ghost cursor-pointer">
+                Restore from .db file
+                <input
+                  type="file"
+                  accept=".db"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (f) setDbRestore(f);
+                  }}
+                />
+              </label>
+            </div>
+            <p className="mt-2 text-xs text-slate-500">
+              Everything lives in <code>database/ikid.db</code> on this machine. Backups are written to <code>database/backups/</code>.
+            </p>
+          </Card>
+        </>
+      )}
+
+      {assignAsk && (
+        <ConfirmDialog
+          title={`Assign ${assignAsk.length} ${assignAsk.length === 1 ? "import" : "imports"} to accounts?`}
+          body={`Matched by file name, e.g. ${assignAsk[0].im.filename} → ${assignAsk[0].acc.name}.`}
+          confirmLabel="Assign"
+          onConfirm={() => void assignAll(assignAsk)}
+          onCancel={() => setAssignAsk(null)}
+        />
+      )}
+      {dbRestore && (
+        <ConfirmDialog
+          title="Restore this database file?"
+          body="Restore will overwrite your current database. Continue?"
+          confirmLabel="Restore"
+          danger
+          onConfirm={() => void restoreDb(dbRestore)}
+          onCancel={() => setDbRestore(null)}
+        />
+      )}
     </div>
   );
 }
 
 type ImportSummary = Record<string, number>;
+type RestoreResult = { mode: string; summary: ImportSummary };
+
+function uploadBackup(file: File, mode: "merge" | "replace") {
+  const form = new FormData();
+  form.append("file", file);
+  return api.upload<RestoreResult>(`/api/settings/import.json?mode=${mode}`, form);
+}
 
 /**
- * Lossless JSON export/import. The .db file is the fast path for "same app,
- * same machine"; this is the escape hatch — plain readable JSON that references
- * categories, merchants and accounts by name, so it survives being opened in a
- * text editor, diffed, or imported into a different profile.
+ * Browser build: save a backup file, or put one back.
+ *
+ * Restore here is replace: the common case is a new phone, a cleared
+ * browser, or going back to how things were, and "add to what's here" is
+ * the rarer one, so it waits under "More options". Either way the page
+ * reloads onto the dashboard with a green message, so every screen starts
+ * from the restored data and nobody is asked to reload by hand.
  */
-function PortableData({ onMessage, onError }: {
-  onMessage: (m: string) => void;
-  onError: (m: string) => void;
-}) {
+function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void; onError: (m: string) => void }) {
+  const { data: status } = useDemoStatus();
   const [busy, setBusy] = useState(false);
-  const [summary, setSummary] = useState<ImportSummary | null>(null);
-  const { data: demoStatus, refresh: refreshStatus } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
-  const lastExportAt = demoStatus?.browserStorage?.lastExportAt ?? null;
-  useEffect(() => {
-    window.addEventListener(DATA_CHANGED_EVENT, refreshStatus);
-    return () => window.removeEventListener(DATA_CHANGED_EVENT, refreshStatus);
-  }, [refreshStatus]);
+  const [replacing, setReplacing] = useState<File | null>(null);
+  const [savedFirst, setSavedFirst] = useState<string | null>(null);
+  const storage = status?.browserStorage;
 
-  async function exportInBrowser() {
+  async function save() {
     onError("");
     try {
-      await downloadBrowserBackup();
+      const filename = await saveBackupFile();
+      onMessage(backupReadyLine(filename));
     } catch (e) {
       onError((e as Error).message);
     }
   }
 
+  async function saveFirst() {
+    try {
+      setSavedFirst(await saveBackupFile());
+    } catch (e) {
+      setReplacing(null);
+      onError((e as Error).message);
+    }
+  }
+
+  async function restore(file: File, mode: "merge" | "replace") {
+    setReplacing(null);
+    setBusy(true);
+    onError("");
+    try {
+      const r = await uploadBackup(file, mode);
+      const n = r.summary.transactions ?? 0;
+      setFlash(mode === "replace"
+        ? restoredLine(n, file.name)
+        : mergedLine(n, r.summary.duplicateTransactions ?? 0, file.name));
+      announceDataChanged();
+      window.location.hash = "#/";
+      window.location.reload();
+    } catch (e) {
+      onError((e as Error).message);
+      setBusy(false);
+    }
+  }
+
+  function pick(mode: "merge" | "replace") {
+    return (e: ChangeEvent<HTMLInputElement>) => {
+      const f = e.target.files?.[0];
+      e.target.value = ""; // let the same file be chosen twice
+      if (!f) return;
+      if (mode === "replace") {
+        setSavedFirst(null);
+        setReplacing(f);
+      } else {
+        void restore(f, "merge");
+      }
+    };
+  }
+
+  const warning = status && !status.isDemo ? unsavedWarning(status.counts.transactions, storage?.newSinceBackup) : null;
+  const copy = replacing ? replaceConfirmCopy(replacing.name) : null;
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-600 dark:text-slate-300">{backupStatusLine(storage?.lastExportAt)}</p>
+      <div className="flex flex-wrap gap-2">
+        <button className="btn-primary" onClick={save} disabled={busy}>Save a backup file</button>
+        <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
+          {busy ? "Restoring…" : "Restore from a backup file…"}
+          <input type="file" accept=".json,application/json" className="sr-only" onChange={pick("replace")} />
+        </label>
+      </div>
+      {/* Adding to what's here makes no sense on sample data (it would mix
+          made-up and real numbers), and the browser refuses it, so it isn't offered. */}
+      {status && !status.isDemo && (
+        <details className="text-sm">
+          <summary className="cursor-pointer py-2 text-slate-600 dark:text-slate-300">More options</summary>
+          <div className="mt-2 space-y-1">
+            <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
+              {MERGE_LABEL}
+              <input type="file" accept=".json,application/json" className="sr-only" onChange={pick("merge")} />
+            </label>
+            <p className="text-xs text-slate-500 dark:text-slate-400">{MERGE_HELP}</p>
+          </div>
+        </details>
+      )}
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        A backup file holds everything: transactions, accounts, categories, rules, budgets, goals and
+        what you own. It opens in another browser, on another device, or in the installed Ikid.
+      </p>
+
+      {replacing && copy && (
+        <ConfirmDialog
+          title={copy.title}
+          body={
+            <div className="space-y-3">
+              <p>{copy.body}</p>
+              {savedFirst ? (
+                <p className="text-emerald-900 dark:text-emerald-100">
+                  <span aria-hidden="true" className="font-bold text-pos dark:text-pos-dark">✓ </span>
+                  {backupReadyLine(savedFirst)}
+                </p>
+              ) : warning && (
+                <div className="space-y-2 rounded-lg border border-amber-600 bg-amber-50 p-3 dark:border-amber-300 dark:bg-slate-800">
+                  <p>{warning}</p>
+                  <button type="button" className="btn-ghost" onClick={() => void saveFirst()}>
+                    Save a backup file first
+                  </button>
+                </div>
+              )}
+            </div>
+          }
+          confirmLabel={copy.confirmLabel}
+          danger
+          onConfirm={() => void restore(replacing, "replace")}
+          onCancel={() => setReplacing(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Browser build: the plain answer to "where is my data?", and the one thing
+ * that makes it safer short of a backup file — asking the browser to keep it.
+ */
+function WhereIsMyData() {
+  const { data: status } = useDemoStatus();
+  const [asked, setAsked] = useState<boolean | null>(null);
+  const [usage, setUsage] = useState<number | null>(null);
+  const [asking, setAsking] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    navigator.storage?.estimate?.()
+      .then((e) => { if (live) setUsage(e.usage ?? null); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
+
+  const persisted = asked ?? status?.browserStorage?.persisted ?? null;
+  const size = storageSizeLine(usage);
+
+  async function ask() {
+    setAsking(true);
+    try {
+      setAsked(await requestDurableStorage());
+    } finally {
+      setAsking(false);
+    }
+  }
+
+  const row = (label: string, value: ReactNode) => (
+    <div className="grid gap-1 py-2 sm:grid-cols-[11rem_1fr] sm:gap-4">
+      <dt className="font-semibold text-slate-700 dark:text-slate-200">{label}</dt>
+      <dd className="text-slate-600 dark:text-slate-300">{value}</dd>
+    </div>
+  );
+
+  return (
+    <dl className="divide-y divide-slate-100 text-sm dark:divide-slate-800">
+      {row("Stored", STORED_LINE)}
+      {row(
+        "Kept by the browser",
+        <div className="space-y-2">
+          <p>{keptLine(persisted)}</p>
+          {persisted !== true && (
+            <>
+              <button className="btn-ghost" onClick={ask} disabled={asking}>Ask the browser to keep it</button>
+              {asked === false && <p>{REFUSED_LINE}</p>}
+            </>
+          )}
+        </div>,
+      )}
+      {size && row("Size", size)}
+      {row("What removes it", REMOVED_BY_LINE)}
+    </dl>
+  );
+}
+
+/**
+ * Installed build: lossless JSON export/import. The .db file is the fast path
+ * for "same app, same machine"; this is the escape hatch — plain readable JSON
+ * that references categories, merchants and accounts by name, so it survives
+ * being opened in a text editor, diffed, or imported into a different profile.
+ */
+function PortableData({ onMessage, onError, onImported }: {
+  onMessage: (m: string) => void;
+  onError: (m: string) => void;
+  onImported: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const [replacing, setReplacing] = useState<File | null>(null);
+
   async function importJson(file: File, mode: "merge" | "replace") {
+    setReplacing(null);
     setBusy(true);
     setSummary(null);
     onError("");
     try {
-      const form = new FormData();
-      form.append("file", file);
-      const r = await api.upload<{ mode: string; summary: ImportSummary }>(
-        `/api/settings/import.json?mode=${mode}`,
-        form,
-      );
+      const r = await uploadBackup(file, mode);
       setSummary(r.summary);
       announceDataChanged();
+      onImported();
       onMessage(
         `Imported ${r.summary.transactions} transaction(s)` +
           (r.summary.duplicateTransactions
             ? `, skipped ${r.summary.duplicateTransactions} already here`
             : "") +
-          ". Reload to see everything.",
+          ".",
       );
     } catch (e: any) {
       onError(e.message);
@@ -290,31 +577,21 @@ function PortableData({ onMessage, onError }: {
   }
 
   function pick(mode: "merge" | "replace") {
-    return async (e: ChangeEvent<HTMLInputElement>) => {
+    return (e: ChangeEvent<HTMLInputElement>) => {
       const f = e.target.files?.[0];
       e.target.value = ""; // let the same file be chosen twice
       if (!f) return;
-      if (
-        mode === "replace" &&
-        !confirm(
-          "Replace will DELETE everything in this profile and load the file instead.\n\n" +
-            "Make a backup first if you're not sure. Continue?",
-        )
-      ) return;
-      await importJson(f, mode);
+      if (mode === "replace") setReplacing(f);
+      else void importJson(f, mode);
     };
   }
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
-        {IS_DEMO ? (
-          <button className="btn-primary" onClick={exportInBrowser}>Download a backup (JSON)</button>
-        ) : (
-          <a className="btn-primary" href="/api/settings/export.json" download>
-            Export everything as JSON
-          </a>
-        )}
+        <a className="btn-primary" href="/api/settings/export.json" download>
+          Export everything as JSON
+        </a>
         <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
           {busy ? "Importing…" : "Import JSON (merge)"}
           <input type="file" accept=".json,application/json" className="hidden" onChange={pick("merge")} />
@@ -340,17 +617,6 @@ function PortableData({ onMessage, onError }: {
         </table>
       )}
 
-      {IS_DEMO && (
-        <p className="border-l-2 border-amber-600 bg-amber-50 py-2 pl-4 pr-3 text-sm text-slate-700 dark:border-amber-300 dark:bg-slate-800 dark:text-slate-300">
-          <b>This file is your backup.</b> Your data lives only in this browser, on this device —
-          clearing site data or browsing history removes it. Download a backup now and then, and
-          restore it with <b>replace all</b> here, in another browser, or in an installed Ikid.{" "}
-          <span className="text-slate-500 dark:text-slate-400">
-            Last backup: {lastExportAt ? new Date(lastExportAt).toLocaleString() : "never"}.
-          </span>
-        </p>
-      )}
-
       <p className="text-xs text-slate-500">
         Plain, readable JSON — every transaction, account, category, rule, budget, goal, asset,
         import record, saved calculation and planner conversation. Relations are stored{" "}
@@ -359,6 +625,17 @@ function PortableData({ onMessage, onError }: {
         <b> Merge</b> adds what's missing and skips transactions you already have;
         <b> replace</b> wipes this profile first. Your data is yours — this is the way out.
       </p>
+
+      {replacing && (
+        <ConfirmDialog
+          title="Replace everything in this profile?"
+          body={`Replace will delete everything in this profile and load ${replacing.name} instead. Make a backup first if you're not sure.`}
+          confirmLabel="Replace all"
+          danger
+          onConfirm={() => void importJson(replacing, "replace")}
+          onCancel={() => setReplacing(null)}
+        />
+      )}
     </div>
   );
 }
@@ -379,6 +656,7 @@ function ImportRow({ im, accounts, onChanged, onMessage }: {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(im.filename);
   const [busy, setBusy] = useState(false);
+  const [askUndo, setAskUndo] = useState(false);
 
   const matched = matchAccountByFilename(im.filename, accounts);
   // Show the assigned account if set, else the filename suggestion.
@@ -461,14 +739,24 @@ function ImportRow({ im, accounts, onChanged, onMessage }: {
       <td className="td text-right">
         <button
           className="btn-ghost !px-2 !py-0.5 text-xs text-rose-500 dark:text-rose-400"
-          onClick={async () => {
-            if (!confirm(`Undo import "${im.filename}"? Its ${im.transactionCount} transactions will be deleted.`)) return;
-            await api.delete(`/api/imports/${im.id}`);
-            onChanged();
-          }}
+          onClick={() => setAskUndo(true)}
         >
           Undo
         </button>
+        {askUndo && (
+          <ConfirmDialog
+            title="Undo this import?"
+            body={`The ${im.transactionCount} transactions from ${im.filename} will be deleted.`}
+            confirmLabel="Delete them"
+            danger
+            onConfirm={async () => {
+              setAskUndo(false);
+              await api.delete(`/api/imports/${im.id}`);
+              onChanged();
+            }}
+            onCancel={() => setAskUndo(false)}
+          />
+        )}
       </td>
     </tr>
   );

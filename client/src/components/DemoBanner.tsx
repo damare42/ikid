@@ -3,8 +3,10 @@
  *
  *  - `DemoBanner`   — a persistent, unmissable strip shown on every screen
  *                     while a demo profile is active. Mount it in the shell.
- *  - `DemoModeCard` — the Settings entry point: load, reset, and an honest
- *                     explanation of where the data goes.
+ *  - `DemoModeCard` — installed build, Settings: load demo data, with an
+ *                     honest explanation of where it goes.
+ *  - `SampleDataCard` — browser build, Settings: try the sample data, or
+ *                     swap it for your own.
  *  - `useDemoStatus` — shared fetch, in case anything else needs to know.
  *
  * Two rules shape the styling:
@@ -30,6 +32,7 @@ import { api } from "../lib/api";
 import { DATA_CHANGED_EVENT, saveBackupFile } from "../lib/browserBackup";
 import { backupNudge, nudgeFingerprint } from "../lib/backupNudge";
 import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM } from "../lib/sampleDataCopy";
+import { TRY_SAMPLE_CONFIRM, sampleCardKind } from "../lib/settingsCopy";
 import { useFetch } from "../hooks/useFetch";
 import { Card, ConfirmDialog, ErrorNote, Spinner } from "./ui";
 
@@ -413,36 +416,78 @@ function DetailToggle({ profile, range, storage }: {
 }
 
 /**
- * Settings entry point. Also usable from an empty-state ("nothing here yet —
- * want to look around with sample data?").
+ * Browser build, Settings: the way into sample data, or out of it. Shown
+ * only when there is something to offer: Ikid is empty (try the sample), or
+ * it is showing the sample (start with your own). Hidden once your own data
+ * is here, rather than showing a button that can't be pressed.
  */
-export function DemoModeCard({ onMessage }: { onMessage?: (m: string) => void } = {}) {
-  const { data, loading, error, refresh } = useDemoStatus();
+export function SampleDataCard() {
+  const { data, refresh } = useDemoStatus();
+  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  if (!data) return null;
+  const kind = sampleCardKind(data);
+  if (!kind) return null;
 
-  async function load() {
-    if (!data) return;
-    // With accounts enabled the server refuses to switch profiles at all, so
-    // the only available destination is this profile — which the server will
-    // still refuse unless it is empty.
-    const inBrowser = data.browserStorage != null;
-    const target = data.authEnabled || inBrowser ? "current" : "demo";
-    if (
-      !confirm(
-        inBrowser
-          ? "Fill this browser with two years of invented demo data? This only works while it holds nothing of your own."
-          : target === "demo"
-          ? 'Create (or refresh) the separate "demo" profile and switch to it? Your own data stays where it is.'
-          : "Fill this profile with generated demo data? This only works while the profile is empty.",
-      )
-    )
-      return;
+  async function go() {
+    setAsking(false);
     setBusy(true);
     setFailure(null);
     try {
-      const r = await api.post<DemoLoadResultDTO>("/api/demo/load", { target });
-      onMessage?.(`${r.note} (${r.counts.transactions.toLocaleString()} transactions, seed ${r.seed}.)`);
+      await api.post(kind === "sample" ? "/api/demo/start-own" : "/api/demo/load", kind === "sample" ? undefined : { target: "current" });
+      window.location.hash = "#/";
+      window.location.reload();
+    } catch (e) {
+      setFailure((e as Error).message);
+      setBusy(false);
+      refresh();
+    }
+  }
+
+  return (
+    <Card title="Sample data">
+      {failure && <div className="mb-3"><ErrorNote message={failure} /></div>}
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="text-slate-700 dark:text-slate-300">
+          {kind === "sample" ? "You're looking at sample data." : "Want to look around first?"}
+        </span>
+        <button className="btn-primary" onClick={() => setAsking(true)} disabled={busy}>
+          {busy ? "Working…" : kind === "sample" ? "Start with my own data" : "Try with sample data"}
+        </button>
+      </div>
+      {asking && (
+        <ConfirmDialog
+          {...(kind === "sample" ? START_OWN_CONFIRM : TRY_SAMPLE_CONFIRM)}
+          onConfirm={() => void go()}
+          onCancel={() => setAsking(false)}
+        />
+      )}
+    </Card>
+  );
+}
+
+/**
+ * Installed build, Settings: load demo data into a separate profile (or this
+ * one, while it's empty) and an honest explanation of where it goes.
+ */
+export function DemoModeCard() {
+  const { data, loading, error, refresh } = useDemoStatus();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+
+  // With accounts enabled the server refuses to switch profiles at all, so
+  // the only available destination is this profile — which the server will
+  // still refuse unless it is empty.
+  const target = data?.authEnabled ? "current" : "demo";
+
+  async function load() {
+    setAsking(false);
+    setBusy(true);
+    setFailure(null);
+    try {
+      await api.post<DemoLoadResultDTO>("/api/demo/load", { target });
       // The active profile changed, so reload rather than trying to invalidate
       // every cached page — this is what the profile switcher already does.
       window.location.reload();
@@ -484,9 +529,7 @@ export function DemoModeCard({ onMessage }: { onMessage?: (m: string) => void } 
           </p>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600 dark:text-slate-400">
             <li>
-              {data.browserStorage ? (
-                <>Goes into this browser, and only while it holds nothing of your own.</>
-              ) : data.authEnabled ? (
+              {data.authEnabled ? (
                 <>Goes into this profile, and only while it is completely empty.</>
               ) : (
                 <>
@@ -495,14 +538,10 @@ export function DemoModeCard({ onMessage }: { onMessage?: (m: string) => void } 
                 </>
               )}
             </li>
-            <li>
-              {data.browserStorage
-                ? <>Remove it any time with <b>Start with my own data</b> in the demo banner.</>
-                : <>Delete it any time by switching profiles; reset it from the demo banner.</>}
-            </li>
+            <li>Delete it any time by switching profiles; reset it from the demo banner.</li>
           </ul>
 
-          {!data.canLoadHere && (data.authEnabled || data.browserStorage) && (
+          {!data.canLoadHere && data.authEnabled && (
             <p className="mt-3 border-l-2 border-amber-600 bg-amber-50 py-2 pl-4 pr-3 text-sm text-slate-700 dark:border-amber-300 dark:bg-slate-800 dark:text-slate-300">
               <b className="text-amber-800 dark:text-amber-300">Not available here.</b>{" "}
               {data.blockedReason}
@@ -512,13 +551,24 @@ export function DemoModeCard({ onMessage }: { onMessage?: (m: string) => void } 
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               className="btn-primary"
-              onClick={load}
-              disabled={busy || ((data.authEnabled || data.browserStorage != null) && !data.canLoadHere)}
+              onClick={() => setAsking(true)}
+              disabled={busy || (data.authEnabled && !data.canLoadHere)}
             >
               {busy ? "Generating…" : "Explore with demo data"}
             </button>
           </div>
         </>
+      )}
+      {asking && (
+        <ConfirmDialog
+          title={target === "demo" ? "Switch to the demo profile?" : "Fill this profile with demo data?"}
+          body={target === "demo"
+            ? 'Create (or refresh) the separate "demo" profile and switch to it? Your own data stays where it is.'
+            : "Fill this profile with generated demo data? This only works while the profile is empty."}
+          confirmLabel="Explore with demo data"
+          onConfirm={() => void load()}
+          onCancel={() => setAsking(false)}
+        />
       )}
     </Card>
   );

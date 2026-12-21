@@ -413,7 +413,7 @@ export default function Dashboard() {
                 {s.largestCategories.map((c) => (
                   <button
                     key={c.name}
-                    className="flex min-w-0 items-center justify-between gap-2 rounded px-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="tap-size flex min-w-0 items-center justify-between gap-2 rounded px-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
                     onClick={() => openCategory(c)}
                     title="View these transactions"
                   >
@@ -445,13 +445,13 @@ export default function Dashboard() {
           action={
             <div className="flex gap-1 rounded-lg bg-slate-200 p-0.5 text-xs dark:bg-slate-800">
               <button
-                className={`rounded-md px-2 py-0.5 ${ivRange === "12m" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+                className={`tap-size rounded-md px-2 py-0.5 ${ivRange === "12m" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
                 onClick={() => setIvRange("12m")}
               >
                 12 mo
               </button>
               <button
-                className={`rounded-md px-2 py-0.5 ${ivRange === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+                className={`tap-size rounded-md px-2 py-0.5 ${ivRange === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
                 onClick={() => setIvRange("ytd")}
               >
                 YTD

@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+**Settings that make sense in a browser**
+
+In the browser, Settings now starts with **Backup & restore**: when you last
+saved a backup file, **Save a backup file**, and **Restore from a backup
+file…**, which asks first in a real dialog, names the file, and offers to save
+what you have before it's replaced. Adding transactions from a backup file,
+without replacing anything, is under **More options**. After a restore, Ikid
+opens your dashboard with a green "Restored 15 transactions from …" message;
+there's nothing to reload. Next comes **Where is my data?**: where it's
+stored, whether the browser has agreed to keep it (with **Ask the browser to
+keep it**), roughly how much space it takes, and what would remove it.
+
+The password, profile and database cards are gone from the browser, where they
+could only refuse. The sample data card shows only when Ikid is empty or
+showing sample data. The avatar menu and sidebar no longer mention profiles,
+SQLite or "demo".
+
+Restoring a backup file no longer leaves a "you haven't saved a backup"
+reminder: the file you restored counts as your last backup, and its
+transactions don't count as new. Adding from a backup file keeps your own last
+backup time, and the added transactions don't count as new either.
+
+In both versions, Settings' confirmations (undo an import, assign imports to
+accounts, replace from a file, restore a database file) are now proper dialogs,
+and success messages are green and appear in the card that produced them. The
+installed app keeps its own Settings cards and labels. On phones, the
+dashboard's category rows and its "12 mo"/"YTD" switch are now big enough to
+tap.
+
 **"Keep a copy somewhere safe" after your first import**
 
 In the browser, your data lives only in this browser on this device. Right

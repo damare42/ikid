@@ -249,7 +249,7 @@ export function Modal({ title, onClose, children, wide = false, dismissible = tr
       }}
       // The dialog is the backdrop and scroll container; the card inside is
       // the panel. Full width on a phone, centred with a margin above `sm`.
-      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none overflow-y-auto border-0 bg-transparent px-0 pb-4 pt-4 text-slate-900 backdrop:bg-black/50 sm:px-4 sm:pt-12 dark:text-slate-100"
+      className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none overflow-y-auto border-0 bg-transparent px-0 pb-4 pt-4 text-left font-normal text-slate-900 backdrop:bg-black/50 sm:px-4 sm:pt-12 dark:text-slate-100"
     >
       <div className={`card mx-auto w-full ${wide ? "max-w-5xl" : "max-w-lg"} shadow-2xl`}>
         <div className="mb-4 flex items-center justify-between gap-3">
@@ -342,6 +342,28 @@ export function ErrorNote({ message }: { message: string }) {
   return (
     <div role="alert" className="border-l-2 border-brand-600 bg-brand-50 py-3 pl-6 pr-3 text-sm text-brand-800 dark:bg-brand-900/20 dark:text-brand-200">
       {message}
+    </div>
+  );
+}
+
+/**
+ * "It worked", said next to the thing that did it: green, with a ✓, and
+ * scrolled into view. A message at the top of a long page (Settings) is a
+ * message nobody sees after pressing a button at the bottom.
+ */
+export function SuccessNote({ message }: { message: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  }, [message]);
+  return (
+    <div
+      ref={ref}
+      role="status"
+      className="flex items-start gap-2 rounded-lg border border-pos bg-emerald-50 p-3 text-sm text-emerald-900 dark:border-pos-dark dark:bg-emerald-950 dark:text-emerald-100"
+    >
+      <span aria-hidden="true" className="shrink-0 font-bold text-pos dark:text-pos-dark">✓</span>
+      <span className="min-w-0 flex-1">{message}</span>
     </div>
   );
 }

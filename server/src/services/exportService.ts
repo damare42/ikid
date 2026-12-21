@@ -21,8 +21,9 @@
  *
  * Not in the file, deliberately: row ids (see below), and timestamps the
  * database stamps by itself (`createdAt`, `updatedAt`). Two settings describe
- * where the data lives rather than the data, and stay put on restore: the
- * browser's last-backup time (`browserLastExportAt`, never exported) and the
+ * where the data lives rather than the data, and are never taken from a file
+ * on restore: the browser's last-backup time (`browserLastExportAt`, never
+ * exported; a replace restore sets it to the file's `exportedAt`) and the
  * server's `dedupeHashVersion` (which hash format its rows are in).
  *
  * Design choices that matter:

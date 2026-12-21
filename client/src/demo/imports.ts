@@ -42,7 +42,7 @@ function refuseOnDemoData(): void {
   if (isDemoData()) {
     throw new DemoHttpError(
       400,
-      "This browser is showing demo data. Choose “Start with my own data” first, so your statement isn't mixed in with invented transactions.",
+      "Ikid is showing sample data. Choose “Start with my own data” first, so your statement isn't mixed in with invented transactions.",
     );
   }
 }

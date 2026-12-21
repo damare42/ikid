@@ -163,7 +163,7 @@ type Mode = "merge" | "replace";
 
 /**
  * Every table a restore writes, so a replace leaves nothing of what was there
- * (settings are handled separately: the last-backup time stays). Rows that
+ * (settings are handled separately: the last-backup time becomes the file's). Rows that
  * point at others come before what they point at, the same order as the
  * server, though here nothing enforces it. Typed as a record so adding a table
  * to the store without deciding about it fails to compile.
@@ -188,6 +188,20 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
     // Replace means "this file is the data now", including whether it's demo.
     store.setting = store.setting.filter((s) => s.key === LAST_EXPORT_KEY);
   }
+
+  // The export carries no `createdAt` (see exportService). Restored
+  // transactions are stamped with when the file was made, so they don't count
+  // as "new since your last backup": they're in a backup file already.
+  const fileMade = Date.parse(doc.exportedAt);
+  const fileTime = Number.isNaN(fileMade) ? Date.now() : fileMade;
+  const lastExport = Date.parse(
+    (store.setting.find((s) => s.key === LAST_EXPORT_KEY)?.value as string | undefined) ?? "",
+  );
+  // A merge keeps this browser's last-backup time (what was already here isn't
+  // in the file), so stamp no later than it; a replace takes the file's time.
+  const restoredAt = new Date(
+    mode === "merge" && !Number.isNaN(lastExport) ? Math.min(fileTime, lastExport) : fileTime,
+  );
 
   const refs = referencedNames(data);
   const findOrCreate = (
@@ -268,7 +282,7 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
       merchantId: t.merchant ? merchantIds.get(t.merchant) ?? null : null,
       accountId,
       importId: t.import ? importIds.get(importKey(t.import)) ?? null : null,
-      createdAt: new Date(),
+      createdAt: restoredAt,
     });
     summary.transactions++;
   }
@@ -341,6 +355,10 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
     summary.conversations++;
   }
 
+  // After a replace, everything here came from that file, so it is the last
+  // backup. Still only a settings row, and still left out of the export.
+  if (mode === "replace") setSetting(LAST_EXPORT_KEY, restoredAt.toISOString());
+
   return summary;
 }
 
@@ -351,7 +369,7 @@ route("POST /api/settings/import.json", async ({ body, query }) => {
   if (mode === "merge" && isDemoData()) {
     throw new DemoHttpError(
       400,
-      "This browser is showing demo data. Use “Import JSON (replace all)” to restore your backup in its place.",
+      "Ikid is showing sample data. Use “Restore from a backup file” to put your backup in its place.",
     );
   }
 

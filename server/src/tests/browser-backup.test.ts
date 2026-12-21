@@ -119,7 +119,7 @@ describe("browser backup", () => {
     setPersistBackend(memoryBackend());
     await handle("POST", "/api/demo/load", undefined);
     expect((await status()).isDemo).toBe(true);
-    await expect(restore(doc, "merge")).rejects.toThrow(/replace all/);
+    await expect(restore(doc, "merge")).rejects.toThrow(/Restore from a backup file/);
     await restore(doc, "replace");
     const total = ((await handle("GET", "/api/transactions?pageSize=1", undefined)) as { total: number }).total;
     expect(total).toBe(3);

@@ -14,21 +14,21 @@ import { allTxns } from "./data.js";
 import { storagePersisted } from "./persist.js";
 
 const CANNOT = (what: string, why: string) => () => {
-  throw new DemoHttpError(400, `${what} isn't available in the demo — ${why} Install ikid and it works normally.`);
+  throw new DemoHttpError(400, `${what} isn't possible here — ${why} The installed Ikid can do it.`);
 };
 
 // ---------- auth: the demo is deliberately signed out of nothing ----------
 
 route("GET /api/auth/status", () => ({
   enabled: false,
-  current: "demo",
+  current: "this browser",
   signedIn: true,
   isAdmin: false,
   allowSignups: false,
-  profiles: [{ name: "demo", protected: false }],
+  profiles: [{ name: "this browser", protected: false }],
 }));
 
-route("POST /api/auth/login", CANNOT("Signing in", "there are no accounts here; the demo is a single sample profile."));
+route("POST /api/auth/login", CANNOT("Signing in", "there are no accounts here; Ikid in a browser keeps one set of data."));
 route("POST /api/auth/signup", CANNOT("Creating an account", "accounts live on your own machine."));
 route("POST /api/auth/logout", () => ({ ok: true }));
 route("POST /api/auth/set-password", CANNOT("Setting a password", "there is no server here to hold one."));
@@ -36,13 +36,14 @@ route("POST /api/auth/remove-password", CANNOT("Changing the password", "there i
 
 // ---------- profiles ----------
 
+// Named "this browser", so the word "demo" never reaches the screen.
 route("GET /api/profiles", () => ({
-  active: "demo",
-  profiles: [{ name: "demo", id: "demo0000", active: true, size: 0 }],
+  active: "this browser",
+  profiles: [{ name: "this browser", id: "browser0", active: true, size: 0 }],
 }));
 route("POST /api/profiles", CANNOT("Creating a profile", "each profile is a separate database file on your computer."));
-route("POST /api/profiles/rename", CANNOT("Renaming", "the browser version has a single profile."));
-route("POST /api/profiles/activate", CANNOT("Switching profiles", "the demo only has one."));
+route("POST /api/profiles/rename", CANNOT("Renaming", "there is only one set of data here."));
+route("POST /api/profiles/activate", CANNOT("Switching profiles", "there is only one set of data here."));
 
 // ---------- admin / analytics collection ----------
 
@@ -50,7 +51,7 @@ route("GET /api/admin/overview", () => {
   throw new DemoHttpError(403, "The admin area belongs to whoever runs the install. There's nobody to administer here.");
 });
 route("GET /api/admin/users", () => {
-  throw new DemoHttpError(403, "No accounts exist in the demo.");
+  throw new DemoHttpError(403, "There are no accounts here.");
 });
 route("GET /api/admin/config", () => ({ allowSignups: false }));
 // Usage tracking is a local file on a real install; here it goes nowhere,
@@ -92,9 +93,9 @@ route("GET /api/demo/status", async () => {
     blockedReason: locked
       ? locked.message
       : demo
-      ? "You're already looking at demo data."
+      ? "You're already looking at sample data."
       : ownData
-        ? "This browser already holds your own data. Demo data only loads into an empty browser, so nothing of yours is ever written over."
+        ? "Ikid already holds your own data here. Sample data only goes into an empty Ikid, so nothing of yours is ever written over."
         : null,
     demoProfileExists: demo,
     counts: {
@@ -109,21 +110,21 @@ route("GET /api/demo/status", async () => {
 route("POST /api/demo/reset", async () => {
   // Reset regenerates the demo. Pointed at someone's own data it would replace
   // it with invented numbers, so it is refused rather than trusted to the UI.
-  if (!isDemoData()) throw new DemoHttpError(400, "Reset only applies to demo data — this browser holds your own.");
+  if (!isDemoData()) throw new DemoHttpError(400, "Starting over only applies to sample data. Ikid holds your own data here.");
   await reset();
   return { ok: true, counts: { transactions: allTxns().length } };
 });
 
 route("POST /api/demo/load", async () => {
-  if (isDemoData()) throw new DemoHttpError(400, "You're already looking at demo data.");
+  if (isDemoData()) throw new DemoHttpError(400, "You're already looking at sample data.");
   if (holdsOwnData()) {
-    throw new DemoHttpError(400, "This browser already holds your own data, so demo data won't be loaded over it.");
+    throw new DemoHttpError(400, "Ikid already holds your own data here, so sample data won't be put over it.");
   }
   await reset();
   return {
     profile: "demo",
     seed: DEMO_SEED,
-    note: "Loaded two years of invented demo data.",
+    note: "Loaded two years of made-up sample data.",
     counts: { transactions: allTxns().length },
   };
 });
