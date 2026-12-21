@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+**Backups keep investment quarters, account types and merchant merges**
+
+A JSON backup left out three things: the quarterly history of investment
+accounts, which kind of account each one is (401k, Roth and so on), and the
+merchants you had merged. Restoring one lost all of them, and the next
+statement brought the merged shops back as separate merchants. Whether a
+transaction was marked as reconciled was lost too. This happened in the
+browser version and the installed app alike.
+
+The backup file is now version 2 and carries all of these. Older files still
+restore. "Replace all" now clears everything a backup can hold before loading
+it. Before, the browser version kept the old quarters, attached to accounts
+that no longer existed. Backups made by the old browser version get proper
+duplicate fingerprints when you restore them, so importing the same statement
+afterwards is still caught as a duplicate.
+
 **The browser version finds the same duplicates as the installed app**
 
 The browser version fingerprinted each transaction with a stand-in hash, not

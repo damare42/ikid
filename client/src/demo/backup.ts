@@ -16,6 +16,8 @@ import {
   ImportFormatError, emptySummary, importKey, parseExportDocument, referencedNames, toExportDocument,
   type ImportSummary, type RawSnapshot,
 } from "@engine/exportService.js";
+import { mayHoldLegacyHashes, restoreHasher } from "@engine/hashRecovery.js";
+import { aliasKey } from "@engine/merchantCore.js";
 import { DemoHttpError, route } from "./router.js";
 import { LAST_EXPORT_KEY, db, insert, refuseIfReadOnly, scheduleSave, type DemoStore, type Row } from "./store.js";
 import { asDate } from "./data.js";
@@ -44,7 +46,10 @@ export function rawSnapshot(store: DemoStore): RawSnapshot {
     categories: sortByName(store.category).map((c) => ({
       name: String(c.name), type: String(c.type), color: String(c.color ?? "#64748b"),
     })),
-    merchants: sortByName(store.merchant).map((m) => ({ name: String(m.name) })),
+    merchants: sortByName(store.merchant).map((m) => ({
+      name: String(m.name),
+      aliases: store.merchantAlias.filter((a) => a.merchantId === m.id).map((a) => ({ alias: String(a.alias) })),
+    })),
     tags: sortByName(store.tag).map((t) => ({ name: String(t.name) })),
     imports: [...store.import]
       .sort((a, b) => asDate(a.importedAt).getTime() - asDate(b.importedAt).getTime())
@@ -71,6 +76,7 @@ export function rawSnapshot(store: DemoStore): RawSnapshot {
           notes: (t.notes as string | null) ?? null,
           hash: String(t.hash),
           isTransfer: Boolean(t.isTransfer),
+          cleared: Boolean(t.cleared),
           category: nameOf(categories, t.categoryId),
           merchant: nameOf(merchants, t.merchantId),
           account: nameOf(accounts, t.accountId),
@@ -99,12 +105,20 @@ export function rawSnapshot(store: DemoStore): RawSnapshot {
     assets: sortByName(store.asset).map((a) => ({
       name: String(a.name), kind: String(a.kind), isLiability: Boolean(a.isLiability), icon: String(a.icon ?? "💰"),
       units: (a.units as number | null) ?? null, unitPrice: (a.unitPrice as number | null) ?? null,
+      accountType: (a.accountType as string | null) ?? null,
       ratePct: (a.ratePct as number | null) ?? null, monthlyPayment: (a.monthlyPayment as number | null) ?? null,
       notes: (a.notes as string | null) ?? null,
       snapshots: store.assetSnapshot
         .filter((s) => s.assetId === a.id)
         .sort((x, y) => asDate(x.date).getTime() - asDate(y.date).getTime())
         .map((s) => ({ date: asDate(s.date), value: Number(s.value) })),
+      quarters: store.investmentQuarter
+        .filter((q) => q.assetId === a.id)
+        .map((q) => ({
+          quarter: String(q.quarter), beginning: Number(q.beginning), contributed: Number(q.contributed ?? 0),
+          closing: Number(q.closing), unvested: (q.unvested as number | null) ?? null,
+          notes: (q.notes as string | null) ?? null,
+        })),
     })),
     settings: store.setting
       .filter((s) => s.key !== LAST_EXPORT_KEY)
@@ -143,13 +157,25 @@ route("GET /api/settings/export.json", () => {
 
 type Mode = "merge" | "replace";
 
-const TABLES_CLEARED_BY_REPLACE: (keyof DemoStore)[] = [
-  "transaction", "assetSnapshot", "asset", "import", "rule", "budget", "goal", "tag",
-  "merchant", "merchantAlias", "category", "account", "savedCalculation", "conversation",
-];
+/**
+ * Every table a restore writes, so a replace leaves nothing of what was there
+ * (settings are handled separately: the last-backup time stays). Rows that
+ * point at others come before what they point at, the same order as the
+ * server, though here nothing enforces it. Typed as a record so adding a table
+ * to the store without deciding about it fails to compile.
+ */
+const CLEARED_BY_REPLACE: Record<keyof DemoStore, boolean> = {
+  transaction: true, assetSnapshot: true, investmentQuarter: true, asset: true, import: true,
+  rule: true, budget: true, goal: true, tag: true, merchantAlias: true, merchant: true,
+  category: true, account: true, savedCalculation: true, conversation: true,
+  setting: false,
+};
+const TABLES_CLEARED_BY_REPLACE = (Object.keys(CLEARED_BY_REPLACE) as (keyof DemoStore)[])
+  .filter((t) => CLEARED_BY_REPLACE[t]);
 
 export function restore(input: unknown, mode: Mode): ImportSummary {
-  const { data } = parseExportDocument(input); // throws ImportFormatError
+  const doc = parseExportDocument(input); // throws ImportFormatError
+  const { data } = doc;
   const store = db();
   const summary = emptySummary();
 
@@ -187,6 +213,18 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
   const merchantIds = findOrCreate("merchant", refs.merchants, (name) => ({ name }), "merchants");
   findOrCreate("tag", refs.tags, (name) => ({ name }), "tags");
 
+  // Merges: an alias is unique, so one already here (pointing anywhere) wins.
+  for (const m of data.merchants) {
+    const merchantId = merchantIds.get(m.name);
+    if (!merchantId) continue;
+    for (const raw of m.aliases) {
+      const alias = aliasKey(raw);
+      if (!alias || store.merchantAlias.some((a) => a.alias === alias)) continue;
+      insert("merchantAlias", { alias, merchantId });
+      summary.merchantAliases++;
+    }
+  }
+
   const importIds = new Map<string, number>();
   for (const i of data.imports) {
     const importedAt = new Date(i.importedAt);
@@ -203,9 +241,14 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
     summary.imports++;
   }
 
-  const existing = new Set(store.transaction.map((t) => String(t.hash)));
+  const hashFor = restoreHasher(store.transaction.map((t) => String(t.hash)), mayHoldLegacyHashes(doc));
   for (const t of data.transactions) {
-    if (existing.has(t.hash)) { summary.duplicateTransactions++; continue; }
+    const accountId = t.account ? accountIds.get(t.account) ?? null : null;
+    const hash = hashFor({
+      date: t.date.slice(0, 10), amount: t.amount, description: t.description,
+      merchant: t.merchant ?? null, accountId, hash: t.hash,
+    });
+    if (hash == null) { summary.duplicateTransactions++; continue; }
     insert("transaction", {
       date: new Date(t.date),
       description: t.description,
@@ -214,16 +257,15 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
       type: t.type ?? (t.amount >= 0 ? "credit" : "debit"),
       refNumber: t.refNumber ?? null,
       notes: t.notes ?? null,
-      hash: t.hash,
+      hash,
       isTransfer: t.isTransfer ?? false,
-      cleared: false,
+      cleared: t.cleared ?? false,
       categoryId: t.category ? categoryIds.get(t.category) ?? null : null,
       merchantId: t.merchant ? merchantIds.get(t.merchant) ?? null : null,
-      accountId: t.account ? accountIds.get(t.account) ?? null : null,
+      accountId,
       importId: t.import ? importIds.get(importKey(t.import)) ?? null : null,
       createdAt: new Date(),
     });
-    existing.add(t.hash);
     summary.transactions++;
   }
 
@@ -255,14 +297,25 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
     summary.goals++;
   }
 
+  // An asset already here (by name) is left as it is, with its own value
+  // history and quarters; the file's are only added with a new asset.
   for (const a of data.assets) {
     if (store.asset.some((x) => x.name === a.name)) continue;
     const row = insert("asset", {
       name: a.name, kind: a.kind, isLiability: a.isLiability, icon: a.icon ?? "💰",
-      units: a.units ?? null, unitPrice: a.unitPrice ?? null, ratePct: a.ratePct ?? null,
-      monthlyPayment: a.monthlyPayment ?? null, notes: a.notes ?? null, createdAt: new Date(),
+      units: a.units ?? null, unitPrice: a.unitPrice ?? null, accountType: a.accountType ?? null,
+      ratePct: a.ratePct ?? null, monthlyPayment: a.monthlyPayment ?? null, notes: a.notes ?? null,
+      createdAt: new Date(),
     });
     for (const s of a.snapshots) insert("assetSnapshot", { assetId: row.id, date: new Date(s.date), value: s.value });
+    // One row per quarter, as the server's unique key enforces; a repeat keeps the last.
+    for (const q of new Map(a.quarters.map((x) => [x.quarter, x])).values()) {
+      insert("investmentQuarter", {
+        assetId: row.id, quarter: q.quarter, beginning: q.beginning, contributed: q.contributed,
+        closing: q.closing, unvested: q.unvested ?? null, notes: q.notes ?? null,
+      });
+      summary.investmentQuarters++;
+    }
     summary.assets++;
   }
 

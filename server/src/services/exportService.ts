@@ -3,8 +3,27 @@
  *
  * The export is a single human-readable JSON document containing everything in
  * a profile: accounts, categories, merchants, tags, transactions, rules,
- * budgets, goals, assets and their value history, settings, saved calculations
- * and planner conversations.
+ * budgets, goals, assets with their value history and investment quarters,
+ * merchant merges, settings, saved calculations and planner conversations.
+ *
+ * What is in the file, model by model (server/prisma/schema.prisma; the
+ * browser's store has the same tables). `EXPORT_COVERAGE` below says the same
+ * thing in a form a test checks against the schema, so a new table can't be
+ * left out of backups by accident.
+ *
+ *  - Account, Category, Merchant, Tag, Import, Transaction, Rule, Budget, Goal,
+ *    Asset, AssetSnapshot, Setting, SavedCalculation, Conversation: since v1.
+ *  - MerchantAlias (v2): nested in its merchant as `aliases`, so a merge
+ *    survives the next import after a restore.
+ *  - InvestmentQuarter (v2): nested in its asset as `quarters`, beside the
+ *    asset's `accountType` (v2) and `snapshots`.
+ *  - Transaction.cleared (v2): reconciliation is the user's own work.
+ *
+ * Not in the file, deliberately: row ids (see below), and timestamps the
+ * database stamps by itself (`createdAt`, `updatedAt`). Two settings describe
+ * where the data lives rather than the data, and stay put on restore: the
+ * browser's last-backup time (`browserLastExportAt`, never exported) and the
+ * server's `dedupeHashVersion` (which hash format its rows are in).
  *
  * Design choices that matter:
  *
@@ -23,7 +42,35 @@
 import { z } from "zod";
 
 export const EXPORT_FORMAT = "ikid-export";
-export const EXPORT_VERSION = 1;
+/**
+ * 2 added merchant aliases, investment quarters, `accountType` on assets and
+ * `cleared` on transactions. All optional, so a version-1 file still restores.
+ */
+export const EXPORT_VERSION = 2;
+
+/**
+ * Every Prisma model, and where it goes in the export. Checked against
+ * schema.prisma by export.test.ts: add a model without deciding this and the
+ * test fails.
+ */
+export const EXPORT_COVERAGE: Readonly<Record<string, string>> = {
+  Account: "data.accounts",
+  Category: "data.categories",
+  Merchant: "data.merchants",
+  MerchantAlias: "data.merchants[].aliases",
+  Tag: "data.tags",
+  Transaction: "data.transactions",
+  Rule: "data.rules",
+  Budget: "data.budgets",
+  Goal: "data.goals",
+  Import: "data.imports",
+  Setting: "data.settings",
+  Asset: "data.assets",
+  InvestmentQuarter: "data.assets[].quarters",
+  AssetSnapshot: "data.assets[].snapshots",
+  Conversation: "data.conversations",
+  SavedCalculation: "data.savedCalculations",
+};
 
 // ---------- the document shape (also the validation schema) ----------
 
@@ -67,6 +114,7 @@ const transactionSchema = z.object({
   notes: z.string().nullable().optional(),
   hash: z.string(),
   isTransfer: z.boolean().optional(),
+  cleared: z.boolean().optional(), // v2
   category: z.string().nullable().optional(),
   merchant: z.string().nullable().optional(),
   account: z.string().nullable().optional(),
@@ -95,6 +143,21 @@ const goalSchema = z.object({
   deadline: isoDate.nullable().optional(),
 });
 
+const quarterSchema = z.object({
+  quarter: z.string().regex(/^\d{4}-Q[1-4]$/),
+  beginning: z.number(),
+  contributed: z.number().default(0),
+  closing: z.number(),
+  unvested: z.number().nullable().optional(),
+  notes: z.string().nullable().optional(),
+});
+
+const merchantSchema = z.object({
+  name: z.string().min(1),
+  /** Names merged into this merchant (v2), as stored: see merchantCore.aliasKey. */
+  aliases: z.array(z.string().min(1)).default([]),
+});
+
 const assetSchema = z.object({
   name: z.string().min(1),
   kind: z.string(),
@@ -102,10 +165,12 @@ const assetSchema = z.object({
   icon: z.string().optional(),
   units: z.number().nullable().optional(),
   unitPrice: z.number().nullable().optional(),
+  accountType: z.string().nullable().optional(), // v2
   ratePct: z.number().nullable().optional(),
   monthlyPayment: z.number().nullable().optional(),
   notes: z.string().nullable().optional(),
   snapshots: z.array(z.object({ date: isoDate, value: z.number() })).default([]),
+  quarters: z.array(quarterSchema).default([]), // v2
 });
 
 const savedCalcSchema = z.object({
@@ -129,7 +194,7 @@ export const exportDocumentSchema = z.object({
   data: z.object({
     accounts: z.array(accountSchema).default([]),
     categories: z.array(categorySchema).default([]),
-    merchants: z.array(z.object({ name: z.string().min(1) })).default([]),
+    merchants: z.array(merchantSchema).default([]),
     tags: z.array(z.object({ name: z.string().min(1) })).default([]),
     imports: z.array(importSchema).default([]),
     transactions: z.array(transactionSchema).default([]),
@@ -152,7 +217,7 @@ export type ExportData = ExportDocument["data"];
 export interface RawSnapshot {
   accounts: { name: string; type: string; currency: string }[];
   categories: { name: string; type: string; color: string }[];
-  merchants: { name: string }[];
+  merchants: { name: string; aliases: { alias: string }[] }[];
   tags: { name: string }[];
   imports: {
     filename: string; fileType: string; status: string;
@@ -162,7 +227,7 @@ export interface RawSnapshot {
   transactions: {
     date: Date; description: string; amount: number; balance: number | null;
     type: string; refNumber: string | null; notes: string | null; hash: string;
-    isTransfer: boolean;
+    isTransfer: boolean; cleared: boolean;
     category: { name: string } | null;
     merchant: { name: string } | null;
     account: { name: string } | null;
@@ -177,9 +242,13 @@ export interface RawSnapshot {
   }[];
   assets: {
     name: string; kind: string; isLiability: boolean; icon: string;
-    units: number | null; unitPrice: number | null; ratePct: number | null;
-    monthlyPayment: number | null; notes: string | null;
+    units: number | null; unitPrice: number | null; accountType: string | null;
+    ratePct: number | null; monthlyPayment: number | null; notes: string | null;
     snapshots: { date: Date; value: number }[];
+    quarters: {
+      quarter: string; beginning: number; contributed: number; closing: number;
+      unvested: number | null; notes: string | null;
+    }[];
   }[];
   settings: { key: string; value: string }[];
   savedCalculations: { kind: string; name: string; inputs: string }[];
@@ -196,7 +265,10 @@ export function toExportDocument(
   const data: ExportData = {
     accounts: raw.accounts.map((a) => ({ name: a.name, type: a.type, currency: a.currency })),
     categories: raw.categories.map((c) => ({ name: c.name, type: c.type, color: c.color })),
-    merchants: raw.merchants.map((m) => ({ name: m.name })),
+    merchants: raw.merchants.map((m) => ({
+      name: m.name,
+      aliases: m.aliases.map((a) => a.alias).sort(),
+    })),
     tags: raw.tags.map((t) => ({ name: t.name })),
     imports: raw.imports.map((i) => ({
       filename: i.filename,
@@ -217,6 +289,7 @@ export function toExportDocument(
       notes: t.notes,
       hash: t.hash,
       isTransfer: t.isTransfer,
+      cleared: t.cleared,
       category: t.category?.name ?? null,
       merchant: t.merchant?.name ?? null,
       account: t.account?.name ?? null,
@@ -236,9 +309,15 @@ export function toExportDocument(
     })),
     assets: raw.assets.map((a) => ({
       name: a.name, kind: a.kind, isLiability: a.isLiability, icon: a.icon,
-      units: a.units, unitPrice: a.unitPrice, ratePct: a.ratePct,
+      units: a.units, unitPrice: a.unitPrice, accountType: a.accountType, ratePct: a.ratePct,
       monthlyPayment: a.monthlyPayment, notes: a.notes,
       snapshots: a.snapshots.map((s) => ({ date: ymd(s.date), value: s.value })),
+      quarters: [...a.quarters]
+        .sort((x, y) => x.quarter.localeCompare(y.quarter))
+        .map((q) => ({
+          quarter: q.quarter, beginning: q.beginning, contributed: q.contributed, closing: q.closing,
+          unvested: q.unvested, notes: q.notes,
+        })),
     })),
     settings: Object.fromEntries(raw.settings.map((s) => [s.key, s.value])),
     savedCalculations: raw.savedCalculations.map((c) => ({
@@ -257,6 +336,7 @@ export function toExportDocument(
       accounts: data.accounts.length,
       categories: data.categories.length,
       merchants: data.merchants.length,
+      merchantAliases: data.merchants.reduce((n, m) => n + m.aliases.length, 0),
       tags: data.tags.length,
       imports: data.imports.length,
       transactions: data.transactions.length,
@@ -264,6 +344,7 @@ export function toExportDocument(
       budgets: data.budgets.length,
       goals: data.goals.length,
       assets: data.assets.length,
+      investmentQuarters: data.assets.reduce((n, a) => n + a.quarters.length, 0),
       savedCalculations: data.savedCalculations.length,
       conversations: data.conversations.length,
     },
@@ -311,6 +392,7 @@ export interface ImportSummary {
   accounts: number;
   categories: number;
   merchants: number;
+  merchantAliases: number;
   tags: number;
   imports: number;
   transactions: number;
@@ -319,14 +401,15 @@ export interface ImportSummary {
   budgets: number;
   goals: number;
   assets: number;
+  investmentQuarters: number;
   settings: number;
   savedCalculations: number;
   conversations: number;
 }
 
 export const emptySummary = (): ImportSummary => ({
-  accounts: 0, categories: 0, merchants: 0, tags: 0, imports: 0, transactions: 0,
-  duplicateTransactions: 0, rules: 0, budgets: 0, goals: 0, assets: 0,
+  accounts: 0, categories: 0, merchants: 0, merchantAliases: 0, tags: 0, imports: 0, transactions: 0,
+  duplicateTransactions: 0, rules: 0, budgets: 0, goals: 0, assets: 0, investmentQuarters: 0,
   settings: 0, savedCalculations: 0, conversations: 0,
 });
 

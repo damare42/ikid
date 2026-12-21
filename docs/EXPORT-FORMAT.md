@@ -9,14 +9,14 @@ JSON, indented, and meant to be opened in a text editor.
 
 - **Endpoint:** `GET /api/settings/export.json`
 - **Filename:** `ikid-<profile>-<YYYY-MM-DD>.json`
-- **Format id:** `ikid-export`, currently version `1`
+- **Format id:** `ikid-export`, currently version `2` (version `1` files still import; see [Versions](#versions))
 
 ## Shape
 
 ```jsonc
 {
   "format": "ikid-export",
-  "version": 1,
+  "version": 2,
   "exportedAt": "2026-08-17T19:40:00.000Z",
   "appVersion": "0.6.0",
   "profile": "ikid1",
@@ -24,7 +24,8 @@ JSON, indented, and meant to be opened in a text editor.
   "data": {
     "accounts":    [{ "name": "Chase", "type": "credit", "currency": "USD" }],
     "categories":  [{ "name": "Groceries", "type": "expense", "color": "#5b7d3f" }],
-    "merchants":   [{ "name": "Kroger" }],
+    "merchants":   [{ "name": "Kroger",
+                     "aliases": ["KROGER MARKETPLACE"] }],  // v2: names merged into it
     "tags":        [{ "name": "reimbursable" }],
     "imports": [{
       "filename": "chase-june.csv",
@@ -43,6 +44,7 @@ JSON, indented, and meant to be opened in a text editor.
       "notes": "split with Sam",
       "hash": "…",                   // dedupe key, see below
       "isTransfer": false,
+      "cleared": true,               // v2: confirmed against a statement
       "category": "Groceries",       // by NAME, not id
       "merchant": "Kroger",
       "account": "Chase",
@@ -56,8 +58,12 @@ JSON, indented, and meant to be opened in a text editor.
                    "deadline": "2029-01-01" }],
     "assets":   [{ "name": "Brokerage", "kind": "investment", "isLiability": false,
                    "icon": "📈", "units": 13.7, "unitPrice": 145.23,
+                   "accountType": "brokerage",          // v2: 401k | rollover-ira | roth | hsa | rsu | brokerage
                    "ratePct": null, "monthlyPayment": null, "notes": "taxable",
-                   "snapshots": [{ "date": "2026-06-30", "value": 1989.65 }] }],
+                   "snapshots": [{ "date": "2026-06-30", "value": 1989.65 }],
+                   "quarters": [{ "quarter": "2026-Q2", "beginning": 1900,   // v2
+                                  "contributed": 50, "closing": 1989.65,
+                                  "unvested": null, "notes": null }] }],
     "settings": { "currency": "USD", "theme": "dark" },
     "savedCalculations": [{ "kind": "fire", "name": "FIRE at 4%",
                             "inputs": { "currentAge": 35, "ratePct": 5 } }],
@@ -90,6 +96,22 @@ That would make the export lossy while calling itself lossless.
 **Nulls are kept as `null`, not dropped.** "This transaction has no merchant"
 and "this file forgot to mention the merchant" are different statements.
 
+## Versions
+
+| Version | What changed |
+| --- | --- |
+| `2` | Added `merchants[].aliases` (merchant merges, upper-cased as matched on import), `assets[].accountType`, `assets[].quarters` (investment quarters: `quarter` as `"YYYY-Qn"`, `beginning`, `contributed`, `closing`, `notes`, and for RSUs `unvested`) and `transactions[].cleared`. Before this, a restore lost all four. |
+| `1` | First version. |
+
+Every field added in version 2 is optional, so a version-1 file still imports:
+no aliases, no quarters, no account type, nothing marked cleared.
+
+Version-1 files written by the **browser version** (`"appVersion": "browser"`)
+may hold its old duplicate hashes, which weren't SHA-256. On import those are
+recomputed the same way the browser recomputes its own saved data, so
+importing the same statement afterwards still finds the duplicates. Hashes in
+any other file are kept as they are.
+
 ## Importing
 
 `POST /api/settings/import.json` (multipart, field name `file`), or the two
@@ -98,7 +120,17 @@ buttons in Settings.
 | Mode | What it does |
 | --- | --- |
 | `merge` *(default)* | Creates accounts, categories, merchants and tags that don't exist yet; adds transactions whose hash isn't already present and skips the rest. Nothing is deleted. Safe to run twice. |
-| `replace` | Deletes everything in the profile first, then loads the file. Destructive, and asked for explicitly (`?mode=replace` plus a confirmation in the UI). |
+| `replace` | Deletes everything in the profile first (every table the file can hold, settings included), then loads the file. Destructive, and asked for explicitly (`?mode=replace` plus a confirmation in the UI). |
+
+How `merge` treats each kind of row, by its natural key:
+
+- **Accounts, categories, merchants, tags:** by name. One already there is kept as it is.
+- **Merchant aliases:** by the alias. One already there keeps pointing where it points.
+- **Transactions:** by hash. A known hash is a duplicate and skipped.
+- **Rules:** by keyword and category; **budgets:** by category. The file's values update the existing row.
+- **Goals:** by name; **saved calculations:** by name and kind; **conversations:** by title. An existing one is kept.
+- **Assets:** by name. An existing asset is kept with its own value history and quarters; the file's snapshots and quarters come in only with an asset that's new.
+- **Settings:** by key; the file's value wins.
 
 The response summarises what was **created** — re-importing the same file
 reports zeros, not the whole file over again.
@@ -121,6 +153,15 @@ What doesn't travel, deliberately:
   profile, rows get new IDs.
 - **Analytics events** (`analytics.jsonl`), which are feature-usage counts and
   contain no financial data.
+- **Timestamps the database stamps itself** (`createdAt`, `updatedAt`). Dates
+  you entered, such as transaction dates and goal deadlines, are kept.
+- **Settings about the storage, not your data:** the browser version's "last
+  backup" time and the installed app's `dedupeHashVersion`. Neither is
+  written to the file, and a `replace` leaves both as they were.
+
+Every table in the database is listed in `EXPORT_COVERAGE`
+(`server/src/services/exportService.ts`), and a test fails if a table is added
+without saying where it goes in this file.
 
 If you want a byte-exact copy of the profile including IDs, use
 Settings → Database → *Export .db file* instead. The JSON export is the

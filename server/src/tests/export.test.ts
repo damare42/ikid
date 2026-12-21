@@ -6,9 +6,11 @@
  * would be meaningless in another profile. Plus: an import must treat the file
  * as untrusted input and refuse junk with a readable message.
  */
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  EXPORT_FORMAT, EXPORT_VERSION, importKey, ImportFormatError, parseExportDocument,
+  EXPORT_COVERAGE, EXPORT_FORMAT, EXPORT_VERSION, importKey, ImportFormatError, parseExportDocument,
   referencedNames, toExportDocument, type RawSnapshot,
 } from "../services/exportService.js";
 
@@ -19,7 +21,7 @@ function fixture(): RawSnapshot {
   return {
     accounts: [{ name: "Chase", type: "credit", currency: "USD" }],
     categories: [{ name: "Groceries", type: "expense", color: "#5b7d3f" }],
-    merchants: [{ name: "Kroger" }],
+    merchants: [{ name: "Kroger", aliases: [{ alias: "KROGER MARKETPLACE" }] }],
     tags: [{ name: "reimbursable" }],
     imports: [{
       filename: "chase-june.csv", fileType: "csv", status: "completed",
@@ -30,7 +32,7 @@ function fixture(): RawSnapshot {
       {
         date: d("2026-06-03"), description: "KROGER #688", amount: -52.1, balance: 1234.5,
         type: "debit", refNumber: "REF-1", notes: "split with Sam", hash: "hash-1",
-        isTransfer: false,
+        isTransfer: false, cleared: true,
         category: { name: "Groceries" }, merchant: { name: "Kroger" },
         account: { name: "Chase" }, tags: [{ name: "reimbursable" }],
         import: { filename: "chase-june.csv", importedAt: d("2026-07-01") },
@@ -38,7 +40,7 @@ function fixture(): RawSnapshot {
       {
         // Everything optional left null — must survive the round trip as null.
         date: d("2026-06-04"), description: "CASH", amount: 20, balance: null,
-        type: "credit", refNumber: null, notes: null, hash: "hash-2", isTransfer: true,
+        type: "credit", refNumber: null, notes: null, hash: "hash-2", isTransfer: true, cleared: false,
         category: null, merchant: null, account: null, tags: [], import: null,
       },
     ],
@@ -50,8 +52,13 @@ function fixture(): RawSnapshot {
     }],
     assets: [{
       name: "Brokerage", kind: "investment", isLiability: false, icon: "📈",
-      units: 13.7, unitPrice: 145.23, ratePct: null, monthlyPayment: null, notes: "taxable",
+      units: 13.7, unitPrice: 145.23, accountType: "brokerage", ratePct: null, monthlyPayment: null,
+      notes: "taxable",
       snapshots: [{ date: d("2026-01-31"), value: 1900 }, { date: d("2026-06-30"), value: 1989.65 }],
+      quarters: [
+        { quarter: "2026-Q2", beginning: 1900, contributed: 50, closing: 1989.65, unvested: null, notes: null },
+        { quarter: "2026-Q1", beginning: 1700, contributed: 100, closing: 1900, unvested: 400, notes: "grant" },
+      ],
     }],
     settings: [{ key: "currency", value: "USD" }, { key: "theme", value: "dark" }],
     savedCalculations: [{ kind: "fire", name: "FIRE at 4%", inputs: '{"currentAge":35,"ratePct":5}' }],
@@ -114,6 +121,18 @@ describe("toExportDocument", () => {
       { date: "2026-06-30", value: 1989.65 },
     ]);
     expect(doc.data.assets[0].units).toBe(13.7);
+  });
+
+  it("carries investment quarters (in order), the account type and merchant merges", () => {
+    const a = doc.data.assets[0];
+    expect(a.accountType).toBe("brokerage");
+    expect(a.quarters).toEqual([
+      { quarter: "2026-Q1", beginning: 1700, contributed: 100, closing: 1900, unvested: 400, notes: "grant" },
+      { quarter: "2026-Q2", beginning: 1900, contributed: 50, closing: 1989.65, unvested: null, notes: null },
+    ]);
+    expect(doc.data.merchants).toEqual([{ name: "Kroger", aliases: ["KROGER MARKETPLACE"] }]);
+    expect(doc.data.transactions.map((t) => t.cleared)).toEqual([true, false]);
+    expect(doc.counts).toMatchObject({ investmentQuarters: 2, merchantAliases: 1 });
   });
 
   it("turns settings into a plain readable object", () => {
@@ -180,6 +199,28 @@ describe("parseExportDocument (untrusted input)", () => {
     expect(parsed.data.accounts).toEqual([]);
     expect(parsed.data.settings).toEqual({});
   });
+
+  it("reads a version-1 file, which has no quarters, account types, aliases or cleared flags", () => {
+    const v1 = {
+      format: EXPORT_FORMAT, version: 1, exportedAt: new Date().toISOString(),
+      data: {
+        merchants: [{ name: "Kroger" }],
+        assets: [{ name: "401k", kind: "investment", isLiability: false, snapshots: [] }],
+        transactions: [{ date: "2026-01-01", description: "x", amount: -5, hash: "h" }],
+      },
+    };
+    const parsed = parseExportDocument(v1);
+    expect(parsed.data.merchants[0].aliases).toEqual([]);
+    expect(parsed.data.assets[0].quarters).toEqual([]);
+    expect(parsed.data.assets[0].accountType).toBeUndefined();
+    expect(parsed.data.transactions[0].cleared).toBeUndefined();
+  });
+
+  it("rejects a quarter that isn't a quarter", () => {
+    const bad = JSON.parse(JSON.stringify(good));
+    bad.data.assets[0].quarters[0].quarter = "Q1 2026";
+    expect(() => parseExportDocument(bad)).toThrow(ImportFormatError);
+  });
 });
 
 describe("referencedNames", () => {
@@ -227,5 +268,14 @@ describe("importKey", () => {
     const b = { filename: "chase.csv", importedAt: "2026-02-01T00:00:00.000Z" };
     expect(importKey(a)).not.toBe(importKey(b));
     expect(importKey(a)).toBe(importKey({ ...a }));
+  });
+});
+
+describe("coverage", () => {
+  it("decides, for every table in the database schema, where it goes in a backup", () => {
+    const schema = fs.readFileSync(path.resolve(__dirname, "../../prisma/schema.prisma"), "utf8");
+    const models = [...schema.matchAll(/^model (\w+) \{/gm)].map((m) => m[1]).sort();
+    expect(models.length).toBeGreaterThan(10);
+    expect(Object.keys(EXPORT_COVERAGE).sort()).toEqual(models);
   });
 });
