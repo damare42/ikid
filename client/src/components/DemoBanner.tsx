@@ -24,19 +24,20 @@
  *              slate-300 on slate-900 11.19:1   body
  *              slate-950 on amber-300  8.93:1   chip
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type {
   BrowserOtherTabNotice, BrowserReadOnlyState, BrowserStorageStatus, DemoLoadResultDTO, DemoStatusDTO,
 } from "@shared/demo";
 import { api } from "../lib/api";
 import { DATA_CHANGED_EVENT, saveBackupFile } from "../lib/browserBackup";
-import { IMPORT_DIALOG_EVENT, isImportDialogOpen } from "../lib/appEvents";
+import { IMPORT_DIALOG_EVENT, isImportDialogOpen, setBackupReminderShown } from "../lib/appEvents";
 import { NUDGE_DISMISSED_KEY, NUDGE_DISMISSED_PENDING, backupNudge, nudgeFingerprint } from "../lib/backupNudge";
 import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
 import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM, USE_APP_LABEL } from "../lib/sampleDataCopy";
 import { TRY_SAMPLE_CONFIRM, sampleCardKind } from "../lib/settingsCopy";
 import { useFetch } from "../hooks/useFetch";
 import { Card, ConfirmDialog, ErrorNote, Spinner } from "./ui";
+import InstallCard from "./InstallCard";
 
 export function useDemoStatus() {
   const status = useFetch<DemoStatusDTO>("/api/demo/status");
@@ -90,6 +91,9 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
       <>
         <StorageWarning storage={data.browserStorage} standalone />
         <BackupReminder status={data} />
+        {/* After the first import, in the same slot, and only while the
+            backup reminder isn't showing (components/InstallCard.tsx). */}
+        <InstallCard />
       </>
     );
   }
@@ -281,12 +285,17 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
     return () => window.removeEventListener(IMPORT_DIALOG_EVENT, sync);
   }, []);
   const storage = status.browserStorage;
+  const input = storage ? { transactions: status.counts.transactions, storage } : null;
+  const nudge = input && storage?.enabled && !storage.firstRun ? backupNudge(input, new Date()) : null;
+  const fingerprint = input && nudge ? nudgeFingerprint(input, nudge) : null;
+  const shown = !importOpen && fingerprint != null && dismissed !== fingerprint && dismissed !== NUDGE_DISMISSED_PENDING;
+  // The install card waits while this is up (lib/appEvents.ts). Before paint,
+  // so the card never flashes up for a frame beside it.
+  useLayoutEffect(() => setBackupReminderShown(shown), [shown]);
+  useLayoutEffect(() => () => setBackupReminderShown(false), []);
   if (importOpen) return null;
-  if (!storage?.enabled || storage.firstRun) return null;
-  const input = { transactions: status.counts.transactions, storage };
-  const nudge = backupNudge(input, new Date());
-  if (!nudge) return null;
-  const fingerprint = nudgeFingerprint(input, nudge);
+  if (!input || !nudge || fingerprint == null) return null;
+  const shownFingerprint: string = fingerprint;
   if (dismissed === fingerprint) return null;
   // "Not now" in the import's done step: this is the reminder it turned down.
   if (dismissed === NUDGE_DISMISSED_PENDING) {
@@ -305,11 +314,11 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
 
   function notNow() {
     try {
-      window.sessionStorage.setItem(NUDGE_DISMISSED_KEY, fingerprint);
+      window.sessionStorage.setItem(NUDGE_DISMISSED_KEY, shownFingerprint);
     } catch {
       /* hidden for this page view only */
     }
-    setDismissed(fingerprint);
+    setDismissed(shownFingerprint);
   }
 
   async function save() {

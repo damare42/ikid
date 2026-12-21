@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { DemoStatusDTO } from "@shared/demo";
 import { IkidLogo } from "../components/Logo";
+import { InstallFirst } from "../components/InstallCard";
 import { api, ApiRequestError } from "../lib/api";
 import { setFlash } from "../lib/flash";
 
@@ -129,6 +130,9 @@ export default function Start({ storageEnabled, onChosen }: {
             create, nothing uploaded.
           </p>
         </div>
+
+        {/* iOS: a Home Screen app keeps its own data, so this comes first. */}
+        <InstallFirst />
 
         {!storageEnabled && (
           <p

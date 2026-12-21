@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+**Ikid in a browser offers to be installed, once, after your first statement**
+
+- After your first import, a small card says **Keep Ikid one tap away**:
+  it opens like an app, works offline, and your data stays on this device.
+  In Chrome, Edge and on Android, **Install** opens the browser's own
+  install dialog. On iPhone and iPad it shows three steps instead (Share,
+  Add to Home Screen, Add), with the reason: Safari can clear a website's
+  data after a few weeks without a visit, and a Home Screen app keeps it.
+  It also says that the Home Screen Ikid starts empty, and offers the
+  backup file that moves your data across.
+- On iPhone and iPad, the welcome screen offers **Add Ikid to your Home
+  Screen first**, before anything goes in.
+- **Not now** means not now: the card comes back at most once, after an
+  import at least a week later, and then never. It waits while the backup
+  reminder is showing (a backup matters more), and never shows once Ikid
+  is installed, in the demo, or in the installed Ikid.
+
 **Ikid in a browser runs only its own code, works offline, and updates when you say so**
 
 - The app and the demo now tell the browser to run and load nothing that

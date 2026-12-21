@@ -44,3 +44,19 @@ export function setImportDialogOpen(open: boolean): void {
 export function isImportDialogOpen(): boolean {
   return importDialogOpen;
 }
+
+/**
+ * The backup reminder strip, on screen or not. The install card waits while
+ * it is: a backup matters more than an icon, and two asks at once is one
+ * too many. The card comes at the next moment the strip isn't there.
+ */
+export const BACKUP_REMINDER_EVENT = "ikid:backup-reminder";
+let backupReminderShown = false;
+export function setBackupReminderShown(shown: boolean): void {
+  if (backupReminderShown === shown) return;
+  backupReminderShown = shown;
+  window.dispatchEvent(new Event(BACKUP_REMINDER_EVENT));
+}
+export function isBackupReminderShown(): boolean {
+  return backupReminderShown;
+}

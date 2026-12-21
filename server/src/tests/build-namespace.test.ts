@@ -104,6 +104,7 @@ describe("nothing in client/src names browser storage by hand", () => {
     // format's tag and the backup file's name.
     const notStorage = new Set([
       "ikid:data-changed", "ikid:open-import", "ikid:import-dialog", "ikid:unauthorized", "ikid:apply-update",
+      "ikid:backup-reminder",
       "ikid-brand-grad", "ikid-export", "ikid-backup-",
     ]);
     const found: string[] = [];
@@ -122,7 +123,7 @@ describe("nothing in client/src names browser storage by hand", () => {
     for (const { file, text } of users) {
       // Either the file uses STORAGE (or a key built from it) directly, or the
       // key it reads is exported from a module that does.
-      expect(/STORAGE\.|NUDGE_DISMISSED_KEY|serviceWorkerUrl\(\)|DB_NAME|WRITE_LOCK/.test(text), file).toBe(true);
+      expect(/STORAGE\.|NUDGE_DISMISSED_KEY|INSTALL_STATE_KEY|serviceWorkerUrl\(\)|DB_NAME|WRITE_LOCK/.test(text), file).toBe(true);
     }
   });
 });

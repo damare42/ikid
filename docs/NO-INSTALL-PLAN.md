@@ -227,6 +227,16 @@ full minor list.
     - iOS: a short "Share → Add to Home Screen" illustration, with the reason
       ("so Safari doesn't clear it").
     - On iOS the welcome screen offers "install first" _before_ data goes in.
+
+    **Done (December 2026).** After the first import the app shows **Keep
+    Ikid one tap away**: Chrome, Edge and Android get **Install** (the held
+    `beforeinstallprompt`), iOS gets Share → Add to Home Screen pictograms,
+    the reason, and how to move the data across with a backup file. The iOS
+    welcome screen offers it first. Asked at most twice (again only after an
+    import a week or more after **Not now**), never beside the backup
+    reminder, never when installed, and only in the `app` build. Rules in
+    `client/src/lib/installPrompt.ts`; screenshots in
+    `docs/reviews/2026-12-no-install-app/shots-install/`.
 16. ~~**Moving people over**~~ — not needed. Keeping your own data in the
     demo only ever existed on the unreleased Phase 0–2 branch; the published
     demo never stored anything, so nobody has data at the old address. (The

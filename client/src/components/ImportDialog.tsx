@@ -14,6 +14,7 @@ import {
 } from "../lib/phoneUi";
 import { DATA_CHANGED_EVENT, announceDataChanged } from "../lib/browserBackup";
 import { setImportDialogOpen } from "../lib/appEvents";
+import { installOffer } from "../lib/installOffer";
 import { KeepItSafe, keepItSafeOffers } from "./KeepItSafe";
 import { defaultImportAccount, importAccountStep, type AccountChoice } from "../lib/importAccount";
 import { START_OWN_CONFIRM, USE_APP_LABEL } from "../lib/sampleDataCopy";
@@ -230,6 +231,9 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
       setSafeSettled(false);
       setHadBackup(demoStatus?.browserStorage ? demoStatus.browserStorage.lastExportAt != null : null);
       setStage("done");
+      // The first statement in is when installing starts to matter; the card
+      // waits until this dialog and any backup reminder are gone.
+      if (res.created > 0) installOffer.noteImport();
       onImported();
       // Also refreshes the status here: the keep-it-safe step needs the new
       // count of transactions since the last backup.
