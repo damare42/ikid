@@ -14,6 +14,7 @@ import {
 } from "../lib/phoneUi";
 import { DATA_CHANGED_EVENT, announceDataChanged } from "../lib/browserBackup";
 import { KeepItSafe } from "./KeepItSafe";
+import { defaultImportAccount, importAccountStep, type AccountChoice } from "../lib/importAccount";
 import { START_OWN_CONFIRM } from "../lib/sampleDataCopy";
 
 /** True on a touch screen, where there's nothing to drag a file from. */
@@ -45,7 +46,12 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   const [accounts, setAccounts] = useState<AccountDTO[]>([]);
   const [status, setStatus] = useState<AccountStatusDTO[]>([]);
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
-  const [accountId, setAccountId] = useState<number | "">(initialAccountId ?? "");
+  // "choose" until the accounts have loaded and a default is picked.
+  const [accountId, setAccountId] = useState<AccountChoice>(initialAccountId ?? "choose");
+  // Once the person touches the select, a late-loading default mustn't override it.
+  const accountTouched = useRef(false);
+  // The account the shown preview was made for — the commit uses the same one.
+  const [previewAccountId, setPreviewAccountId] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [result, setResult] = useState<{ created: number; duplicates: number; uncategorised: number } | null>(null);
   const [filter, setFilter] = useState<CheckFilter>("all");
@@ -89,17 +95,43 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   }
 
   useEffect(() => {
-    api.get<AccountDTO[]>("/api/accounts").then((list) => {
+    Promise.all([
+      api.get<AccountDTO[]>("/api/accounts"),
+      api.get<AccountStatusDTO[]>("/api/accounts/status").catch(() => [] as AccountStatusDTO[]),
+    ]).then(([list, st]) => {
       setAccounts(list);
+      setStatus(st);
+      if (accountTouched.current) return;
+      setAccountId(defaultImportAccount(list, st, initialAccountId));
       // Nothing to pick from yet: open the fields to make one.
       if (list.length === 0) setAddingAccount(true);
-    }).catch(() => {});
-    api.get<AccountStatusDTO[]>("/api/accounts/status").then(setStatus).catch(() => {});
+    }).catch(() => { if (!accountTouched.current) setAccountId(""); });
     api.get<CategoryDTO[]>("/api/categories").then(setCategories).catch(() => {});
   }, []);
 
   // Status for the currently-selected account (or the Unassigned bucket).
-  const selectedStatus = status.find((s) => s.id === (accountId === "" ? null : accountId));
+  const selectedStatus = accountId === "choose" ? undefined : status.find((s) => s.id === (accountId === "" ? null : accountId));
+
+  /** Create the account and select it; null (with an inline error) if that failed. */
+  async function createAccount(name: string): Promise<AccountDTO | null> {
+    setSavingAccount(true);
+    setAccountError(null);
+    try {
+      const created = await api.post<AccountDTO>("/api/accounts", { name, type: newType });
+      setAccounts((list) => [...list, created]);
+      accountTouched.current = true;
+      setAccountId(created.id);
+      setAddingAccount(false);
+      setNewName("");
+      setAddedAccount(created.name);
+      return created;
+    } catch (e) {
+      setAccountError((e as Error).message);
+      return null;
+    } finally {
+      setSavingAccount(false);
+    }
+  }
 
   async function addAccount() {
     const name = newName.trim();
@@ -107,24 +139,13 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
       setAccountError("Give the account a name, e.g. Chase checking.");
       return;
     }
-    setSavingAccount(true);
-    setAccountError(null);
-    try {
-      const created = await api.post<AccountDTO>("/api/accounts", { name, type: newType });
-      setAccounts((list) => [...list, created]);
-      setAccountId(created.id);
-      setAddingAccount(false);
-      setNewName("");
-      setAddedAccount(created.name);
-    } catch (e) {
-      setAccountError((e as Error).message);
-    } finally {
-      setSavingAccount(false);
-    }
+    await createAccount(name);
   }
 
   function chooseAccount(value: string) {
+    accountTouched.current = true;
     setAddedAccount(null);
+    setError(null);
     if (value === "new") {
       setAddingAccount(true);
       return;
@@ -135,11 +156,24 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
 
   async function handleFile(file: File) {
     setError(null);
+    // A name typed but not "added" is created now, not dropped.
+    const step = importAccountStep({ addingAccount, newName, accountId, accountCount: accounts.length });
+    if (step.kind === "choose") {
+      setError(step.message);
+      return;
+    }
+    let useAccountId = step.kind === "use" ? step.accountId : null;
+    if (step.kind === "create") {
+      const created = await createAccount(step.name);
+      if (!created) return; // the error is shown under the name field
+      useAccountId = created.id;
+    }
+    setPreviewAccountId(useAccountId);
     setParsingPdf(/\.pdf$/i.test(file.name) || file.type === "application/pdf");
     setStage("parsing");
     const form = new FormData();
     form.append("file", file);
-    if (accountId) form.append("accountId", String(accountId));
+    if (useAccountId != null) form.append("accountId", String(useAccountId));
     try {
       const p = await api.upload<ImportPreview>("/api/imports/preview", form);
       setPreview(p);
@@ -162,7 +196,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
       const res = await api.post<{ created: number; duplicates: number }>("/api/imports/commit", {
         filename: preview.filename,
         fileType: preview.fileType,
-        accountId: accountId || null,
+        accountId: previewAccountId,
         rows: rows.map((r) => ({
           date: r.date,
           description: r.description,
@@ -316,6 +350,9 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
               value={addingAccount ? "new" : accountId}
               onChange={(e) => chooseAccount(e.target.value)}
             >
+              {accountId === "choose" && !addingAccount && (
+                <option value="choose" disabled>Choose an account…</option>
+              )}
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
               <option value="new">＋ New account…</option>
               <option value="">Not sure — skip for now</option>
@@ -370,7 +407,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
               </div>
             ) : (
               <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                {accountId === "" ? "Tip: pick the account to see where its last upload left off." : "No transactions imported for this account yet."}
+                {accountId === "" || accountId === "choose" ? "Tip: pick the account to see where its last upload left off." : "No transactions imported for this account yet."}
               </div>
             )}
           </div>
@@ -400,7 +437,13 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
               type="file"
               accept=".csv,.pdf"
               className="sr-only"
-              onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                // Cleared so choosing the same file again (after fixing the
+                // account) still fires.
+                e.target.value = "";
+                if (f) handleFile(f);
+              }}
             />
           </label>
         </div>
@@ -422,6 +465,9 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span className="font-medium">{preview.filename}</span>
             <span className="text-slate-500">{preview.totalRows} rows parsed</span>
+            {addedAccount && (
+              <span className="text-pos dark:text-pos-dark" role="status">Added {addedAccount}.</span>
+            )}
             {dupCount > 0 && (
               <span className="flex items-center gap-2">
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">

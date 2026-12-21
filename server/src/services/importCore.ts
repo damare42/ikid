@@ -12,10 +12,10 @@
  * SHA-256 in both.
  */
 import Papa from "papaparse";
-import type { ImportPreview, ParsedRow } from "../../../shared/types.js";
+import type { DuplicateLocation, ImportPreview, ParsedRow } from "../../../shared/types.js";
 import { categorize, extractMerchant, isPersonPayment, isTransferDescription, type MatchRule } from "./categorization.js";
 import { PERSON_PAYMENT_KEYWORDS, TRANSFER_KEYWORDS } from "./defaults.js";
-import { transactionHash } from "./dedupe.js";
+import { normalizeText, transactionHash } from "./dedupe.js";
 import { detectColumns, parsePdfText, rowFromCsv, type RawRow } from "./parsers.js";
 
 /** A problem with the file itself, as opposed to a bug. Shown to the user verbatim. */
@@ -62,23 +62,78 @@ export const hashesToCheck = (raw: RawRow[], accountId: number | null): string[]
   raw.filter((r) => r.problems.length === 0).map((r) => rowHash(r, accountId));
 
 /**
- * Suggest a category and flag duplicates, against what's already stored
- * (`existing`) and against earlier rows in the same file.
+ * The account-agnostic identity of a row: date · amount · normalised
+ * description. The stored hash includes the account, so it can't see that a
+ * statement imported into "Chase checking" is the same one being imported
+ * again with no account (or into another). This key can, and it is computed
+ * from stored rows at preview time, so the hash format stays as it is.
+ */
+export const lookalikeKey = (r: { date: string; amount: number; description: string }): string =>
+  `${r.date}|${r.amount.toFixed(2)}|${normalizeText(r.description)}`;
+
+/** A stored transaction, as far as look-alike detection needs it. */
+export interface StoredLookalike {
+  date: string; // YYYY-MM-DD
+  amount: number;
+  description: string;
+  accountId: number | null;
+  accountName: string | null;
+}
+
+/** Look-alike key → where that transaction is stored (the first one found). */
+export function lookalikeIndex(stored: Iterable<StoredLookalike>): Map<string, DuplicateLocation> {
+  const index = new Map<string, DuplicateLocation>();
+  for (const t of stored) {
+    const k = lookalikeKey(t);
+    if (!index.has(k)) index.set(k, { accountId: t.accountId, accountName: t.accountName });
+  }
+  return index;
+}
+
+/**
+ * The first and last YYYY-MM-DD among rows, so only stored transactions in
+ * that window need looking at. Null when there's no usable date.
+ */
+export function dateSpan(rows: { date: string }[]): { from: string; to: string } | null {
+  let from: string | null = null;
+  let to: string | null = null;
+  for (const r of rows) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date)) continue;
+    if (from == null || r.date < from) from = r.date;
+    if (to == null || r.date > to) to = r.date;
+  }
+  return from && to ? { from, to } : null;
+}
+
+/** The rows worth a look-alike lookup — invalid rows have no identity. */
+export const validRows = (raw: RawRow[]): RawRow[] => raw.filter((r) => r.problems.length === 0);
+
+/**
+ * Suggest a category and flag duplicates: exact ones against what's already
+ * stored for this account (`existing` hashes) and against earlier rows in the
+ * same file, and look-alikes (same date, amount and description) stored under
+ * any account or none (`lookalikes`, from `lookalikeIndex`).
  */
 export function previewRows(
   raw: RawRow[],
   rules: RuleWithCategory[],
   existing: Set<string>,
   accountId: number | null,
+  lookalikes: Map<string, DuplicateLocation> = new Map(),
 ): ParsedRow[] {
   const seenInFile = new Set<string>();
   return raw.map((r) => {
     const valid = r.problems.length === 0;
     let duplicate = false;
+    let alreadyIn: DuplicateLocation | null = null;
     if (valid) {
       const h = rowHash(r, accountId);
       duplicate = existing.has(h) || seenInFile.has(h);
       seenInFile.add(h);
+      if (!duplicate) {
+        alreadyIn = lookalikes.get(lookalikeKey(r)) ?? null;
+        duplicate = alreadyIn != null;
+      }
     }
     const matched = valid ? categorize(r.description, rules) : null;
     const matchedCat = matched ? rules.find((x) => x.id === matched.id)?.category : null;
@@ -95,6 +150,7 @@ export function previewRows(
       transfer: valid && (looksLikeTransfer(r.description) || matchedCat?.type === "transfer"),
       personPayment: valid && isPersonPayment(r.description),
       duplicate,
+      alreadyIn,
       valid,
       problems: r.problems,
     };

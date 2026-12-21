@@ -10,15 +10,38 @@ import { extractMerchant } from "./categorization.js";
 import { transactionHash } from "./dedupe.js";
 import type { RawRow } from "./parsers.js";
 import {
-  ImportFormatError, PDF_DETECTED_COLUMNS, PDF_UNREADABLE, buildPreview, commitIsTransfer, hashesToCheck,
-  parseCsvStatement, parsePdfStatement, previewRows,
+  ImportFormatError, PDF_DETECTED_COLUMNS, PDF_UNREADABLE, buildPreview, commitIsTransfer, dateSpan, hashesToCheck,
+  lookalikeIndex, lookalikeKey, parseCsvStatement, parsePdfStatement, previewRows, validRows,
 } from "./importCore.js";
-import type { ImportPreview, ParsedRow } from "../../../shared/types.js";
+import type { DuplicateLocation, ImportPreview, ParsedRow } from "../../../shared/types.js";
+
+/**
+ * Stored transactions in the rows' date window, keyed account-agnostically —
+ * so a statement already imported under another account (or none) is caught.
+ * One indexed range query, however many transactions there are in total.
+ */
+async function storedLookalikes(rows: { date: string }[]): Promise<Map<string, DuplicateLocation>> {
+  const span = dateSpan(rows);
+  if (!span) return new Map();
+  // Dates are stored as instants and keyed by their UTC calendar day (an
+  // imported "2026-11-30" is 2026-11-30T00:00Z; one entered with a time can be
+  // later that day). So the window is [from 00:00Z, the day after `to` 00:00Z).
+  const before = new Date(span.to + "T00:00:00Z");
+  before.setUTCDate(before.getUTCDate() + 1);
+  const stored = await transactionRepo.lookalikesBetween(new Date(span.from + "T00:00:00Z"), before);
+  return lookalikeIndex(stored.map((t) => ({
+    date: t.date.toISOString().slice(0, 10),
+    amount: t.amount,
+    description: t.description,
+    accountId: t.accountId,
+    accountName: t.account?.name ?? null,
+  })));
+}
 
 async function toPreviewRows(raw: RawRow[], accountId: number | null): Promise<ParsedRow[]> {
   const rules = await ruleRepo.all();
   const existing = new Set((await transactionRepo.findByHashes(hashesToCheck(raw, accountId))).map((t) => t.hash));
-  return previewRows(raw, rules, existing, accountId);
+  return previewRows(raw, rules, existing, accountId, await storedLookalikes(validRows(raw)));
 }
 
 /** File problems become a 400 with the message intact; anything else is a real error. */
@@ -85,6 +108,10 @@ export async function commitImport(
   const unknown = await categoryRepo.byName("Unknown");
   const categories = await categoryRepo.all();
   const transferCatIds = new Set(categories.filter((c) => c.type === "transfer").map((c) => c.id));
+  // Look-alikes stored before this import, under any account — the preview
+  // flagged these, and only "Import anyway" lets one through. Rows created by
+  // this commit aren't added: repeats within a file are the hash's business.
+  const lookalikes = await storedLookalikes(rows.filter((r) => !r.skip));
   const imp = await importRepo.create({ filename, fileType, accountId });
 
   let created = 0;
@@ -92,6 +119,10 @@ export async function commitImport(
   let forcedCounter = 0;
   for (const r of rows) {
     if (r.skip) continue;
+    if (!r.force && lookalikes.has(lookalikeKey(r))) {
+      duplicates++;
+      continue;
+    }
     const merchantName = r.merchant?.trim() || extractMerchant(r.description);
     const merchant = await merchantRepo.upsertByName(merchantName);
     const hash = transactionHash({

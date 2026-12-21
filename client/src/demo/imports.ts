@@ -21,12 +21,14 @@ import { DEMO_MARKER_KEY } from "@shared/demo";
 import { extractMerchant } from "@engine/categorization.js";
 import { aliasKey, canonicalMerchantName } from "@engine/merchantCore.js";
 import {
-  ImportFormatError, PDF_DETECTED_COLUMNS, PDF_UNREADABLE, buildPreview, commitIsTransfer, parseCsvStatement,
-  parsePdfStatement, previewRows, rowHash, textFromPdfItems, type RuleWithCategory,
+  ImportFormatError, PDF_DETECTED_COLUMNS, PDF_UNREADABLE, buildPreview, commitIsTransfer, dateSpan, lookalikeIndex,
+  lookalikeKey, parseCsvStatement, parsePdfStatement, previewRows, rowHash, textFromPdfItems, validRows,
+  type RuleWithCategory,
 } from "@engine/importCore.js";
+import type { DuplicateLocation } from "@shared/types";
 import { DemoHttpError, route } from "./router.js";
 import { db, insert, type Row } from "./store.js";
-import { categoryDTO } from "./data.js";
+import { categoryDTO, ymd } from "./data.js";
 
 const MAX_BYTES = 25 * 1024 * 1024; // same limit as the server's multer config
 
@@ -69,6 +71,33 @@ function rulesWithCategory(): RuleWithCategory[] {
 }
 
 const existingHashes = (): Set<string> => new Set(db().transaction.map((t) => String(t.hash)));
+
+/**
+ * Stored transactions in the rows' date window, keyed account-agnostically
+ * (the engine's `lookalikeKey`), so a statement already imported under
+ * another account — or none — is flagged. Same as the server's
+ * `storedLookalikes`: dates compared as UTC calendar days.
+ */
+function storedLookalikes(rows: { date: string }[]): Map<string, DuplicateLocation> {
+  const span = dateSpan(rows);
+  if (!span) return new Map();
+  const store = db();
+  const names = new Map(store.account.map((a) => [a.id, String(a.name)]));
+  const stored = [];
+  for (const t of store.transaction) {
+    const date = ymd(t.date);
+    if (date < span.from || date > span.to) continue;
+    const accountId = (t.accountId as number | null) ?? null;
+    stored.push({
+      date,
+      amount: Number(t.amount),
+      description: String(t.description),
+      accountId,
+      accountName: accountId != null ? names.get(accountId) ?? null : null,
+    });
+  }
+  return lookalikeIndex(stored);
+}
 
 /**
  * Same behaviour as `merchantRepo.upsertByName`: a remembered alias wins
@@ -177,7 +206,7 @@ route("POST /api/imports/preview", async ({ body }) => {
   if (lower.endsWith(".csv") || file.type === "text/csv") {
     const content = new TextDecoder("utf-8").decode(new Uint8Array(await file.arrayBuffer()));
     const { cols, raw } = asHttp(() => parseCsvStatement(content));
-    return buildPreview("csv", file.name, cols, previewRows(raw, rules, existing, accountId));
+    return buildPreview("csv", file.name, cols, previewRows(raw, rules, existing, accountId, storedLookalikes(validRows(raw))));
   }
   if (lower.endsWith(".pdf") || file.type === "application/pdf") {
     let text: string;
@@ -187,7 +216,9 @@ route("POST /api/imports/preview", async ({ body }) => {
       throw new DemoHttpError(400, PDF_UNREADABLE);
     }
     const raw = asHttp(() => parsePdfStatement(text));
-    return buildPreview("pdf", file.name, PDF_DETECTED_COLUMNS, previewRows(raw, rules, existing, accountId));
+    return buildPreview(
+      "pdf", file.name, PDF_DETECTED_COLUMNS, previewRows(raw, rules, existing, accountId, storedLookalikes(validRows(raw))),
+    );
   }
   throw new DemoHttpError(400, `Unsupported file type: ${file.name}. Upload a .csv or .pdf statement.`);
 });
@@ -217,6 +248,9 @@ route("POST /api/imports/commit", ({ body }) => {
     }
   }
   const accountId = b.accountId ?? null;
+  // Look-alikes stored before this import, under any account: the preview
+  // flagged them, and only "Import anyway" lets one through.
+  const lookalikes = storedLookalikes(rows.filter((r) => !r.skip));
   const store = db();
   const unknown = store.category.find((c) => c.name === "Unknown");
   const transferCatIds = new Set(store.category.filter((c) => c.type === "transfer").map((c) => c.id));
@@ -236,6 +270,10 @@ route("POST /api/imports/commit", ({ body }) => {
   let forced = 0;
   for (const r of rows) {
     if (r.skip) continue;
+    if (!r.force && lookalikes.has(lookalikeKey(r))) {
+      duplicates++;
+      continue;
+    }
     const merchantName = r.merchant?.trim() || extractMerchant(r.description);
     const merchant = upsertMerchant(merchantName);
     let hash = rowHash(r, accountId, merchantName);

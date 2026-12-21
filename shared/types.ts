@@ -140,8 +140,19 @@ export interface ParsedRow {
   /** Money sent to a person (Zelle, Venmo…). Counted as spending; worth a look. */
   personPayment: boolean;
   duplicate: boolean;
+  /** Set when the row is a duplicate because the same date, amount and
+   *  description is already stored under a different account (or none):
+   *  where it is. Null for an exact duplicate and for a new row. */
+  alreadyIn: DuplicateLocation | null;
   valid: boolean;
   problems: string[];
+}
+
+/** Where a look-alike of an imported row is already stored. */
+export interface DuplicateLocation {
+  accountId: number | null;
+  /** Null when the stored row has no account. */
+  accountName: string | null;
 }
 
 export interface ImportPreview {

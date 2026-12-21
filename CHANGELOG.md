@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+**Importing the same statement twice no longer doubles your totals**
+
+Ikid used to check for duplicates only within the account you picked. If you
+imported a statement into "Chase checking" and later imported it again with
+"Not sure — skip for now", every transaction was added a second time. Now the
+review flags any row whose date, amount and description are already in Ikid,
+whatever the account. It says where: "Already in Ikid (in Chase checking)" or
+"(no account)". These rows are left out unless you tick **Import anyway**.
+
+The import dialog also starts on a sensible account. If you have one account,
+it's chosen for you. If you have several, it picks the one you last imported
+into. "Not sure — skip for now" is still there, but Ikid never picks it for you
+once you have an account. If you type a name for a new account and choose the
+file without pressing **Add account**, Ikid now creates that account and uses
+it, and the review says "Added Chase checking."
+
 **Settings that make sense in a browser**
 
 In the browser, Settings now starts with **Backup & restore**: when you last

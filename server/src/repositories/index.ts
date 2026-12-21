@@ -73,6 +73,12 @@ export const transactionRepo = {
     prisma.transaction.findUnique({ where: { id }, include: TRANSACTION_INCLUDE }),
   findByHashes: (hashes: string[]) =>
     prisma.transaction.findMany({ where: { hash: { in: hashes } }, select: { hash: true } }),
+  /** What look-alike duplicate detection needs, for dates in [from, before) (uses the date index). */
+  lookalikesBetween: (from: Date, before: Date) =>
+    prisma.transaction.findMany({
+      where: { date: { gte: from, lt: before } },
+      select: { date: true, amount: true, description: true, accountId: true, account: { select: { name: true } } },
+    }),
   create: (data: Prisma.TransactionCreateInput) =>
     prisma.transaction.create({ data, include: TRANSACTION_INCLUDE }),
   update: (id: number, data: Prisma.TransactionUpdateInput) =>

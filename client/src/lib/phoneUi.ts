@@ -38,6 +38,8 @@ export function confirmInitialFocus(danger: boolean): "cancel" | "confirm" {
 export interface ReviewRowLike {
   valid: boolean;
   duplicate: boolean;
+  /** For a look-alike stored under another account (or none): where it is. */
+  alreadyIn?: { accountId: number | null; accountName: string | null } | null;
   force?: boolean;
   problems: string[];
 }
@@ -56,7 +58,15 @@ export function reviewRowStatus(row: ReviewRowLike): ReviewRowStatus {
   if (!row.valid) {
     return { kind: "invalid", label: "Couldn't read this row", detail: row.problems.join("; ") };
   }
-  if (row.duplicate) return { kind: "duplicate", label: "Already in Ikid" };
+  if (row.duplicate) {
+    // Say where, when it's somewhere other than the account being imported
+    // into: that's what tells you it's the same statement again.
+    if (row.alreadyIn) {
+      const where = row.alreadyIn.accountName ? `in ${row.alreadyIn.accountName}` : "no account";
+      return { kind: "duplicate", label: `Already in Ikid (${where})` };
+    }
+    return { kind: "duplicate", label: "Already in Ikid" };
+  }
   return null;
 }
 

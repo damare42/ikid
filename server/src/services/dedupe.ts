@@ -20,9 +20,11 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
  */
 export const HASH_VERSION = "2";
 
-function norm(s: string | null | undefined): string {
+/** Upper-case, single-spaced, trimmed: how descriptions and merchants are compared. */
+export function normalizeText(s: string | null | undefined): string {
   return (s ?? "").toUpperCase().replace(/\s+/g, " ").trim();
 }
+const norm = normalizeText;
 
 export function transactionHash(input: {
   date: string; // YYYY-MM-DD
