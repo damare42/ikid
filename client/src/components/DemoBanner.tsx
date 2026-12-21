@@ -27,7 +27,8 @@ import type {
   BrowserOtherTabNotice, BrowserReadOnlyState, BrowserStorageStatus, DemoLoadResultDTO, DemoStatusDTO,
 } from "@shared/demo";
 import { api } from "../lib/api";
-import { DATA_CHANGED_EVENT, downloadBrowserBackup } from "../lib/browserBackup";
+import { DATA_CHANGED_EVENT, saveBackupFile } from "../lib/browserBackup";
+import { backupNudge, nudgeFingerprint } from "../lib/backupNudge";
 import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM } from "../lib/sampleDataCopy";
 import { useFetch } from "../hooks/useFetch";
 import { Card, ConfirmDialog, ErrorNote, Spinner } from "./ui";
@@ -237,29 +238,51 @@ function OtherTabNotice({ notice }: { notice: BrowserOtherTabNotice }) {
   );
 }
 
-/** How long the browser version goes before nudging for a fresh backup. */
-const BACKUP_NUDGE_DAYS = 30;
+/** "Not now" on the backup reminder: hidden while the reminder stays the same. */
+const NUDGE_DISMISSED_KEY = "ikid:backupNudgeDismissed";
+
+function readDismissed(): string | null {
+  try {
+    return window.sessionStorage.getItem(NUDGE_DISMISSED_KEY);
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Browser version, own data: nudge for a backup when there's something to
- * lose and none was made recently. Browser storage is one "clear site data"
- * away from gone, and the person is unlikely to know that unless told.
- * Quiet otherwise — no strip on every screen for someone who just backed up.
+ * Browser version, own data: remind about a backup file when there's
+ * something new to lose — never backed up, transactions added since, or a
+ * week-old backup with changes since (rules in lib/backupNudge.ts). Browser
+ * storage is one "clear site data" away from gone, and the person is
+ * unlikely to know that unless told. Quiet when nothing has changed, however
+ * long ago the backup was.
  */
 function BackupReminder({ status }: { status: DemoStatusDTO }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [dismissed, setDismissed] = useState<string | null>(readDismissed);
   const storage = status.browserStorage;
-  if (!storage?.enabled || status.counts.transactions === 0) return null;
-  const last = storage.lastExportAt ? new Date(storage.lastExportAt) : null;
-  const stale = !last || Date.now() - last.getTime() > BACKUP_NUDGE_DAYS * 86_400_000;
-  if (!stale) return null;
+  if (!storage?.enabled || storage.firstRun) return null;
+  const input = { transactions: status.counts.transactions, storage };
+  const nudge = backupNudge(input, new Date());
+  if (!nudge) return null;
+  const fingerprint = nudgeFingerprint(input, nudge);
+  if (dismissed === fingerprint) return null;
 
-  async function download() {
+  function notNow() {
+    try {
+      window.sessionStorage.setItem(NUDGE_DISMISSED_KEY, fingerprint);
+    } catch {
+      /* hidden for this page view only */
+    }
+    setDismissed(fingerprint);
+  }
+
+  async function save() {
     setBusy(true);
     setError(null);
     try {
-      await downloadBrowserBackup(); // announces the change; the banner refetches
+      await saveBackupFile(); // announces the change; the banner refetches
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -268,17 +291,14 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
   }
 
   return (
-    <div className="no-print border-l-2 border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
-      <div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
-        <span className="min-w-0 flex-1 text-slate-700 dark:text-slate-300">
-          <b className="text-amber-800 dark:text-amber-300">Your data lives only in this browser.</b>{" "}
-          {last
-            ? `Last backup ${last.toLocaleDateString()}.`
-            : "You haven't downloaded a backup yet."}{" "}
-          Clearing site data would remove it.
-        </span>
-        <button className="btn-primary shrink-0 !py-1 text-xs" onClick={download} disabled={busy}>
-          {busy ? "Preparing…" : "Download a backup"}
+    <div className="no-print border border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
+      <div role="status" className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+        <span className="min-w-0 flex-1 text-slate-700 dark:text-slate-300">{nudge.text}</span>
+        <button className="btn-primary shrink-0 !py-1 text-xs" onClick={save} disabled={busy}>
+          {busy ? "Preparing…" : "Save a backup file"}
+        </button>
+        <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={notNow} disabled={busy}>
+          Not now
         </button>
       </div>
       {error && <div className="mx-auto mt-2 w-full max-w-[1200px]"><ErrorNote message={error} /></div>}

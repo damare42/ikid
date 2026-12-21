@@ -130,8 +130,9 @@ each with tests that fail on the old code. Found along the way and fixed: a
 new profile in the installed app inherited the previous profile's
 investments. Small leftovers, deliberately not fixed yet:
 
-- `GET /api/settings/export` records the last-backup time with a save that
-  bypasses the two-tab check; if it collides, that timestamp can be dropped.
+- ~~`GET /api/settings/export` records the last-backup time with a save that
+  bypasses the two-tab check; if it collides, that timestamp can be dropped.~~
+  Fixed with Phase 1 item 9: the export now runs as a change.
 - Pages don't refetch on `ikid:data-changed`, so after another tab's change a
   screen can stay stale until Refresh or the next navigation.
 - The Web Lock name `ikid-write` is a fixed string, like the database and

@@ -30,7 +30,7 @@
 import { DEFAULT_CATEGORIES, DEFAULT_RULES } from "@engine/defaults.js";
 import { loadDemoInto, type DemoDb } from "@engine/demoData.js";
 import {
-  CURRENT_SCHEMA, defaultBackend, readSnapshot, requestDurableStorage,
+  CURRENT_SCHEMA, defaultBackend, readSnapshot,
   type PersistBackend, type Snapshot, type SnapshotSchema,
 } from "./persist.js";
 
@@ -327,6 +327,8 @@ export interface PersistStatus {
   otherTab: OtherTabNotice | null;
   /** Nothing stored and no choice made yet: show the welcome screen. */
   firstRun: boolean;
+  /** Transactions added since the last backup file, or all of them if there's none. */
+  newSinceBackup: number;
 }
 
 /**
@@ -335,15 +337,38 @@ export interface PersistStatus {
  */
 export const LAST_EXPORT_KEY = "browserLastExportAt";
 
-export const persistStatus = (): PersistStatus => ({
-  enabled: backend != null,
-  lastSavedAt,
-  error: saveError,
-  lastExportAt: (store.setting.find((s) => s.key === LAST_EXPORT_KEY)?.value as string) ?? null,
-  readOnly,
-  otherTab,
-  firstRun,
-});
+/**
+ * How many transactions a backup made at `lastExportAt` doesn't hold: those
+ * created after it, or every one if there has never been a backup. Derived
+ * from each row's `createdAt`, so nothing new is stored. A row with no usable
+ * `createdAt` (from an older build) counts as new only when there's no backup.
+ */
+export function countNewSinceBackup(rows: readonly Row[], lastExportAt: string | null): number {
+  if (lastExportAt == null) return rows.length;
+  const since = Date.parse(lastExportAt);
+  if (Number.isNaN(since)) return rows.length;
+  let n = 0;
+  for (const r of rows) {
+    const c = r.createdAt;
+    const t = c instanceof Date ? c.getTime() : typeof c === "string" ? Date.parse(c) : NaN;
+    if (!Number.isNaN(t) && t > since) n++;
+  }
+  return n;
+}
+
+export const persistStatus = (): PersistStatus => {
+  const lastExportAt = (store.setting.find((s) => s.key === LAST_EXPORT_KEY)?.value as string) ?? null;
+  return {
+    enabled: backend != null,
+    lastSavedAt,
+    error: saveError,
+    lastExportAt,
+    readOnly,
+    otherTab,
+    firstRun,
+    newSinceBackup: countNewSinceBackup(store.transaction, lastExportAt),
+  };
+};
 
 type WriteResult = "saved" | "conflict" | "failed" | "skipped";
 
@@ -366,13 +391,13 @@ async function writeOnce(): Promise<WriteResult> {
     // changes, so nothing is written and the caller reloads instead.
     const outcome = await backend.save(snapshot, loadedGeneration);
     if (!outcome.ok) return "conflict";
-    const first = lastSavedAt == null;
     loadedGeneration = snapshot.generation!;
     unsavedChanges -= carrying;
     lastSavedAt = snapshot.savedAt;
     saveError = null;
     channel?.postMessage({ type: "saved", from: TAB_ID, generation: snapshot.generation });
-    if (first) void requestDurableStorage();
+    // No request to keep the data here: that is asked only from "Save a
+    // backup file", a click (see lib/durableStorage.ts).
     return "saved";
   } catch (e) {
     // Quota exceeded, storage cleared mid-session, private mode… The session

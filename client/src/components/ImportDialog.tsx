@@ -12,7 +12,8 @@ import {
   inCheckFilter, initialCheckFilter, reviewRowSkipped, reviewRowStatus, withChosenCategory,
   type CheckFilter,
 } from "../lib/phoneUi";
-import { announceDataChanged } from "../lib/browserBackup";
+import { DATA_CHANGED_EVENT, announceDataChanged } from "../lib/browserBackup";
+import { KeepItSafe } from "./KeepItSafe";
 import { START_OWN_CONFIRM } from "../lib/sampleDataCopy";
 
 /** True on a touch screen, where there's nothing to drag a file from. */
@@ -59,7 +60,16 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   const [accountError, setAccountError] = useState<string | null>(null);
   const [addedAccount, setAddedAccount] = useState<string | null>(null);
   // Browser build only: is it showing the generated demo, or the visitor's own data?
-  const { data: demoStatus } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
+  const { data: demoStatus, refresh: refreshDemoStatus } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
+  // The "Keep a copy somewhere safe" step is decided once per import, from the
+  // status as it stood before that import: whether a backup existed then.
+  const [hadBackup, setHadBackup] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!IS_DEMO) return;
+    // A backup saved from the done step moves the last-backup time.
+    window.addEventListener(DATA_CHANGED_EVENT, refreshDemoStatus);
+    return () => window.removeEventListener(DATA_CHANGED_EVENT, refreshDemoStatus);
+  }, [refreshDemoStatus]);
   const [startingOwn, setStartingOwn] = useState(false);
   const [confirmingOwn, setConfirmingOwn] = useState(false);
   const [parsingPdf, setParsingPdf] = useState(false);
@@ -170,8 +180,11 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
       });
       const uncategorised = rows.filter((r) => !reviewRowSkipped(r) && r.suggestedCategoryId == null).length;
       setResult({ ...res, uncategorised: Math.min(uncategorised, res.created) });
+      setHadBackup(demoStatus?.browserStorage ? demoStatus.browserStorage.lastExportAt != null : null);
       setStage("done");
       onImported();
+      // Also refreshes the status here: the keep-it-safe step needs the new
+      // count of transactions since the last backup.
       announceDataChanged();
     } catch (e: any) {
       setError(e.message);
@@ -553,10 +566,13 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
               </Link>
             </p>
           )}
+          {IS_DEMO && hadBackup != null && result.created > 0 && demoStatus?.browserStorage && (
+            <KeepItSafe hadBackup={hadBackup} storage={demoStatus.browserStorage} />
+          )}
           <div className="flex flex-wrap justify-center gap-2">
             <button
               className="btn-ghost"
-              onClick={() => { setResult(null); setPreview(null); setRows([]); filterChosen.current = false; setFilter("all"); setStage("pick"); }}
+              onClick={() => { setResult(null); setHadBackup(null); setPreview(null); setRows([]); filterChosen.current = false; setFilter("all"); setStage("pick"); }}
             >
               Add another statement
             </button>

@@ -357,16 +357,8 @@ export function defaultBackend(): PersistBackend | null {
 }
 
 /**
- * Ask the browser not to evict this site's storage under disk pressure.
- * Best-effort: browsers may decline silently, and it's only asked once a
- * visitor has actually saved something.
+ * Asking the browser to keep the data lives in lib/durableStorage.ts, so the
+ * UI can call it from a click without loading this module. It is never asked
+ * automatically: only "Save a backup file" asks (see that file for why).
  */
-export async function requestDurableStorage(): Promise<boolean> {
-  try {
-    if (typeof navigator === "undefined" || !navigator.storage?.persist) return false;
-    if (await navigator.storage.persisted()) return true;
-    return await navigator.storage.persist();
-  } catch {
-    return false;
-  }
-}
+export { requestDurableStorage, storagePersisted } from "../lib/durableStorage.js";

@@ -11,6 +11,7 @@ import { DEMO_GENERATED_AT_KEY, DEMO_SEED } from "@shared/demo";
 import { isDemoData } from "./imports.js";
 import { db, persistStatus, readOnlyState, reset, startEmpty } from "./store.js";
 import { allTxns } from "./data.js";
+import { storagePersisted } from "./persist.js";
 
 const CANNOT = (what: string, why: string) => () => {
   throw new DemoHttpError(400, `${what} isn't available in the demo — ${why} Install ikid and it works normally.`);
@@ -75,7 +76,7 @@ const holdsOwnData = (): boolean => {
     (d.transaction.length + d.account.length + d.budget.length + d.goal.length + d.asset.length + d.import.length) > 0;
 };
 
-route("GET /api/demo/status", () => {
+route("GET /api/demo/status", async () => {
   const demo = isDemoData();
   const ownData = holdsOwnData();
   const locked = readOnlyState();
@@ -100,7 +101,8 @@ route("GET /api/demo/status", () => {
       transactions: allTxns().length, accounts: d.account.length, assets: d.asset.length,
       goals: d.goal.length, budgets: d.budget.length, imports: d.import.length,
     },
-    browserStorage: persistStatus(),
+    // Only reads the browser's answer; asking is left to a click.
+    browserStorage: { ...persistStatus(), persisted: await storagePersisted() },
   };
 });
 

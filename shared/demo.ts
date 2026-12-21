@@ -96,6 +96,17 @@ export interface BrowserStorageStatus {
    * the app shows the welcome screen. Never true while `readOnly` is set.
    */
   firstRun?: boolean;
+  /**
+   * Transactions added since the last backup file (`createdAt` after
+   * `lastExportAt`), or all of them if there has never been one. Drives the
+   * backup reminder.
+   */
+  newSinceBackup?: number;
+  /**
+   * The browser's last answer to "will you keep this site's data?"
+   * (`navigator.storage.persisted()`), or null where it can't say.
+   */
+  persisted?: boolean | null;
 }
 
 export interface BrowserOtherTabNotice {

@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+**"Keep a copy somewhere safe" after your first import**
+
+In the browser, your data lives only in this browser on this device. Right
+after your first import, Ikid now says so and offers **Save a backup file**.
+Later imports say how many transactions you've added since your last backup.
+The reminder strip now appears only when there's something new to lose: you've
+never saved a backup file, you've imported transactions since, or your last
+backup is a week old and you've made changes since. If nothing has changed, it
+stays away, however long ago the backup was. It shows straight after an import,
+with no reload needed, and **Not now** hides it until something changes.
+
+Ikid no longer asks the browser to keep its data on its own after the first
+save. Firefox showed a permission prompt for that, and with no context it
+looked suspicious. It's now asked only when you click Save a backup file. Saving
+a backup in one tab while another tab has made changes now picks those changes
+up first. The backup file then includes them, and the backup time is never
+dropped without a word.
+
 **"IRS" no longer matches First National Bank**
 
 A rule keyword that ends in a space means a whole word — "IRS " for tax

@@ -20,7 +20,7 @@ import { mayHoldLegacyHashes, restoreHasher } from "@engine/hashRecovery.js";
 import { aliasKey } from "@engine/merchantCore.js";
 import { DemoHttpError, route } from "./router.js";
 import {
-  LAST_EXPORT_KEY, db, endFirstRun, insert, refuseIfReadOnly, saveReplacementNow, scheduleSave, type DemoStore, type Row,
+  LAST_EXPORT_KEY, db, endFirstRun, insert, refuseIfReadOnly, saveReplacementNow, type DemoStore, type Row,
 } from "./store.js";
 import { asDate } from "./data.js";
 import { isDemoData } from "./imports.js";
@@ -148,10 +148,12 @@ route("GET /api/settings/export.json", () => {
     appVersion: "browser",
   });
   // A GET doesn't normally save; this one records that a backup now exists.
+  // So it runs as a change (`saves: true`): it first picks up another tab's
+  // newer save — the file then holds that tab's data too — and its own save
+  // is checked like any other, instead of being dropped without a word.
   setSetting(LAST_EXPORT_KEY, doc.exportedAt);
-  scheduleSave();
   return doc;
-});
+}, { saves: true });
 
 // ---------------------------------------------------------------------------
 // Restore — importExport, against the in-memory tables

@@ -80,6 +80,8 @@ route("POST /api/transactions", ({ body }) => {
     merchantId: b.merchantId ?? null,
     accountId: b.accountId ?? null,
     importId: null,
+    // Counts toward "new since your last backup".
+    createdAt: new Date(),
   });
   return txnDTO(created);
 });
