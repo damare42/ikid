@@ -81,11 +81,6 @@ export default defineConfig(({ mode }) => {
         "@engine": path.resolve(__dirname, "../server/src/services"),
         // The in-browser API, or a stub that throws if anything reaches for it.
         "@demo": path.resolve(__dirname, isDemo ? "src/demo/index.ts" : "src/demo/disabled.ts"),
-        // Demo build only: services/dedupe.ts hashes with node:crypto, which a
-        // browser doesn't have. The shim explains what it is and isn't.
-        ...(isDemo
-          ? { "node:crypto": path.resolve(__dirname, "src/demo/node-crypto-shim.ts") }
-          : {}),
       },
     },
     server: {

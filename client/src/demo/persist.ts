@@ -34,12 +34,14 @@
  * it, so export is the backup.
  */
 
+import { rehashTransactions } from "./rehash.js";
+
 /**
  * Bump when the stored shape changes, and add the step from the old version to
  * `MIGRATIONS` in the same change — a version with no path forward is
  * treated as unreadable, which keeps the data safe but locks the person out.
  */
-export const SNAPSHOT_VERSION = 1;
+export const SNAPSHOT_VERSION = 2;
 
 export interface Snapshot<S = unknown> {
   version: number;
@@ -63,9 +65,14 @@ export type Migration = (store: Record<string, unknown>) => Record<string, unkno
 
 /**
  * Keyed by the version a step starts from: `MIGRATIONS[1]` turns a version-1
- * store into a version-2 one. Empty while the shape has never changed.
+ * store into a version-2 one.
+ *
+ *  1 → 2  transaction hashes become real SHA-256, the same as the server's
+ *         (see rehash.ts).
  */
-export const MIGRATIONS: Readonly<Record<number, Migration>> = {};
+export const MIGRATIONS: Readonly<Record<number, Migration>> = {
+  1: rehashTransactions,
+};
 
 export interface SnapshotSchema {
   version: number;

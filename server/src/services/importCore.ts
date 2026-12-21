@@ -7,8 +7,9 @@
  * What stays in importService is only what needs the database: loading the
  * rules and looking up which hashes already exist.
  *
- * No Prisma, no Express, no Node-only imports beyond `node:crypto` (reached
- * through dedupe.ts, which the browser build shims).
+ * No Prisma, no Express and no Node-only imports, so it runs unchanged in the
+ * browser — including the duplicate hash (dedupe.ts), which is the same
+ * SHA-256 in both.
  */
 import Papa from "papaparse";
 import type { ImportPreview, ParsedRow } from "../../../shared/types.js";

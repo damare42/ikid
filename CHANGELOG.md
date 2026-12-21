@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**The browser version finds the same duplicates as the installed app**
+
+The browser version fingerprinted each transaction with a stand-in hash, not
+the SHA-256 the installed app uses. The same transaction got a different
+fingerprint in each place, so after moving data between them, importing a
+statement again added every row a second time.
+
+Both now run the same SHA-256 code (`@noble/hashes`, which works offline in
+the browser and on the server). Data already saved in a browser is updated
+when the page next opens. Each fingerprint is rebuilt from the merchant name
+used at import time, even if the merchant has since been renamed or merged.
+Rows you chose to "import anyway" stay marked that way, and no two
+transactions end up with the same fingerprint.
+
 **The browser version never saves over data it can't read**
 
 Data saved in the browser was treated as "nothing here" whenever it came from

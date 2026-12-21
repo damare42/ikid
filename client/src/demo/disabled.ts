@@ -1,8 +1,8 @@
 /**
  * What `@demo` resolves to in a normal build.
  *
- * The demo's in-browser API pulls in the data generator, the pure engines and
- * a node:crypto shim — none of which belong in the app people actually install.
+ * The demo's in-browser API pulls in the data generator and the pure engines —
+ * none of which belong in the app people actually install.
  * Relying on dead-code elimination to drop them turned out to be wishful:
  * Vite left the dynamic import reachable and the normal build failed trying to
  * bundle node:crypto. So exclusion is done by resolution instead, which either

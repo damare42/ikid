@@ -182,9 +182,11 @@ to bundle `node:crypto`. Resolution either works or fails loudly at build time.
 
 Normal build: 687 modules. Demo build: 709.
 
-`node:crypto` is aliased, demo-only, to a shim in `src/demo/node-crypto-shim.ts`
-that is deliberately **not** SHA-256 and says so — it gives generated rows
-distinct keys, and nothing security-relevant depends on it.
+Nothing the browser build imports needs `node:crypto`. The duplicate hash
+(`services/dedupe.ts`) is SHA-256 from `@noble/hashes`, which is plain
+JavaScript, so the browser and the server compute the same hash. Before this,
+a stand-in hash that was not SHA-256 was aliased in for the demo. Snapshot
+migration 1 → 2 (`src/demo/rehash.ts`) recomputes the hashes it stored.
 
 ## Tests
 
