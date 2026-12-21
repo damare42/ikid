@@ -9,6 +9,7 @@
  * Pure, so the rules are tested without a browser (server/src/tests).
  */
 import type { BrowserStorageStatus } from "@shared/demo";
+import { STORAGE } from "./build";
 
 /** A backup at least this old, with changes since, earns a reminder. */
 export const BACKUP_STALE_DAYS = 7;
@@ -75,7 +76,7 @@ export function backupReadyLine(filename: string): string {
 }
 
 /** sessionStorage key for "Not now" on the backup reminder. */
-export const NUDGE_DISMISSED_KEY = "ikid:backupNudgeDismissed";
+export const NUDGE_DISMISSED_KEY = STORAGE.key("backupNudgeDismissed");
 /**
  * Stored by "Not now" in the import's keep-it-safe step, which can't know the
  * reminder strip's fingerprint: the strip adopts whatever it would show next

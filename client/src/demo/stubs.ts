@@ -11,6 +11,8 @@ import { DEMO_GENERATED_AT_KEY, DEMO_SEED } from "@shared/demo";
 import { isDemoData } from "./imports.js";
 import { db, persistStatus, readOnlyState, reset, startEmpty } from "./store.js";
 import { allTxns } from "./data.js";
+import { IS_HOSTED_DEMO } from "../lib/build.js";
+import { DEMO_KEEPS_NOTHING } from "../lib/sampleDataCopy.js";
 import { storagePersisted } from "./persist.js";
 
 const CANNOT = (what: string, why: string) => () => {
@@ -131,6 +133,8 @@ route("POST /api/demo/load", async () => {
 
 /** "Start with my own data": wipe the demo, keep the default categories and rules. */
 route("POST /api/demo/start-own", async () => {
+  // The demo keeps nothing; real data belongs in the app, which does.
+  if (IS_HOSTED_DEMO) throw new DemoHttpError(400, DEMO_KEEPS_NOTHING);
   if (holdsOwnData()) throw new DemoHttpError(400, "This browser already holds your own data.");
   await startEmpty();
   return { ok: true };

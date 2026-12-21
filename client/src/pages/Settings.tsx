@@ -1,6 +1,8 @@
 import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
 import type { CategoryDTO, RuleDTO, SettingsDTO, ImportDTO, AccountDTO, MerchantDTO } from "@shared/types";
 import { api, IS_DEMO } from "../lib/api";
+import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
+import { USE_APP_LABEL } from "../lib/sampleDataCopy";
 import { announceDataChanged, saveBackupFile } from "../lib/browserBackup";
 import { backupReadyLine } from "../lib/backupNudge";
 import { requestDurableStorage } from "../lib/durableStorage";
@@ -249,7 +251,26 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
     <div className="max-w-4xl space-y-4">
       <h1 className="font-heading text-2xl font-extrabold tracking-tight">Settings</h1>
 
-      {IS_DEMO ? (
+      {IS_HOSTED_DEMO ? (
+        // The hosted demo: sample data, kept nowhere. No backup or restore —
+        // there's nothing to back up, and restoring would put someone's real
+        // data into a page that forgets it. The app is where that goes.
+        <>
+          <Card title="Your own data">
+            <div className="space-y-3 text-sm text-slate-700 dark:text-slate-300">
+              <p>
+                This is the demo. It shows made-up sample data and forgets every change when you reload.
+              </p>
+              <p>
+                To use Ikid with your own statements, open Ikid itself, on this same site. It keeps your data
+                in your browser on your device, and you can install it like an app. Nothing is uploaded.
+              </p>
+              <a className="btn-primary inline-block" href={APP_PATH}>{USE_APP_LABEL}</a>
+            </div>
+          </Card>
+          {everyday}
+        </>
+      ) : IS_DEMO ? (
         // Browser build: what someone keeping their money in a browser needs
         // first — how to keep a copy, and where the data actually is. No
         // profile, password or database file: none of those exist here, and

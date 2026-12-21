@@ -136,6 +136,8 @@ Conventions: **negative amount = money out**; transactions marked `isTransfer` (
 | `npm run build` | typecheck + production build of both packages |
 | `npm run lint` / `npm run format` | ESLint / Prettier |
 | `npm run build:demo` | build the browser-only demo into `site/demo/` (see [docs/DEMO.md](docs/DEMO.md)) |
+| `npm run build:app` | build Ikid in a browser (keeps data, installable) into `site/app/` |
+| `npm run build:site` | both of the above, as the Pages workflow does |
 | `node scripts/verify-site-urls.mjs` | check the site's URLs against `site.config.json` (see [docs/CUSTOM-DOMAIN.md](docs/CUSTOM-DOMAIN.md)) |
 | `npm run db:reset --prefix server` | wipe and reseed the database |
 

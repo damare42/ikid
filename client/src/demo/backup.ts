@@ -24,6 +24,8 @@ import {
 } from "./store.js";
 import { asDate } from "./data.js";
 import { isDemoData } from "./imports.js";
+import { IS_HOSTED_DEMO } from "../lib/build.js";
+import { DEMO_KEEPS_NOTHING } from "../lib/sampleDataCopy.js";
 
 export { LAST_EXPORT_KEY };
 
@@ -364,6 +366,9 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
 
 route("POST /api/settings/import.json", async ({ body, query }) => {
   const mode: Mode = query.get("mode") === "replace" ? "replace" : "merge";
+  // Restoring puts someone's real data in; the demo keeps nothing and never
+  // holds it. Refused here as well as never being offered.
+  if (IS_HOSTED_DEMO) throw new DemoHttpError(400, DEMO_KEEPS_NOTHING);
   // Merging a real backup into the generated demo would mix invented and real
   // transactions — the one thing the browser version never does.
   if (mode === "merge" && isDemoData()) {

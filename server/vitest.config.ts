@@ -18,5 +18,7 @@ export default defineConfig({
   },
   test: {
     include: ["src/tests/**/*.test.ts"],
+    // Runs the in-browser API as the browser app (see the file).
+    setupFiles: ["src/tests/setup.ts"],
   },
 });

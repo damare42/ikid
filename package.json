@@ -17,6 +17,8 @@
     "build": "npm run generate --workspace server && npm run build --workspace server && npm run build --workspace client",
     "start": "npm run db:setup && npm run start --workspace server",
     "build:demo": "npm run build:demo --workspace client && node scripts/verify-demo-build.mjs",
+    "build:app": "npm run build:app --workspace client && node scripts/verify-app-build.mjs",
+    "build:site": "npm run build:demo && npm run build:app",
     "test": "npm test --workspace server",
     "lint": "eslint server/src client/src --ext .ts,.tsx --max-warnings 0",
     "format": "prettier --write \"{server,client,shared}/**/*.{ts,tsx,css,json}\"",

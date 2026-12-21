@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { HashRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, IS_DEMO } from "./lib/api";
+import { IS_HOSTED_DEMO, STORAGE } from "./lib/build";
 import { takeFlash } from "./lib/flash";
 import { setCurrency } from "./lib/format";
 import { pageEvent, track } from "./lib/track";
@@ -74,7 +75,9 @@ const NAV_GROUPS = [
 type NavEntry = { to: string; label: string; icon: string };
 
 /** Under the navigation. The browser build has no SQLite: say what's true there. */
-const FOOTER_LINE = IS_DEMO ? "Saved in this browser · nothing uploaded" : "100% local · SQLite · no cloud";
+const FOOTER_LINE = IS_HOSTED_DEMO
+  ? "Sample data · nothing kept · nothing uploaded"
+  : IS_DEMO ? "Saved in this browser · nothing uploaded" : "100% local · SQLite · no cloud";
 
 /**
  * One navigation link, shared by the desktop rail and the mobile drawer.
@@ -317,7 +320,7 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
       {open && (
         <div ref={menuRef} className="absolute right-0 top-11 z-30 w-[212px] border border-slate-200 bg-white py-1 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
           <div className="flex items-center justify-between px-3 py-2">
-            <span className="truncate text-sm font-semibold">{IS_DEMO ? "Stored on this device" : who}</span>
+            <span className="truncate text-sm font-semibold">{IS_HOSTED_DEMO ? "Demo · nothing kept" : IS_DEMO ? "Stored on this device" : who}</span>
             {auth?.isAdmin && (
               <span className="rounded-chrome bg-brand-100 px-1.5 py-0.5 text-[12px] font-semibold text-brand-800 dark:bg-brand-900/40 dark:text-brand-200">admin</span>
             )}
@@ -361,20 +364,20 @@ function applyTheme(theme: string) {
 function Shell({ auth }: { auth: AuthStatus | null }) {
   const [importOpen, setImportOpen] = useState(false);
   const [importAccount, setImportAccount] = useState<number | null>(null);
-  const [theme, setTheme] = useState<string>(localStorage.getItem("ikid-theme") ?? "system");
+  const [theme, setTheme] = useState<string>(localStorage.getItem(STORAGE.key("theme")) ?? "system");
   const [refreshKey, setRefreshKey] = useState(0);
   const [search, setSearch] = useState("");
   const navigate = useNavigate();
   const location = useLocation();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
-    try { return JSON.parse(localStorage.getItem("ikid-nav-groups") ?? "") ?? {}; }
+    try { return JSON.parse(localStorage.getItem(STORAGE.key("nav-groups")) ?? "") ?? {}; }
     catch { return {}; }
   });
   const isGroupOpen = (k: string) => openGroups[k] !== false; // default open
   function toggleGroup(k: string) {
     setOpenGroups((prev) => {
       const next = { ...prev, [k]: prev[k] === false ? true : false };
-      localStorage.setItem("ikid-nav-groups", JSON.stringify(next));
+      localStorage.setItem(STORAGE.key("nav-groups"), JSON.stringify(next));
       return next;
     });
   }
@@ -383,11 +386,11 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
   // wide tables (Transactions, Reconcile) and on a 13" laptop generally.
   // Remembered, because a person who wants the room wants it every time.
   const [railCollapsed, setRailCollapsed] = useState(
-    () => localStorage.getItem("ikid-nav-collapsed") === "1",
+    () => localStorage.getItem(STORAGE.key("nav-collapsed")) === "1",
   );
   function toggleRail() {
     setRailCollapsed((prev) => {
-      localStorage.setItem("ikid-nav-collapsed", prev ? "0" : "1");
+      localStorage.setItem(STORAGE.key("nav-collapsed"), prev ? "0" : "1");
       return !prev;
     });
   }
@@ -420,7 +423,7 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
 
   useEffect(() => {
     applyTheme(theme);
-    localStorage.setItem("ikid-theme", theme);
+    localStorage.setItem(STORAGE.key("theme"), theme);
   }, [theme]);
 
   useEffect(() => {

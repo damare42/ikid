@@ -6,7 +6,10 @@
  * outlive that reload, so it waits in this tab's sessionStorage until the
  * app shell takes it and shows it once.
  */
-const KEY = "ikid-flash";
+import { STORAGE } from "./build";
+
+/** Per build: the app and the demo share an origin (see lib/build.ts). */
+const KEY = STORAGE.key("flash");
 
 export function setFlash(message: string): void {
   try {

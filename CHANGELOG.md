@@ -2,6 +2,28 @@
 
 ## Unreleased
 
+**Ikid in a browser gets its own address; the demo forgets again**
+
+The site now builds two things from the same client: the app at `app/`, and
+the demo at `demo/`. The landing page's **Use Ikid** goes to the app, **Try
+the demo** to the demo.
+
+- **The app** starts on the welcome screen, keeps your data in this
+  browser, and can be installed (its manifest covers `app/` only).
+- **The demo** is sample data again, held in memory: reload and it starts
+  over, and it can't be installed. It no longer offers "Start with my own
+  data" or a restore, because a demo that keeps real money is a second,
+  unmarked copy of the app. Where it used to, it says **Use Ikid with your
+  own data →** and links to the app.
+- The two share one origin, so every bit of browser storage is now named per
+  build: the database, the cross-tab channel, the save lock, the service
+  worker's cache and the small settings kept in local storage. Before this,
+  each one's service worker deleted the other's cached files.
+
+If you kept your own data in the demo before this change, it is still in
+this browser but the demo no longer reads it. A way to move it to the app is
+next on the list.
+
 **The Planner uses your imported month, not $0**
 
 After a first statement the Planner said you earn and spend $0.00 a month

@@ -41,6 +41,7 @@
  * it, so export is the backup.
  */
 
+import { STORAGE } from "../lib/build.js";
 import { rehashTransactions } from "./rehash.js";
 import { resetDefaultRulePriority } from "./rulePriority.js";
 
@@ -199,7 +200,11 @@ export async function readSnapshot(
 // IndexedDB backend
 // ---------------------------------------------------------------------------
 
-const DB_NAME = "ikid";
+/**
+ * Per build (see lib/build.ts): the app and the demo share an origin, and an
+ * IndexedDB database is per origin, so the same name would be the same data.
+ */
+const DB_NAME = STORAGE.database;
 const OBJECT_STORE = "snapshots";
 const KEY = "current";
 /**
@@ -208,8 +213,8 @@ const KEY = "current";
  * cloning the whole store. A record from before generations isn't in it.
  */
 const GENERATION_INDEX = "generation";
-/** Web Lock held around every save, across all tabs of this site. */
-const WRITE_LOCK = "ikid-write";
+/** Web Lock held around every save, across all tabs of this build. */
+const WRITE_LOCK = STORAGE.writeLock;
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

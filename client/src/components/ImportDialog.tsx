@@ -16,7 +16,8 @@ import { DATA_CHANGED_EVENT, announceDataChanged } from "../lib/browserBackup";
 import { setImportDialogOpen } from "../lib/appEvents";
 import { KeepItSafe, keepItSafeOffers } from "./KeepItSafe";
 import { defaultImportAccount, importAccountStep, type AccountChoice } from "../lib/importAccount";
-import { START_OWN_CONFIRM } from "../lib/sampleDataCopy";
+import { START_OWN_CONFIRM, USE_APP_LABEL } from "../lib/sampleDataCopy";
+import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
 
 /** True on a touch screen, where there's nothing to drag a file from. */
 function useCoarsePointer(): boolean {
@@ -306,6 +307,28 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
             <button className="btn-primary" onClick={startOwn} disabled={startingOwn} data-autofocus="">
               {startingOwn ? "Clearing…" : START_OWN_CONFIRM.confirmLabel}
             </button>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
+  // The hosted demo never takes a real statement: it keeps nothing, and it
+  // isn't where anyone's data belongs. It says so and points to the app.
+  if (IS_HOSTED_DEMO && demoStatus?.isDemo) {
+    return (
+      <Modal title="Import statement" onClose={onClose}>
+        <div className="space-y-3 text-sm">
+          <p className="text-slate-700 dark:text-slate-300">
+            <b>This is the demo, with made-up sample data.</b> It forgets everything when you reload, so it
+            doesn't take your statements.
+          </p>
+          <p className="text-slate-700 dark:text-slate-300">
+            Ikid itself is free and on this same site. It reads your statement inside your browser and keeps
+            it on your device only. Nothing is uploaded.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
+            <button className="btn-ghost" onClick={onClose}>Keep exploring the demo</button>
+            <a className="btn-primary" href={APP_PATH}>{USE_APP_LABEL}</a>
           </div>
         </div>
       </Modal>

@@ -13,5 +13,6 @@ reports/*.csv
 .DS_Store
 *.log
 
-# Built by `npm run build:demo` and by the Pages workflow — generated, never committed.
+# Built by `npm run build:demo` / `build:app` and by the Pages workflow — generated, never committed.
 site/demo/
+site/app/

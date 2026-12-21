@@ -71,8 +71,13 @@ export interface DemoStatusDTO {
 }
 
 export interface BrowserStorageStatus {
-  /** False where IndexedDB is unavailable — changes last until reload. */
+  /** False where IndexedDB is unavailable, and in the hosted demo — changes last until reload. */
   enabled: boolean;
+  /**
+   * The hosted demo: sample data, never kept, by design. The UI points to the
+   * app for anything of the person's own rather than warning about storage.
+   */
+  ephemeral?: boolean;
   /** ISO timestamp of the last successful save, or null if none yet. */
   lastSavedAt: string | null;
   /** Why the last save or load failed, if it did. */

@@ -30,10 +30,30 @@
  *     asking the new build for chunks the old build named, which fails in a
  *     way users experience as the app randomly breaking.
  *
- * Bumping CACHE below is what evicts everything from the previous version.
+ * Bumping SHELL_CACHE_VERSION below is what evicts everything from the
+ * previous version.
+ *
+ * Namespaced per build. The demo and the app are served from one origin
+ * (`<base>demo/` and `<base>app/`), and Cache Storage is per origin, not per
+ * worker scope — so one fixed name would be one cache, and each worker's
+ * clean-up on activate deleted the other's. The page registers this file as
+ * `sw.js?ns=<namespace>` (lib/installable.ts, with the namespace from
+ * lib/build.ts), and the cache is `<namespace>-shell-v<version>`, the same
+ * shape server/src/services/storageNamespace.ts gives `shellCache`. Clean-up
+ * touches only this namespace's caches.
  */
 
-const CACHE = "ikid-shell-v1";
+const SHELL_CACHE_VERSION = 1;
+const NS = (() => {
+  const ns = new URL(self.location.href).searchParams.get("ns");
+  // A name, never a path or anything odd; the installed app registers without one.
+  return ns && /^[a-z0-9-]{1,40}$/.test(ns) ? ns : "ikid";
+})();
+const CACHE_PREFIX = `${NS}-shell-v`;
+const CACHE = `${CACHE_PREFIX}${SHELL_CACHE_VERSION}`;
+// The demo's cache from before namespacing. On the hosted site only the demo
+// ever wrote it, so the demo's worker clears it.
+const LEGACY_DEMO_CACHE = "ikid-shell-v1";
 
 // Resolved against the worker's own URL, so this works unchanged whether the
 // app is served from a server root or the demo from /ikid/demo/.
@@ -51,10 +71,23 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      // Only this build's older shells. Another build's cache on the same
+      // origin is not ours to delete.
+      .then((keys) => Promise.all(
+        keys.filter((k) => (k.startsWith(CACHE_PREFIX) && k !== CACHE) || (NS === "ikid-demo" && k === LEGACY_DEMO_CACHE))
+          .map((k) => caches.delete(k)),
+      ))
       .then(() => self.clients.claim()),
   );
 });
+
+/**
+ * Look only in this build's cache. Matching on `caches` itself searches every cache
+ * on the origin, which includes the other build's.
+ */
+function fromCache(request) {
+  return caches.open(CACHE).then((c) => c.match(request));
+}
 
 /** Anything that could carry account data. Never cached, in either direction. */
 function isPrivate(url) {
@@ -79,14 +112,14 @@ self.addEventListener("fetch", (event) => {
           caches.open(CACHE).then((c) => c.put(request, copy)).catch(() => {});
           return res;
         })
-        .catch(() => caches.match(request).then((hit) => hit || caches.match("./"))),
+        .catch(() => fromCache(request).then((hit) => hit || fromCache("./"))),
     );
     return;
   }
 
   // Everything else is a hashed asset or an icon: cache first.
   event.respondWith(
-    caches.match(request).then((hit) => {
+    fromCache(request).then((hit) => {
       if (hit) return hit;
       return fetch(request).then((res) => {
         // Don't cache errors or opaque responses — an opaque response has an

@@ -20,6 +20,10 @@
  * Someone who ran the web app on localhost and later opens the desktop app hits
  * the same origin, and would otherwise inherit a worker nothing will clean up.
  */
+import { STORAGE } from "./build";
+
+/** The worker's URL, carrying this build's storage namespace. Relative to the page. */
+export const serviceWorkerUrl = (): string => `sw.js?ns=${encodeURIComponent(STORAGE.namespace)}`;
 
 const isElectron = () => / Electron\//.test(navigator.userAgent);
 
@@ -41,7 +45,11 @@ export function registerServiceWorker(): void {
     // a server root and the demo under /ikid/demo/. The scope follows the
     // worker's location, which is what keeps the demo's worker from claiming
     // the whole site it is hosted on.
-    void navigator.serviceWorker.register("sw.js").catch(() => {
+    //
+    // `ns` names this build's cache. The app and the demo share an origin,
+    // and Cache Storage is per origin, so each worker keeps to its own (see
+    // public/sw.js and lib/build.ts).
+    void navigator.serviceWorker.register(serviceWorkerUrl(), { scope: "./" }).catch(() => {
       // An unavailable worker costs the install prompt and nothing else. The
       // app works; there is nothing here worth interrupting anyone over.
     });

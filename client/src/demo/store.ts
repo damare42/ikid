@@ -19,6 +19,8 @@
  * welcome screen can ask what the person wants — sample data, their own, or
  * a backup file — and only that choice is saved (see `ASK_ON_FIRST_VISIT`).
  * Where IndexedDB is unavailable everything stays in memory until reload.
+ * The hosted demo build saves nothing at all: it opens on sample data and a
+ * reload regenerates it (see `EPHEMERAL`).
  *
  * Saved data this build can't use — written by a newer build, or unreadable —
  * is never replaced. The page opens read-only instead (see `readOnlyState`).
@@ -29,6 +31,7 @@
  */
 import { DEFAULT_CATEGORIES, DEFAULT_RULES } from "@engine/defaults.js";
 import { loadDemoInto, type DemoDb } from "@engine/demoData.js";
+import { IS_HOSTED_DEMO, STORAGE } from "../lib/build.js";
 import {
   CURRENT_SCHEMA, defaultBackend, readSnapshot,
   type PersistBackend, type Snapshot, type SnapshotSchema,
@@ -185,7 +188,16 @@ function seedCategoriesAndRules(): void {
 // Persistence
 // ---------------------------------------------------------------------------
 
-let backend: PersistBackend | null = defaultBackend();
+/**
+ * The hosted demo keeps nothing, on purpose: it holds sample data in memory
+ * and a reload starts it over. It shares an origin with the app, and a demo
+ * that kept data would be a second, unmarked place for someone to put their
+ * real finances — one that looks like the app but isn't it. The app is where
+ * data is kept; the demo points there (see lib/build.ts).
+ */
+const EPHEMERAL = IS_HOSTED_DEMO;
+
+let backend: PersistBackend | null = EPHEMERAL ? null : defaultBackend();
 let lastSavedAt: string | null = null;
 /** Why the last save failed, if it did — surfaced in the UI rather than lost. */
 let saveError: string | null = null;
@@ -209,8 +221,10 @@ let unsavedChanges = 0;
 let staleFromOtherTab = false;
 
 const SAVE_DELAY_MS = 250;
+// Named per build: the demo and the app share an origin, and a channel is per
+// origin. Nothing to announce in the demo, which never saves.
 const channel: BroadcastChannel | null =
-  typeof BroadcastChannel !== "undefined" ? new BroadcastChannel("ikid-store") : null;
+  !EPHEMERAL && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(STORAGE.channel) : null;
 const TAB_ID = Math.random().toString(36).slice(2);
 // Node (where the tests run) has BroadcastChannel too, and an open one keeps
 // the process alive. Browsers have no unref and don't need one.
@@ -243,9 +257,10 @@ let readOnly: ReadOnlyState | null = null;
  * with nothing stored opens holding only the default categories and rules,
  * saves nothing, and reports `firstRun` until the person picks sample data,
  * their own data or a backup file. When false, a first visit generates the
- * sample data and saves it straight away — what a sample-only build wants.
+ * sample data straight away (and saves it, where anything is saved) — what
+ * the hosted demo wants: it is sample data and nothing else.
  */
-const ASK_ON_FIRST_VISIT = true;
+const ASK_ON_FIRST_VISIT = !EPHEMERAL;
 let askOnFirstVisit = ASK_ON_FIRST_VISIT;
 
 /** Tests only: try the other first-visit behaviour. Takes effect on the next start. */
@@ -320,6 +335,8 @@ export function noteOtherTabSaved(): void {
 
 export interface PersistStatus {
   enabled: boolean;
+  /** The hosted demo: nothing is kept, by design rather than for want of storage. */
+  ephemeral: boolean;
   lastSavedAt: string | null;
   error: string | null;
   lastExportAt: string | null;
@@ -360,6 +377,7 @@ export const persistStatus = (): PersistStatus => {
   const lastExportAt = (store.setting.find((s) => s.key === LAST_EXPORT_KEY)?.value as string) ?? null;
   return {
     enabled: backend != null,
+    ephemeral: EPHEMERAL,
     lastSavedAt,
     error: saveError,
     lastExportAt,

@@ -32,7 +32,8 @@ import { api } from "../lib/api";
 import { DATA_CHANGED_EVENT, saveBackupFile } from "../lib/browserBackup";
 import { IMPORT_DIALOG_EVENT, isImportDialogOpen } from "../lib/appEvents";
 import { NUDGE_DISMISSED_KEY, NUDGE_DISMISSED_PENDING, backupNudge, nudgeFingerprint } from "../lib/backupNudge";
-import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM } from "../lib/sampleDataCopy";
+import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
+import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM, USE_APP_LABEL } from "../lib/sampleDataCopy";
 import { TRY_SAMPLE_CONFIRM, sampleCardKind } from "../lib/settingsCopy";
 import { useFetch } from "../hooks/useFetch";
 import { Card, ConfirmDialog, ErrorNote, Spinner } from "./ui";
@@ -149,7 +150,13 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
           <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={() => setAsking("reset")} disabled={busy}>
             {busy ? "Working…" : "↺ Start the sample over"}
           </button>
-          {data.browserStorage && (
+          {IS_HOSTED_DEMO ? (
+            // The demo keeps nothing, so it never takes anyone's own data:
+            // that's what the app is for, on the same site.
+            <a className="btn-primary shrink-0 !py-1 text-xs" href={APP_PATH}>
+              {USE_APP_LABEL}
+            </a>
+          ) : data.browserStorage && (
             <button className="btn-primary shrink-0 !py-1 text-xs" onClick={() => setAsking("startOwn")} disabled={busy}>
               Start with my own data →
             </button>
@@ -341,7 +348,8 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
 function StorageWarning({ storage, standalone = false }: {
   storage?: BrowserStorageStatus; standalone?: boolean;
 }) {
-  if (!storage || (storage.enabled && !storage.error)) return null;
+  // The demo keeps nothing on purpose, and says so in its own banner.
+  if (!storage || storage.ephemeral || (storage.enabled && !storage.error)) return null;
   const text = (
     <p role="alert" className="mx-auto mt-1 w-full max-w-[1200px] text-[13px] font-bold text-slate-700 dark:text-slate-300">
       ⚠ Changes aren't being saved in this browser
@@ -422,7 +430,9 @@ function DetailToggle({ profile, range, storage }: {
           {storage ? (
             <>
               This is sample data: made-up accounts and shops, created in this browser.{" "}
-              {storage.enabled
+              {storage.ephemeral
+                ? <>The demo keeps nothing: reload and it starts over. To use your own data, open Ikid itself.</>
+                : storage.enabled
                 ? <>Changes you make are kept only in this browser.</>
                 : <>This browser can't keep anything for this page, so changes last until you reload.</>}
             </>
@@ -450,7 +460,8 @@ export function SampleDataCard() {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  if (!data) return null;
+  // The demo is sample data and nothing else; there's no way in or out of it.
+  if (!data || IS_HOSTED_DEMO) return null;
   const kind = sampleCardKind(data);
   if (!kind) return null;
 

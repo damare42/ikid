@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { IkidLogo } from "../components/Logo";
 import { IS_DEMO } from "../lib/api";
+import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
 import { useFetch } from "../hooks/useFetch";
 
 /**
@@ -29,6 +30,15 @@ function useCta() {
   // Skipped entirely in the demo — there's nothing to ask and no server to ask.
   const { data } = useFetch<AuthCtaStatus>(IS_DEMO ? null : "/api/auth/status");
 
+  if (IS_HOSTED_DEMO) {
+    return {
+      // The demo keeps nothing, so the way to start for real is the app,
+      // beside it on the same site.
+      primary: { href: APP_PATH, label: "Use Ikid with your own data. Free, in your browser", short: "Use Ikid" },
+      secondary: { href: "#/", label: "Or keep exploring the sample data", quiet: true },
+      note: "This demo shows made-up data and forgets everything when you reload. Ikid itself keeps your data in your browser, on your device. Nothing is uploaded.",
+    };
+  }
   if (IS_DEMO) {
     return {
       // The welcome screen asks how to start; once that's answered it

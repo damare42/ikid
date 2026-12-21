@@ -17,3 +17,14 @@ export const RESET_SAMPLE_CONFIRM = {
   body: "Any changes you made to the sample data will be undone.",
   confirmLabel: "Start over",
 } as const;
+
+/**
+ * The hosted demo: sample data only, kept in memory. Every place that would
+ * otherwise offer to take someone's own data points to the app instead, with
+ * these words.
+ */
+export const USE_APP_LABEL = "Use Ikid with your own data →";
+
+/** Why the demo won't take a statement or a backup file. */
+export const DEMO_KEEPS_NOTHING =
+  "The demo only shows sample data, and forgets everything when you reload. Open Ikid itself to use your own data.";
