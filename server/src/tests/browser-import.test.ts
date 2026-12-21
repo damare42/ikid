@@ -8,6 +8,7 @@
  */
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import type { ImportPreview } from "@shared/types";
 import {
   DemoHttpError, handle, memoryBackend, pdfTextWith, setPdfTextExtractor, setPersistBackend,
@@ -54,7 +55,7 @@ describe("statement import in the browser", () => {
   it("is refused on demo data, so a real statement never mixes with invented ones", async () => {
     await handle("POST", "/api/demo/load", undefined);
     await expect(preview(form("s.csv", CSV, "text/csv"))).rejects.toThrow(/Start with my own data/);
-  }, 30_000);
+  }, slow(30_000));
 
   it("previews a CSV with detected columns, suggested categories and no duplicates", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -66,7 +67,7 @@ describe("statement import in the browser", () => {
     const coffee = p.rows.find((r) => r.description.startsWith("STARBUCKS"));
     expect(coffee?.suggestedCategoryName).toBe("Coffee");
     expect(p.rows.find((r) => r.description.startsWith("KROGER"))?.suggestedCategoryName).toBe("Groceries");
-  }, 30_000);
+  }, slow(30_000));
 
   it("commits, then flags and skips the same statement imported again", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -79,7 +80,7 @@ describe("statement import in the browser", () => {
     const second = await commit(again);
     expect(second).toMatchObject({ created: 0, duplicates: 4 });
     expect((await txns()).total).toBe(4);
-  }, 30_000);
+  }, slow(30_000));
 
   it("keeps a flagged duplicate when the user forces it", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -87,7 +88,7 @@ describe("statement import in the browser", () => {
     const p = await preview(form("a.csv", CSV, "text/csv"));
     const r = await commit(p, [{ force: true }]);
     expect(r).toMatchObject({ created: 1, duplicates: 3 });
-  }, 30_000);
+  }, slow(30_000));
 
   it("can be undone from the import history", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -96,7 +97,7 @@ describe("statement import in the browser", () => {
     expect(history.find((i) => i.id === importId)?.transactionCount).toBe(4);
     await handle("DELETE", `/api/imports/${importId}`, undefined);
     expect((await txns()).total).toBe(0);
-  }, 30_000);
+  }, slow(30_000));
 
   it("learns from a category corrected in review, and the next statement uses it", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -110,7 +111,7 @@ describe("statement import in the browser", () => {
 
     const next = await preview(form("nov.csv", "Date,Description,Amount\n2026-11-04,MALEDA MARKET,-12.00", "text/csv"));
     expect(next.rows[0].suggestedCategoryName).toBe("Groceries");
-  }, 30_000);
+  }, slow(30_000));
 
   it("lands a later statement on a merged merchant instead of recreating the variant", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -123,13 +124,13 @@ describe("statement import in the browser", () => {
     await commit(await preview(form("b.csv", "Date,Description,Amount\n2026-11-01,MALEDA CAFE,-6.00", "text/csv")));
     const after = (await handle("GET", "/api/merchants", undefined)) as { name: string }[];
     expect(after.map((m) => m.name)).toEqual(["Maleda"]);
-  }, 30_000);
+  }, slow(30_000));
 
   it("explains a CSV it can't read instead of failing", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
     await expect(preview(form("x.csv", "Foo,Bar\n1,2", "text/csv"))).rejects.toThrow(/Could not detect required columns/);
     await expect(preview(form("x.txt", "hello", "text/plain"))).rejects.toBeInstanceOf(DemoHttpError);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 // ---------------------------------------------------------------------------
@@ -190,7 +191,7 @@ describe("PDF statements", () => {
     expect(browserRows.length).toBe(3);
     expect(browserRows).toEqual(parsePdfText(serverText));
     expect(browserRows[2]).toMatchObject({ date: "2026-10-03", amount: 2500, balance: 3412.15 });
-  }, 30_000);
+  }, slow(30_000));
 
   it("previews a PDF through the import route", async () => {
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -200,11 +201,11 @@ describe("PDF statements", () => {
     expect(p.fileType).toBe("pdf");
     expect(p.totalRows).toBe(3);
     expect(p.rows[0].suggestedCategoryName).toBe("Coffee");
-  }, 30_000);
+  }, slow(30_000));
 
   it("says so when a PDF has no statement lines in it", async () => {
     setPdfTextExtractor(async () => "Just a letter.\nNothing to see.");
     await handle("POST", "/api/demo/start-own", undefined);
     await expect(preview(form("letter.pdf", "x", "application/pdf"))).rejects.toThrow(/No transactions found/);
-  }, 30_000);
+  }, slow(30_000));
 });

@@ -13,6 +13,7 @@
  * work in a web page say so instead of pretending.
  */
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import type { AccountDTO, CategoryDTO, TransactionDTO } from "@shared/types";
 import { DemoHttpError, handle, ready } from "../../../client/src/demo/index.js";
 
@@ -24,7 +25,7 @@ const post = (url: string, body?: unknown) => handle("POST", url, body);
 beforeAll(async () => {
   await ready();
   await post("/api/demo/load");
-}, 30_000);
+}, slow(30_000));
 
 // ---------------------------------------------------------------------------
 

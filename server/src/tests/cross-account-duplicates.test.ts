@@ -16,6 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import type { AccountDTO, ImportPreview } from "@shared/types";
 
 const TMP = path.join(os.tmpdir(), `ik-cross-dup-${process.pid}-${Date.now()}`);
@@ -107,7 +108,7 @@ const server = {
 
 afterAll(async () => {
   await prisma.$disconnect();
-  fs.rmSync(TMP, { recursive: true, force: true });
+  fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 const builds = [["browser", browser], ["server", server]] as const;
@@ -133,7 +134,7 @@ describe.each(builds)("a statement imported again under another account (%s)", (
     // The review's own commit (flagged rows skipped) creates nothing either.
     expect(await b.commit(again, null, () => ({ skip: true }))).toMatchObject({ created: 0 });
     expect(await b.count()).toBe(15);
-  }, 30_000);
+  }, slow(30_000));
 
   it("\"Import anyway\" still lets a flagged row through", async () => {
     await b.fresh();
@@ -142,7 +143,7 @@ describe.each(builds)("a statement imported again under another account (%s)", (
     const again = await b.preview(STMT, null);
     expect(await b.commit(again, null, (i) => (i === 0 ? { force: true } : { skip: true }))).toMatchObject({ created: 1 });
     expect(await b.count()).toBe(16);
-  }, 30_000);
+  }, slow(30_000));
 
   it("with no account first, then into an account: flagged as \"no account\"", async () => {
     await b.fresh();
@@ -157,7 +158,7 @@ describe.each(builds)("a statement imported again under another account (%s)", (
     }
     expect(await b.commit(again, chase.id)).toMatchObject({ created: 0, duplicates: 15 });
     expect(await b.count()).toBe(15);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a different transaction on the same day isn't flagged", async () => {
     await b.fresh();
@@ -168,7 +169,7 @@ describe.each(builds)("a statement imported again under another account (%s)", (
     expect(p.rows.map((r) => r.duplicate)).toEqual([false, false]);
     expect(p.rows.map((r) => r.alreadyIn)).toEqual([null, null]);
     expect(await b.commit(p, null)).toMatchObject({ created: 2 });
-  }, 30_000);
+  }, slow(30_000));
 
   it("the same account keeps the plain wording, and repeats within a file are unchanged", async () => {
     await b.fresh();
@@ -181,7 +182,7 @@ describe.each(builds)("a statement imported again under another account (%s)", (
     const twice = "Date,Description,Amount\n12/01/2026,CORNER CAFE,-4.50\n12/01/2026,CORNER CAFE,-4.50";
     const p = await b.preview(twice, chase.id);
     expect(p.rows.map((r) => [r.duplicate, r.alreadyIn])).toEqual([[false, null], [true, null]]);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("the server's date window", () => {
@@ -285,5 +286,5 @@ describe("import dialog: a typed account name is never dropped", () => {
     expect(imports.map((i) => i.accountId)).toEqual([created.id]);
     const status = (await demo.handle("GET", "/api/accounts/status", undefined)) as { id: number | null; txnCount: number; name: string }[];
     expect(status.find((s) => s.id === created.id)).toMatchObject({ name: "BofA checking", txnCount: 15 });
-  }, 30_000);
+  }, slow(30_000));
 });

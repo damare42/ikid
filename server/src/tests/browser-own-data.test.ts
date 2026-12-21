@@ -6,6 +6,7 @@
  * demo can ever run over someone's own data.
  */
 import { beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import { DemoHttpError, flush, handle, memoryBackend, setPersistBackend } from "../../../client/src/demo/index.js";
 
 type Status = { isDemo: boolean; canLoadHere: boolean; blockedReason: string | null };
@@ -26,7 +27,7 @@ describe("starting with your own data", () => {
     await handle("POST", "/api/demo/load", undefined);
     expect((await status()).isDemo).toBe(true);
     expect(await total()).toBeGreaterThan(500);
-  }, 30_000);
+  }, slow(30_000));
 
   it("start-own empties it but keeps default categories and rules, and it sticks", async () => {
     await status();
@@ -40,7 +41,7 @@ describe("starting with your own data", () => {
     setPersistBackend(backend); // reload
     expect((await status()).isDemo).toBe(false);
     expect(await total()).toBe(0);
-  }, 30_000);
+  }, slow(30_000));
 
   it("refuses to reset or load demo data over the visitor's own data", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -55,7 +56,7 @@ describe("starting with your own data", () => {
     expect(s.blockedReason).toMatch(/your own data/);
     const goals = (await handle("GET", "/api/goals", undefined)) as { name: string }[];
     expect(goals.map((g) => g.name)).toEqual(["Mine"]);
-  }, 30_000);
+  }, slow(30_000));
 
   it("an empty browser can go back to the demo", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -63,7 +64,7 @@ describe("starting with your own data", () => {
     await handle("POST", "/api/demo/load", undefined);
     expect((await status()).isDemo).toBe(true);
     expect(await total()).toBeGreaterThan(500);
-  }, 30_000);
+  }, slow(30_000));
 
   // Until now the browser build only ever ran on the generated world, so no
   // screen had been asked to render an empty one. A blank store is now the
@@ -91,5 +92,5 @@ describe("starting with your own data", () => {
       }
     }
     expect(failures).toEqual([]);
-  }, 30_000);
+  }, slow(30_000));
 });

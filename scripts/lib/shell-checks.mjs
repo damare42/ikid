@@ -59,7 +59,13 @@ export function cspProblems(policy) {
  * or a style= attribute. Comments are skipped.
  */
 export function findInlineCode(html) {
-  const markup = html.replace(/<!--[\s\S]*?-->/g, "");
+  // Drop comments until none are left, so an overlapping "<!-<!---->-->"
+  // can't leave a fresh "<!--" behind.
+  let markup = html;
+  for (let prev = ""; prev !== markup; ) {
+    prev = markup;
+    markup = markup.replace(/<!--[\s\S]*?-->/g, "");
+  }
   const found = [];
   for (const m of markup.matchAll(/<script\b([^>]*)>/gi)) {
     if (!/\bsrc\s*=/i.test(m[1])) found.push(`inline <script${m[1]}>`);

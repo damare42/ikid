@@ -232,7 +232,10 @@ describe("service worker, as the browser builds ship it", () => {
     handlers.message({ data: { type: "something-else" } });
     handlers.message({ data: null });
     expect(rec.skipWaiting).toBe(0);
-    handlers.message({ data: APPLY_UPDATE_MESSAGE });
+    // From a page on another origin: ignored.
+    handlers.message({ data: APPLY_UPDATE_MESSAGE, source: { url: "https://elsewhere.example/app/" } });
+    expect(rec.skipWaiting).toBe(0);
+    handlers.message({ data: APPLY_UPDATE_MESSAGE, source: { url: new URL("./", href).href } });
     expect(rec.skipWaiting).toBe(1);
   });
 

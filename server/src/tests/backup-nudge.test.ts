@@ -14,6 +14,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { slow } from "./timeouts.js";
 import {
   BACKUP_STALE_DAYS, backupNudge, backupReadyLine, nudgeFingerprint, sinceLastBackupLine, type BackupNudgeInput,
 } from "../../../client/src/lib/backupNudge.js";
@@ -168,7 +169,7 @@ describe("status: newSinceBackup and persisted", () => {
     const more = await importCsv("dec.csv", DEC);
     expect(more).toBe(2);
     expect((await status()).browserStorage.newSinceBackup).toBe(2);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a transaction added by hand counts as new too", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -206,7 +207,7 @@ describe("asking the browser to keep the data", () => {
     await status();
     expect(backend.saves).toBeGreaterThan(0);
     expect(storage.persist).not.toHaveBeenCalled();
-  }, 30_000);
+  }, slow(30_000));
 
   it("is done by the click's helper, once, and not again when already granted", async () => {
     let storage = stubStorage(false);
@@ -258,7 +259,7 @@ describe("recording the backup time with another tab open", () => {
     // A fresh page opens with it.
     setPersistBackend(backend);
     expect((await status()).browserStorage).toMatchObject({ lastExportAt: doc.exportedAt, newSinceBackup: 0 });
-  }, 30_000);
+  }, slow(30_000));
 
   it("read-only refuses a backup and writes nothing", async () => {
     await backend.put({ version: 999, savedAt: ago(0), nextId: 0, generation: 1, store: {} });

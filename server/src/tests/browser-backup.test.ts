@@ -6,6 +6,7 @@
  * to reproduce the data exactly.
  */
 import { beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import type { ImportPreview } from "@shared/types";
 import {
   DemoHttpError, LAST_EXPORT_KEY, flush, handle, memoryBackend, ready, setPersistBackend,
@@ -59,7 +60,7 @@ describe("browser backup", () => {
     expect(doc.data.transactions[0].import?.filename).toBe("oct.csv");
     expect(doc.data.goals.map((g) => g.name)).toContain("Roof");
     expect(doc.data.assets.find((a) => a.name === "Car")?.snapshots).toEqual([{ date: "2026-10-01", value: 9000 }]);
-  }, 30_000);
+  }, slow(30_000));
 
   it("round-trips exactly: export, wipe, restore, export again", async () => {
     await ownDataWithSomeOfEverything();
@@ -71,7 +72,7 @@ describe("browser backup", () => {
 
     expect(comparable(after)).toEqual(comparable(before));
     expect((await status()).isDemo).toBe(false);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a restore over the demo is still not demo after a reload", async () => {
     await ownDataWithSomeOfEverything();
@@ -86,14 +87,14 @@ describe("browser backup", () => {
     expect((await status()).isDemo).toBe(false);
     const total = ((await handle("GET", "/api/transactions?pageSize=1", undefined)) as { total: number }).total;
     expect(total).toBe(3);
-  }, 30_000);
+  }, slow(30_000));
 
   it("re-importing the same backup with merge adds nothing", async () => {
     await ownDataWithSomeOfEverything();
     const doc = await exportDoc();
     const r = await restore(doc, "merge");
     expect(r.summary).toMatchObject({ transactions: 0, duplicateTransactions: 3, goals: 0, assets: 0 });
-  }, 30_000);
+  }, slow(30_000));
 
   it("records when a backup was made, without putting that in the file", async () => {
     await ownDataWithSomeOfEverything();
@@ -110,7 +111,7 @@ describe("browser backup", () => {
     await flush();
     setPersistBackend(backend);
     expect((await status()).browserStorage.lastExportAt).not.toBeNull();
-  }, 30_000);
+  }, slow(30_000));
 
   it("won't merge a backup into the demo, but replace restores over it", async () => {
     await ownDataWithSomeOfEverything();
@@ -123,7 +124,7 @@ describe("browser backup", () => {
     await restore(doc, "replace");
     const total = ((await handle("GET", "/api/transactions?pageSize=1", undefined)) as { total: number }).total;
     expect(total).toBe(3);
-  }, 30_000);
+  }, slow(30_000));
 
   it("rejects files that aren't an Ikid export, readably", async () => {
     await handle("POST", "/api/demo/start-own", undefined);
@@ -131,7 +132,7 @@ describe("browser backup", () => {
     const f = new FormData();
     f.append("file", new File(["{not json"], "x.json"));
     await expect(handle("POST", "/api/settings/import.json", f)).rejects.toBeInstanceOf(DemoHttpError);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 // ---------------------------------------------------------------------------
@@ -224,7 +225,7 @@ describe("a backup holds the whole store", () => {
     expect(comparableStore(db())).toEqual(before);
     expect(db().investmentQuarter).toHaveLength(4);
     expect(db().merchantAlias.map((a) => a.alias).sort()).toEqual(["MALEDA", "MALEDA MARKET"]);
-  }, 30_000);
+  }, slow(30_000));
 
   it("keeps a merge after a restore: the next statement lands on the merged merchant", async () => {
     await everyTableFilled();
@@ -236,7 +237,7 @@ describe("a backup holds the whole store", () => {
     const p = (await post("/api/imports/preview", f)) as ImportPreview;
     await post("/api/imports/commit", { filename: "nov.csv", fileType: "csv", accountId: null, rows: p.rows });
     expect(db().merchant.filter((m) => String(m.name).startsWith("Maleda")).map((m) => m.name)).toEqual(["Maleda"]);
-  }, 30_000);
+  }, slow(30_000));
 
   it("replace leaves nothing behind: no orphaned quarters, aliases or snapshots", async () => {
     await everyTableFilled();
@@ -253,7 +254,7 @@ describe("a backup holds the whole store", () => {
     expect(db().assetSnapshot.filter((s) => !assets.has(s.assetId as number))).toEqual([]);
     expect(db().merchantAlias.filter((a) => !merchants.has(a.merchantId as number))).toEqual([]);
     expect(db().investmentQuarter).toHaveLength(4);
-  }, 30_000);
+  }, slow(30_000));
 
   it("merge adds the file's quarters with a new account, and leaves an existing one alone", async () => {
     await everyTableFilled();
@@ -265,7 +266,7 @@ describe("a backup holds the whole store", () => {
     const r2 = (await restore(doc, "merge")) as unknown as { summary: Record<string, number> };
     expect(r2.summary).toMatchObject({ assets: 1, investmentQuarters: 2 });
     expect(db().investmentQuarter).toHaveLength(6);
-  }, 30_000);
+  }, slow(30_000));
 
   it("still restores a version-1 file, which has none of the new fields", async () => {
     await ownDataWithSomeOfEverything();
@@ -282,7 +283,7 @@ describe("a backup holds the whole store", () => {
     expect(db().transaction.map((t) => t.hash).sort()).toEqual(doc.data.transactions.map((t: { hash: string }) => t.hash).sort());
     expect(db().asset.find((a) => a.name === "Car")).toMatchObject({ accountType: null });
     expect(db().transaction.every((t) => t.cleared === false)).toBe(true);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("a backup from the old browser build", () => {
@@ -313,7 +314,7 @@ describe("a backup from the old browser build", () => {
     }
     const p = (await post("/api/imports/preview", csvForm())) as ImportPreview;
     expect(p.rows.map((r) => r.duplicate)).toEqual([true, true, true]);
-  }, 30_000);
+  }, slow(30_000));
 
   it("merging it twice adds nothing the second time", async () => {
     const doc = await oldBrowserBackup();
@@ -321,5 +322,5 @@ describe("a backup from the old browser build", () => {
     await restore(doc, "replace");
     const r = await restore(doc, "merge");
     expect(r.summary).toMatchObject({ transactions: 0, duplicateTransactions: 3 });
-  }, 30_000);
+  }, slow(30_000));
 });

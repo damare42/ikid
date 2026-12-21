@@ -12,6 +12,7 @@
  */
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import type { ImportPreview } from "@shared/types";
 import {
   flush, handle, memoryBackend, persistStatus, setPersistBackend, SNAPSHOT_VERSION, startEmpty,
@@ -67,7 +68,7 @@ describe("one duplicate hash for server and browser", () => {
       .map((c) => nodeHash({ ...c, merchant: extractMerchant(c.description), accountId: null }))
       .sort();
     expect(stored).toEqual(expected);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("the old browser digest, kept only to recognise what it wrote", () => {
@@ -217,7 +218,7 @@ describe("data saved by the old browser build", () => {
     expect(strip(saved.store)).toEqual(strip(v1.store));
     expect(saved.store.merchant).toEqual(v1.store.merchant);
     expect(saved.nextId).toBe(v1.nextId);
-  }, 30_000);
+  }, slow(30_000));
 
   it("flags every row of the same statement as a duplicate on re-import", async () => {
     setPersistBackend(b);
@@ -225,5 +226,5 @@ describe("data saved by the old browser build", () => {
     expect(p.rows.map((r) => r.duplicate)).toEqual([true, true, true, true]);
     const r = await commit(p);
     expect(r).toMatchObject({ created: 0, duplicates: 4 });
-  }, 30_000);
+  }, slow(30_000));
 });

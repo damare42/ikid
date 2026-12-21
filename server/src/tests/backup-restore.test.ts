@@ -15,6 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 
 const TMP = path.join(os.tmpdir(), `ik-backup-${process.pid}-${Date.now()}`);
 fs.mkdirSync(TMP, { recursive: true });
@@ -65,7 +66,7 @@ beforeEach(wipe);
 
 afterAll(async () => {
   for (const p of PROFILES) await inProfile(p, () => prisma.$disconnect());
-  fs.rmSync(TMP, { recursive: true, force: true });
+  fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 const day = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -278,7 +279,7 @@ describe("between the browser version and the installed app", () => {
     expect(fromInstall.data.assets.find((a) => a.name === "Roth")).toMatchObject({
       accountType: "roth", quarters: [{ quarter: "2026-Q1", beginning: 1000, contributed: 500, closing: 1600 }],
     });
-  }, 60_000);
+  }, slow(60_000));
 
   it("an installed app's backup restores into the browser, and comes back out the same", async () => {
     await inProfile("ikid", fillEveryTable);
@@ -292,7 +293,7 @@ describe("between the browser version and the installed app", () => {
       ...dataOf(d), transactions: d.data.transactions.map((t) => ({ ...t, tags: [] })),
     });
     expect(withoutTxnTags(fromBrowser)).toEqual(withoutTxnTags(fromInstall));
-  }, 60_000);
+  }, slow(60_000));
 
   it("an old browser backup gets SHA-256 hashes, so the same statement is flagged on re-import", async () => {
     await browserWithEverything();
@@ -316,7 +317,7 @@ describe("between the browser version and the installed app", () => {
       const p = await previewCsv("oct.csv", "Date,Description,Amount\n2026-10-01,STARBUCKS #12,-5.75\n2026-10-02,KROGER #456,-82.10\n2026-10-03,ACME PAYROLL,2500.00", null);
       expect(p.rows.map((r) => r.duplicate)).toEqual([true, true, true]);
     });
-  }, 60_000);
+  }, slow(60_000));
 });
 
 describe("createProfile", () => {

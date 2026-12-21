@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import type { DashboardSummary, ImportPreview } from "@shared/types";
 import type { Snapshot } from "../../../client/src/demo/persist.js";
 
@@ -133,7 +134,7 @@ const sCommit = (p: ImportPreview, overrides: Record<string, unknown>[] = []) =>
 
 afterAll(async () => {
   await prisma.$disconnect();
-  fs.rmSync(TMP, { recursive: true, force: true });
+  fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 describe("the acceptance statement, with the built-in rules", () => {
@@ -143,7 +144,7 @@ describe("the acceptance statement, with the built-in rules", () => {
     expectRows(p);
     expect(await bCommit(p)).toMatchObject({ created: 15, duplicates: 0 });
     expectNovember((await demo.handle("GET", "/api/analytics/summary?month=2026-11", undefined)) as DashboardSummary);
-  }, 30_000);
+  }, slow(30_000));
 
   it("on the server: the same", async () => {
     await freshServerDb();
@@ -151,7 +152,7 @@ describe("the acceptance statement, with the built-in rules", () => {
     expectRows(p);
     expect(await sCommit(p)).toMatchObject({ created: 15, duplicates: 0 });
     expectNovember(await dashboardSummary("2026-11"));
-  }, 60_000);
+  }, slow(60_000));
 
   it("the browser and the server suggest the same category for every row", async () => {
     await startOwn();
@@ -161,7 +162,7 @@ describe("the acceptance statement, with the built-in rules", () => {
     const pick = (p: ImportPreview) =>
       p.rows.map((r) => [r.description, r.suggestedCategoryName, r.transfer, r.personPayment]);
     expect(pick(b)).toEqual(pick(s));
-  }, 60_000);
+  }, slow(60_000));
 });
 
 describe("built-in rules", () => {
@@ -193,7 +194,7 @@ describe("built-in rules", () => {
     for (const p of [await bPreview(csv), await sPreview(csv)]) {
       expect(p.rows[0]).toMatchObject({ suggestedCategoryName: "Savings", transfer: true, personPayment: false });
     }
-  }, 60_000);
+  }, slow(60_000));
 
   it("a car rental is Travel, not Housing", () => {
     expect(nameOf("ENTERPRISE RENT-A-CAR 123")).toBe("Travel");
@@ -213,7 +214,7 @@ describe("the user's choice of category decides whether a row counts", () => {
     await bCommit(p, [{}, { categoryId: housing, learn: true, isTransfer: false }]);
     const s = (await demo.handle("GET", "/api/analytics/summary?month=2026-11", undefined)) as DashboardSummary;
     expect(s.spending).toBe(700);
-  }, 30_000);
+  }, slow(30_000));
 
   it("on the server: the same", async () => {
     await freshServerDb();
@@ -222,7 +223,7 @@ describe("the user's choice of category decides whether a row counts", () => {
     const housing = (await prisma.category.findUnique({ where: { name: "Housing" } }))!.id;
     await sCommit(p, [{}, { categoryId: housing, learn: true, isTransfer: false }]);
     expect((await dashboardSummary("2026-11")).spending).toBe(700);
-  }, 60_000);
+  }, slow(60_000));
 
   it("without the field, the row's text still decides, as before", async () => {
     await freshServerDb();
@@ -230,7 +231,7 @@ describe("the user's choice of category decides whether a row counts", () => {
     const housing = (await prisma.category.findUnique({ where: { name: "Housing" } }))!.id;
     await sCommit(p, [{}, { categoryId: housing }]);
     expect((await dashboardSummary("2026-11")).spending).toBe(0);
-  }, 60_000);
+  }, slow(60_000));
 });
 
 describe("a correction learned at import beats a built-in rule next time", () => {
@@ -244,7 +245,7 @@ describe("a correction learned at import beats a built-in rule next time", () =>
     const shopping = (await bCategories()).find((c) => c.name === "Shopping")!.id;
     await bCommit(p, [{ categoryId: shopping, learn: true }]);
     expect((await bPreview(second)).rows[0].suggestedCategoryName).toBe("Shopping");
-  }, 30_000);
+  }, slow(30_000));
 
   it("on the server", async () => {
     await freshServerDb();
@@ -253,7 +254,7 @@ describe("a correction learned at import beats a built-in rule next time", () =>
     const shopping = (await prisma.category.findUnique({ where: { name: "Shopping" } }))!.id;
     await sCommit(p, [{ categoryId: shopping, learn: true }]);
     expect((await sPreview(second)).rows[0].suggestedCategoryName).toBe("Shopping");
-  }, 60_000);
+  }, slow(60_000));
 
   it("built-in rules start at priority 0 in both builds", async () => {
     await startOwn();
@@ -263,14 +264,14 @@ describe("a correction learned at import beats a built-in rule next time", () =>
     expect(browserRules.filter((r) => r.source === "default").every((r) => r.priority === 0)).toBe(true);
     expect(serverRules.every((r) => r.priority === 0)).toBe(true);
     expect(browserRules.length).toBe(serverRules.length);
-  }, 60_000);
+  }, slow(60_000));
 
   it("a rule typed in Settings in the browser is priority 0, as on the server", async () => {
     await startOwn();
     const shopping = (await bCategories()).find((c) => c.name === "Shopping")!.id;
     const created = (await demo.handle("POST", "/api/rules", { keyword: "corner store", categoryId: shopping })) as { priority: number };
     expect(created.priority).toBe(0);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("snapshot migration 2 → 3: built-in rule priorities", () => {
@@ -322,7 +323,7 @@ describe("snapshot migration 2 → 3: built-in rule priorities", () => {
     expect(again.rows[0].suggestedCategoryName).toBe("Shopping");
     await demo.flush();
     expect((await b.load())?.version).toBe(3);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 beforeAll(() => {
@@ -366,7 +367,7 @@ describe("paying off a credit card is a move between your own accounts", () => {
     const s = (await demo.handle("GET", "/api/analytics/summary?month=2026-11", undefined)) as DashboardSummary;
     expect(s.income).toBe(0);
     expect(s.spending).toBeCloseTo(280.48, 2);
-  }, 30_000);
+  }, slow(30_000));
 
   it("the same on the server", async () => {
     await freshServerDb();
@@ -375,7 +376,7 @@ describe("paying off a credit card is a move between your own accounts", () => {
     const s = await dashboardSummary("2026-11");
     expect(s.income).toBe(0);
     expect(s.spending).toBeCloseTo(280.48, 2);
-  }, 60_000);
+  }, slow(60_000));
 
   it("the same payment seen from the checking account that paid it", () => {
     expect(isTransferDescription("CAPITAL ONE MOBILE PYMT 8841", TRANSFER_KEYWORDS, PERSON_PAYMENT_KEYWORDS)).toBe(true);

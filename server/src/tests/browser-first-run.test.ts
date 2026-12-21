@@ -12,6 +12,7 @@
  * never as a first visit that could be saved over it.
  */
 import { beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import {
   flush, handle, memoryBackend, persistStatus, ready, setPersistBackend, SNAPSHOT_VERSION,
 } from "../../../client/src/demo/index.js";
@@ -75,7 +76,7 @@ describe("first visit", () => {
     // Leaving without choosing: the next visit is a first visit again.
     setPersistBackend(backend);
     expect((await status()).browserStorage.firstRun).toBe(true);
-  }, 30_000);
+  }, slow(30_000));
 
   it("Start with my own data: saves an empty Ikid with the default categories", async () => {
     await status();
@@ -91,7 +92,7 @@ describe("first visit", () => {
     // Remembered: a reload opens on the dashboard, not the welcome screen.
     setPersistBackend(backend);
     expect((await status()).browserStorage.firstRun).toBe(false);
-  }, 30_000);
+  }, slow(30_000));
 
   it("Try with sample data: saves the sample data", async () => {
     await handle("POST", "/api/demo/load", undefined);
@@ -104,7 +105,7 @@ describe("first visit", () => {
     setPersistBackend(backend);
     const after = await status();
     expect(after).toMatchObject({ isDemo: true, browserStorage: { firstRun: false } });
-  }, 30_000);
+  }, slow(30_000));
 
   it("I have a backup file: saves exactly what the file holds", async () => {
     const doc = await fixtureBackup();
@@ -126,21 +127,21 @@ describe("first visit", () => {
     setPersistBackend(backend);
     expect(await status()).toMatchObject({ isDemo: false, browserStorage: { firstRun: false } });
     expect(await txnTotal()).toBe(3);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a file that isn't a backup leaves it a first visit, with nothing saved", async () => {
     await expect(restoreReplace({ hello: "world" }, "notes.json")).rejects.toThrow();
     expect((await status()).browserStorage.firstRun).toBe(true);
     await flush();
     expect(await backend.load()).toBeNull();
-  }, 30_000);
+  }, slow(30_000));
 
   it("a merge import doesn't count as a choice", async () => {
     const doc = await fixtureBackup();
     setPersistBackend(backend);
     await handle("POST", "/api/settings/import.json?mode=merge", doc);
     expect((await status()).browserStorage.firstRun).toBe(true);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("with no storage (a private window)", () => {
@@ -149,7 +150,7 @@ describe("with no storage (a private window)", () => {
     expect((await status()).browserStorage).toMatchObject({ enabled: false, firstRun: true });
     await handle("POST", "/api/demo/start-own", undefined);
     expect((await status()).browserStorage.firstRun).toBe(false);
-  }, 30_000);
+  }, slow(30_000));
 
   it("so do the sample data and a backup file", async () => {
     setPersistBackend(null);
@@ -160,7 +161,7 @@ describe("with no storage (a private window)", () => {
     setPersistBackend(null);
     await restoreReplace(doc);
     expect((await status()).browserStorage.firstRun).toBe(false);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("saved data this page can't use still wins", () => {
@@ -187,7 +188,7 @@ describe("saved data this page can't use still wins", () => {
     await flush();
     expect(backend.saves).toBe(savesBefore);
     expect(await backend.load()).toEqual(newer);
-  }, 30_000);
+  }, slow(30_000));
 
   it("an unreadable record opens read-only, never as a first visit", async () => {
     const before = await ownData();
@@ -202,7 +203,7 @@ describe("saved data this page can't use still wins", () => {
     expect(persistStatus()).toMatchObject({ firstRun: false, readOnly: { reason: "unreadable" } });
     await expect(handle("POST", "/api/demo/start-own", undefined)).rejects.toThrow();
     expect(await backend.load()).toEqual(before);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("two tabs on a first visit", () => {
@@ -224,7 +225,7 @@ describe("two tabs on a first visit", () => {
     await expect(handle("POST", "/api/demo/load", undefined)).rejects.toThrow(/your own data/);
     expect((await status()).browserStorage.firstRun).toBe(false);
     expect(stored(await backend.load()).goal.map((g) => g.name)).toEqual(["OTHER TAB"]);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a choice that loses the race to another tab's save is refused, not saved over it", async () => {
     await status(); // this tab: on the welcome screen, nothing stored yet
@@ -252,5 +253,5 @@ describe("two tabs on a first visit", () => {
     await expect(handle("POST", "/api/demo/start-own", undefined)).rejects.toThrow(/another tab/);
     expect(stored(await backend.load()).goal.map((g) => g.name)).toEqual(["OTHER TAB"]);
     expect((await status()).browserStorage.firstRun).toBe(false);
-  }, 30_000);
+  }, slow(30_000));
 });

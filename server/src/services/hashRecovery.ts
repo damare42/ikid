@@ -35,6 +35,9 @@ export const MANUAL_HASH_PREFIX = "demo-manual-";
  * recognise hashes it wrote. Not SHA-256 and not for anything else.
  */
 export function legacyBrowserDigest(input: string): string {
+  // Fed from backup files: make sure it is a real string, whose length is
+  // its length, whatever the file held.
+  input = String(input);
   const OFFSET = 0xcbf29ce4n;
   const PRIME = 0x01000193n;
   const MASK = (1n << 64n) - 1n;

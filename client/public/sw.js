@@ -101,7 +101,10 @@ self.addEventListener("install", (event) => {
 });
 
 // Sent by the page, and only after the person chose "Update now".
+// Only this origin's own pages can reach a service worker, but check anyway.
 self.addEventListener("message", (event) => {
+  const from = event.source && "url" in event.source ? new URL(event.source.url).origin : event.origin;
+  if (from !== self.location.origin) return;
   if (event.data && event.data.type === "ikid:apply-update") self.skipWaiting();
 });
 

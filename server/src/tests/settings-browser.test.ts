@@ -16,6 +16,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import {
   LAST_EXPORT_KEY, handle, memoryBackend, setPersistBackend,
 } from "../../../client/src/demo/index.js";
@@ -80,7 +81,7 @@ describe("restoring a backup file and the backup reminder", () => {
     expect(s.browserStorage.lastExportAt).toBe(doc.exportedAt);
     expect(s.browserStorage.newSinceBackup).toBe(0);
     expect(nudgeFor(s)).toBeNull();
-  }, 30_000);
+  }, slow(30_000));
 
   it("the last-backup time is still left out of the next backup file", async () => {
     const doc = await octoberBackup();
@@ -89,7 +90,7 @@ describe("restoring a backup file and the backup reminder", () => {
     const again = await exportDoc();
     expect(again.data.settings[LAST_EXPORT_KEY]).toBeUndefined();
     expect(again.data.transactions).toEqual(doc.data.transactions);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a transaction added after a replace restore counts as new", async () => {
     const doc = await octoberBackup();
@@ -99,7 +100,7 @@ describe("restoring a backup file and the backup reminder", () => {
     const s = await status();
     expect(s.browserStorage.newSinceBackup).toBe(2);
     expect(nudgeFor(s)?.kind).toBe("new");
-  }, 30_000);
+  }, slow(30_000));
 
   it("a file with an unreadable date still counts as a backup made now", async () => {
     const doc = await octoberBackup();
@@ -109,7 +110,7 @@ describe("restoring a backup file and the backup reminder", () => {
     const s = await status();
     expect(Date.parse(s.browserStorage.lastExportAt!)).toBeGreaterThanOrEqual(before);
     expect(s.browserStorage.newSinceBackup).toBe(0);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a merge keeps this browser's last backup; the added transactions don't count as new", async () => {
     const doc = await octoberBackup();
@@ -128,7 +129,7 @@ describe("restoring a backup file and the backup reminder", () => {
       if (r.summary.transactions > 0) expect(r.summary.transactions).toBe(3);
     }
     expect((await status()).counts.transactions).toBe(5);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a merge into a browser that was never backed up still says so", async () => {
     // What was here before isn't in any file, so the reminder is right.
@@ -140,14 +141,14 @@ describe("restoring a backup file and the backup reminder", () => {
     const s = await status();
     expect(s.browserStorage.lastExportAt).toBeNull();
     expect(nudgeFor(s)?.kind).toBe("never");
-  }, 30_000);
+  }, slow(30_000));
 
   it("adding a backup file to the sample data is refused, in plain words", async () => {
     const doc = await octoberBackup();
     setPersistBackend(memoryBackend());
     await handle("POST", "/api/demo/load", undefined);
     await expect(restore(doc, "merge")).rejects.toThrow(/sample data.*Restore from a backup file/);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("the in-browser API names the data without saying demo", () => {
@@ -165,7 +166,7 @@ describe("the in-browser API names the data without saying demo", () => {
     const f = new FormData();
     f.append("file", new File([OCT], "oct.csv", { type: "text/csv" }));
     await expect(handle("POST", "/api/imports/preview", f)).rejects.toThrow(/showing sample data/);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("Settings copy (browser build)", () => {

@@ -8,6 +8,7 @@
  * live store and the "saved" one sharing references.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 import {
   DemoHttpError, flush, handle, memoryBackend, persistStatus, ready, reset, setPersistBackend,
   setSnapshotSchema, SNAPSHOT_VERSION, startEmpty,
@@ -42,7 +43,7 @@ describe("browser persistence", () => {
     expect(await txnTotal()).toBe(before);
     expect(persistStatus()).toMatchObject({ enabled: true, error: null });
     expect(persistStatus().lastSavedAt).not.toBeNull();
-  }, 30_000);
+  }, slow(30_000));
 
   it("keeps a change across a reload, with dates still dates", async () => {
     await sample();
@@ -60,7 +61,7 @@ describe("browser persistence", () => {
     const row = (saved!.store as { goal: { name: string; deadline: unknown }[] }).goal
       .find((r) => r.name === "Persist-test fund");
     expect(row!.deadline).toBeInstanceOf(Date);
-  }, 30_000);
+  }, slow(30_000));
 
   it("keeps ids unique after a reload", async () => {
     await sample();
@@ -69,7 +70,7 @@ describe("browser persistence", () => {
     reload();
     const b = (await handle("POST", "/api/goals", { name: "B" })) as Goal;
     expect(b.id).toBeGreaterThan(a.id);
-  }, 30_000);
+  }, slow(30_000));
 
   it("collapses a burst of changes into one write", async () => {
     await sample();
@@ -82,7 +83,7 @@ describe("browser persistence", () => {
     ]);
     await flush();
     expect(backend.saves - savesBefore).toBe(1);
-  }, 30_000);
+  }, slow(30_000));
 
   it("doesn't write on reads", async () => {
     await sample();
@@ -92,7 +93,7 @@ describe("browser persistence", () => {
     await txnTotal();
     await flush();
     expect(backend.saves).toBe(savesBefore);
-  }, 30_000);
+  }, slow(30_000));
 
   it("reset replaces the saved data too, not just the in-memory copy", async () => {
     await sample();
@@ -102,7 +103,7 @@ describe("browser persistence", () => {
 
     reload();
     expect((await goals()).some((g) => g.name === "Gone after reset")).toBe(false);
-  }, 30_000);
+  }, slow(30_000));
 
   it("keeps working, and says so, when the browser refuses to save", async () => {
     const failing: PersistBackend = {
@@ -124,13 +125,13 @@ describe("browser persistence", () => {
       browserStorage: { error: string | null };
     };
     expect(status.browserStorage.error).toContain("Quota");
-  }, 30_000);
+  }, slow(30_000));
 
   it("reports persistence as off where there's no storage", async () => {
     setPersistBackend(null);
     await ready();
     expect(persistStatus().enabled).toBe(false);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 describe("what counts as a change", () => {
@@ -143,7 +144,7 @@ describe("what counts as a change", () => {
     await handle("POST", "/api/track", { event: "view" });
     await flush();
     expect(backend.saves).toBe(before);
-  }, 30_000);
+  }, slow(30_000));
 });
 
 /**
@@ -207,7 +208,7 @@ describe("saved data this page can't use is never written over", () => {
     const saved = await b.load();
     expect(saved!.version).toBe(SNAPSHOT_VERSION + 1);
     expect(goalNames(saved)).toContain("MY REAL GOAL (migrated)");
-  }, 30_000);
+  }, slow(30_000));
 
   it("leaves data from a newer version untouched, opens read-only and refuses every change", async () => {
     const b = memoryBackend();
@@ -232,7 +233,7 @@ describe("saved data this page can't use is never written over", () => {
     };
     expect(status.browserStorage.readOnly?.reason).toBe("newer");
     expect(status.canLoadHere).toBe(false);
-  }, 30_000);
+  }, slow(30_000));
 
   it("writes nothing when the stored data can't be read, and a later good read picks it back up", async () => {
     const b = memoryBackend();
@@ -266,7 +267,7 @@ describe("saved data this page can't use is never written over", () => {
     const names = ((await handle("GET", "/api/goals", undefined)) as { name: string }[]).map((g) => g.name);
     expect(names).toContain("MY REAL GOAL");
     expect(persistStatus().readOnly).toBeNull();
-  }, 30_000);
+  }, slow(30_000));
 
   it("treats a migration that throws as unreadable and leaves the record as it was", async () => {
     const b = memoryBackend();
@@ -282,7 +283,7 @@ describe("saved data this page can't use is never written over", () => {
     await expectEveryChangeRefused();
     expect(b.saves).toBe(savesBefore);
     expect(await b.load()).toEqual(before);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a first visit saves nothing and reports firstRun", async () => {
     const b = memoryBackend();
@@ -295,7 +296,7 @@ describe("saved data this page can't use is never written over", () => {
     await flush();
     expect(await b.load()).toBeNull();
     expect(b.saves).toBe(0);
-  }, 30_000);
+  }, slow(30_000));
 
   it("with the first-visit question switched off, still generates and saves the sample data", async () => {
     const b = memoryBackend();
@@ -313,7 +314,7 @@ describe("saved data this page can't use is never written over", () => {
     } finally {
       setAskOnFirstVisit();
     }
-  }, 30_000);
+  }, slow(30_000));
 });
 
 /**
@@ -356,7 +357,7 @@ describe("two tabs", () => {
     await handle("POST", "/api/goals", { name: "SECOND" });
     await flush();
     expect((await backend.load())!.generation).toBe(first.generation! + 1);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a stale tab picks up the other tab's save before changing anything — no BroadcastChannel needed", async () => {
     await thisTab();
@@ -374,7 +375,7 @@ describe("two tabs", () => {
     expect(new Set(rows.goal.map((g) => g.id)).size).toBe(rows.goal.length);
     expect(persistStatus().otherTab).toMatchObject({ lostChange: false });
     expect(persistStatus().otherTab!.message).toMatch(/open in another tab.*latest data/);
-  }, 30_000);
+  }, slow(30_000));
 
   it("two tabs saving at the same moment: the second save is refused, the tab reloads and says its change wasn't kept", async () => {
     await thisTab();
@@ -404,14 +405,14 @@ describe("two tabs", () => {
     const after = await backend.load();
     expect(storedGoals(after)).toEqual(expect.arrayContaining(["FIRST", "THEIRS", "AGAIN"]));
     expect(after!.generation).toBe(theirs.generation! + 1);
-  }, 30_000);
+  }, slow(30_000));
 
   it("an announced save from another tab shows up on the next read", async () => {
     await thisTab();
     await otherTabSaves("ANNOUNCED");
     noteOtherTabSaved();
     expect(await shownGoals()).toContain("ANNOUNCED");
-  }, 30_000);
+  }, slow(30_000));
 
   it("a reset that lost the race to another tab is refused, and the other tab's save is kept", async () => {
     await thisTab();
@@ -419,7 +420,7 @@ describe("two tabs", () => {
     await expect(reset()).rejects.toThrow(/another tab/);
     expect(await backend.load()).toEqual(theirs);
     expect(await shownGoals()).toContain("THEIRS");
-  }, 30_000);
+  }, slow(30_000));
 
   it("another tab running a newer build: this tab goes read-only instead of writing over it", async () => {
     await thisTab();
@@ -435,7 +436,7 @@ describe("two tabs", () => {
     expect(persistStatus().readOnly).toMatchObject({ reason: "newer" });
     expect(backend.saves).toBe(savesBefore);
     expect(await backend.load()).toEqual(newer);
-  }, 30_000);
+  }, slow(30_000));
 
   it("a snapshot saved before generations existed loads as generation 0 and is saved as 1", async () => {
     const saved = await thisTab();
@@ -452,7 +453,7 @@ describe("two tabs", () => {
     const after = await backend.load();
     expect(after!.generation).toBe(1);
     expect(storedGoals(after)).toEqual(expect.arrayContaining(["FIRST", "AFTER"]));
-  }, 30_000);
+  }, slow(30_000));
 
   it("the memory backend's save is a compare-and-set, like the IndexedDB one", async () => {
     const b = memoryBackend();

@@ -16,6 +16,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { slow } from "./timeouts.js";
 
 const ORIGINAL_TZ = process.env.TZ;
 const TMP = path.join(os.tmpdir(), `ik-months-${process.pid}-${Date.now()}`);
@@ -58,12 +59,12 @@ beforeAll(async () => {
       },
     });
   }
-}, 60_000);
+}, slow(60_000));
 
 afterAll(async () => {
   process.env.TZ = ORIGINAL_TZ;
   await prisma.$disconnect();
-  fs.rmSync(TMP, { recursive: true, force: true });
+  fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 });
 
 /** Fills the browser store with the same statement, through its import. */
@@ -172,6 +173,6 @@ describe.each(["America/New_York", "America/Los_Angeles", "Pacific/Kiritimati", 
 
       const heat = await get<{ date: string }[]>("/api/analytics/heatmap?year=2026");
       expect(heat.map((h) => h.date).sort()).toEqual(["2026-09-30", "2026-10-01", "2026-10-31", "2026-11-01"]);
-    }, 30_000);
+    }, slow(30_000));
   });
 });

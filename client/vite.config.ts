@@ -90,13 +90,20 @@ const hostedHtml = (build: HostedBuild) => ({
  */
 function hostedManifest(build: HostedBuild, dir: string): void {
   const file = path.join(dir, "manifest.webmanifest");
-  if (!fs.existsSync(file)) return;
   if (build === "demo") {
-    fs.rmSync(file);
+    fs.rmSync(file, { force: true });
     return;
   }
+  // Read, not "check then read": a missing manifest is simply nothing to do.
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw e;
+  }
   const appPath = `${siteConfig.base}app/`;
-  const manifest = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+  const manifest = JSON.parse(text) as Record<string, unknown>;
   manifest.id = appPath;
   manifest.start_url = appPath;
   manifest.scope = appPath;
