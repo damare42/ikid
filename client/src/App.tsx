@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { HashRouter, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { HashRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, IS_DEMO } from "./lib/api";
+import { takeFlash } from "./lib/flash";
 import { setCurrency } from "./lib/format";
 import { pageEvent, track } from "./lib/track";
 import type { SettingsDTO } from "@shared/types";
+import type { DemoStatusDTO } from "@shared/demo";
+import { Toast } from "./components/ui";
 import { ImportDialog } from "./components/ImportDialog";
 import { LoginScreen, type AuthStatus } from "./components/LoginScreen";
 import { SignupScreen } from "./components/SignupScreen";
 import { IkidLogo } from "./components/Logo";
 import Landing from "./pages/Landing";
+import Start from "./pages/Start";
 import Dashboard from "./pages/Dashboard";
 import Transactions from "./pages/Transactions";
 import Accounts from "./pages/Accounts";
@@ -272,7 +276,8 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
   return (
     <div className="relative" ref={ref}>
       <button
-        className="grid h-[34px] w-[34px] place-items-center rounded-chrome bg-brand-600 text-sm font-bold text-white"
+        // 34px for a mouse; `tap-size` makes it 44px on a touch screen.
+        className="tap-size grid h-[34px] w-[34px] place-items-center rounded-chrome bg-brand-600 text-sm font-bold text-white"
         onClick={() => setOpen((o) => !o)}
         title={who}
         aria-label="Account menu"
@@ -357,6 +362,9 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
     });
   }
   const [menuOpen, setMenuOpen] = useState(false);
+  // A success message left by whatever reloaded the page (a restored backup,
+  // say). Taken once, on mount, so it shows once.
+  const [flash, setFlash] = useState<string | null>(() => takeFlash());
   const sectionLabel = ROUTE_LABELS[location.pathname] ?? "";
 
   // Belt and braces: NavItem closes the drawer on tap, but anything else that
@@ -485,7 +493,7 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
         <header className="no-print sticky top-0 z-10 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/85 px-4 backdrop-blur sm:px-5 dark:border-slate-800 dark:bg-slate-900/85">
           {/* The only way into the rest of the app below 768px. */}
           <button
-            className="-ml-1 rounded-chrome p-2 text-slate-600 hover:bg-slate-100 md:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+            className="tap-size -ml-1 grid place-items-center rounded-chrome p-2 text-slate-600 hover:bg-slate-100 md:hidden dark:text-slate-300 dark:hover:bg-slate-800"
             onClick={() => setMenuOpen(true)}
             aria-label="Open navigation"
             aria-expanded={menuOpen}
@@ -540,6 +548,8 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
         </main>
       </div>
 
+      {flash && <Toast message={flash} onDismiss={() => setFlash(null)} />}
+
       {importOpen && (
         <ImportDialog
           initialAccountId={importAccount}
@@ -554,6 +564,10 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [checked, setChecked] = useState(false);
+  // Browser build only: has this browser chosen how to start yet? Asked once,
+  // before anything renders, so a first visit never flashes the dashboard.
+  const [storage, setStorage] = useState<DemoStatusDTO["browserStorage"] | null>(null);
+  const [storageChecked, setStorageChecked] = useState(!IS_DEMO);
 
   const checkAuth = () =>
     api
@@ -563,6 +577,13 @@ export default function App() {
       .finally(() => setChecked(true));
 
   useEffect(() => {
+    if (IS_DEMO) {
+      api
+        .get<DemoStatusDTO>("/api/demo/status")
+        .then((s) => setStorage(s.browserStorage ?? null))
+        .catch(() => setStorage(null))
+        .finally(() => setStorageChecked(true));
+    }
     checkAuth();
     // Session expired mid-use → bounce to the login screen.
     const onUnauthorized = () => checkAuth();
@@ -570,12 +591,33 @@ export default function App() {
     return () => window.removeEventListener("ikid:unauthorized", onUnauthorized);
   }, []);
 
-  if (!checked) return null;
+  if (!checked || !storageChecked) return null;
+  // Read-only data is never a first visit (the store makes sure), so the
+  // read-only notice is shown rather than the welcome screen.
+  const firstRun = IS_DEMO && storage?.firstRun === true;
   return (
     <HashRouter>
       <Routes>
         {/* Public — no sign-in required */}
         <Route path="/welcome" element={<Landing />} />
+        {/* Browser build: the first-visit choice. Only while there is one to
+            make; the installed build never has this screen. */}
+        <Route
+          path="/start"
+          element={
+            firstRun ? (
+              <Start
+                storageEnabled={storage?.enabled !== false}
+                onChosen={() => {
+                  setStorage((s) => (s ? { ...s, firstRun: false } : s));
+                  window.location.hash = "#/";
+                }}
+              />
+            ) : (
+              <Navigate to="/" replace />
+            )
+          }
+        />
         {/* There is nothing to sign up to in the demo: no server, no accounts.
             Showing the form and failing on submit would waste someone's time
             and teach them the wrong thing about the product. */}
@@ -583,7 +625,9 @@ export default function App() {
         <Route
           path="*"
           element={
-            auth?.enabled && !auth.signedIn ? (
+            firstRun ? (
+              <Navigate to="/start" replace />
+            ) : auth?.enabled && !auth.signedIn ? (
               <LoginScreen status={auth} onSignedIn={() => location.reload()} />
             ) : (
               <Shell auth={auth} />

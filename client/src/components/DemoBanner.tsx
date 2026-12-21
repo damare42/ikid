@@ -9,7 +9,7 @@
  *
  * Two rules shape the styling:
  *  1. State is never signalled by colour alone (WCAG 1.4.1). The banner says
- *     the words "DEMO DATA" in a chip, plus a sentence of plain English. Strip
+ *     the words "SAMPLE DATA" in a chip, plus a sentence of plain English. Strip
  *     every colour out and it still reads correctly.
  *  2. Only existing Tailwind tokens, no hex. The pairs used here were measured
  *     against WCAG AA (4.5:1) and are pinned by assertions in
@@ -28,8 +28,9 @@ import type {
 } from "@shared/demo";
 import { api } from "../lib/api";
 import { DATA_CHANGED_EVENT, downloadBrowserBackup } from "../lib/browserBackup";
+import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM } from "../lib/sampleDataCopy";
 import { useFetch } from "../hooks/useFetch";
-import { Card, ErrorNote, Spinner } from "./ui";
+import { Card, ConfirmDialog, ErrorNote, Spinner } from "./ui";
 
 export function useDemoStatus() {
   const status = useFetch<DemoStatusDTO>("/api/demo/status");
@@ -42,7 +43,7 @@ export function useDemoStatus() {
 }
 
 /** The chip that carries the actual word. Reused by the banner and the card. */
-function DemoChip({ children = "DEMO DATA" }: { children?: string }) {
+function DemoChip({ children = "SAMPLE DATA" }: { children?: string }) {
   return (
     <span className="inline-flex shrink-0 items-center gap-1 rounded-chrome bg-amber-800 px-2 py-0.5 text-[12px] font-extrabold uppercase tracking-[0.14em] text-white dark:bg-amber-300 dark:text-slate-950">
       {children}
@@ -71,6 +72,7 @@ export default function DemoBanner() {
 function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [asking, setAsking] = useState<"startOwn" | "reset" | null>(null);
 
   // Saved data this page can't use. Says so and offers a reload — and nothing
   // else: no reset, no "start with my own data", nothing that could replace it.
@@ -87,12 +89,7 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
   }
 
   async function startOwn() {
-    if (
-      !confirm(
-        "Remove the demo data and start with an empty Ikid of your own? Your data will be kept in this browser only — nothing is uploaded.",
-      )
-    )
-      return;
+    setAsking(null);
     setBusy(true);
     setError(null);
     try {
@@ -107,7 +104,7 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
   }
 
   async function reset() {
-    if (!confirm("Regenerate the demo data from its seed? Anything you changed in this profile will be replaced.")) return;
+    setAsking(null);
     setBusy(true);
     setError(null);
     try {
@@ -128,25 +125,46 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
         role="status"
         className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-2 gap-y-1"
       >
-        <DemoChip />
-        {/* One line, always. The full paragraph moved behind the ⓘ: the banner
-            has to be on every screen, and a five-line block of explanation
-            repeated on every screen stops being read and starts being scrolled
-            past — on a phone it was consuming the entire first viewport.
-            What survives here is the only sentence that must land. */}
-        <span className="min-w-0 flex-1 text-[13px] font-bold text-amber-800 dark:text-amber-300">
-          None of these numbers are real.
-        </span>
-        <DetailToggle profile={data.profile} range={data.range} storage={data.browserStorage} />
-        <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={reset} disabled={busy}>
-          {busy ? "Working…" : "↺ Reset"}
-        </button>
-        {data.browserStorage && (
-          <button className="btn-primary shrink-0 !py-1 text-xs" onClick={startOwn} disabled={busy}>
-            Start with my own data →
+        {/* Two groups that wrap as units: what this is, then what to do.
+            On a phone the actions drop to a second row together instead of
+            squeezing the sentence into a sliver beside them. */}
+        <div className="flex min-w-0 flex-1 basis-64 items-center gap-2">
+          <DemoChip />
+          {/* One line, always. The full paragraph moved behind the ⓘ: the banner
+              has to be on every screen, and a five-line block of explanation
+              repeated on every screen stops being read and starts being scrolled
+              past — on a phone it was consuming the entire first viewport.
+              What survives here is the only sentence that must land. */}
+          <span className="min-w-0 flex-1 text-[13px] font-bold text-amber-800 dark:text-amber-300">
+            None of these numbers are real.
+          </span>
+          <DetailToggle profile={data.profile} range={data.range} storage={data.browserStorage} />
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={() => setAsking("reset")} disabled={busy}>
+            {busy ? "Working…" : "↺ Start the sample over"}
           </button>
-        )}
+          {data.browserStorage && (
+            <button className="btn-primary shrink-0 !py-1 text-xs" onClick={() => setAsking("startOwn")} disabled={busy}>
+              Start with my own data →
+            </button>
+          )}
+        </div>
       </div>
+      {asking === "startOwn" && (
+        <ConfirmDialog
+          {...START_OWN_CONFIRM}
+          onConfirm={() => void startOwn()}
+          onCancel={() => setAsking(null)}
+        />
+      )}
+      {asking === "reset" && (
+        <ConfirmDialog
+          {...RESET_SAMPLE_CONFIRM}
+          onConfirm={() => void reset()}
+          onCancel={() => setAsking(null)}
+        />
+      )}
       {error && (
         <div className="mx-auto mt-2 w-full max-w-[1200px]">
           <ErrorNote message={error} />
@@ -325,11 +343,14 @@ function DetailToggle({ profile, range, storage }: {
 
   return (
     <>
+      {/* The pill is drawn inside the button rather than being it, so on a
+          touch screen the button grows to 44px (`tap-size`) and the pill
+          stays the size it is. */}
       <button
         type="button"
-        className="shrink-0 rounded-full border border-amber-800/40 px-[7px] text-[12px] font-bold leading-[18px] text-amber-800 hover:bg-amber-800 hover:text-white dark:border-amber-300/40 dark:text-amber-300 dark:hover:bg-amber-300 dark:hover:text-slate-950"
+        className="tap-size group inline-flex shrink-0 items-center justify-center"
         aria-expanded={open}
-        aria-label={open ? "Hide demo details" : "What is demo data?"}
+        aria-label={open ? "Hide sample data details" : "What is sample data?"}
         onClick={() => (open ? setOpen(false) : show())}
         onMouseEnter={show}
         onMouseLeave={hide}
@@ -337,7 +358,12 @@ function DetailToggle({ profile, range, storage }: {
         onBlur={hide}
         onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
       >
-        i
+        <span
+          aria-hidden="true"
+          className="rounded-full border border-amber-800/40 px-[7px] text-[12px] font-bold leading-[18px] text-amber-800 group-hover:bg-amber-800 group-hover:text-white dark:border-amber-300/40 dark:text-amber-300 dark:group-hover:bg-amber-300 dark:group-hover:text-slate-950"
+        >
+          i
+        </span>
       </button>
       {open && (
         <p
@@ -346,21 +372,19 @@ function DetailToggle({ profile, range, storage }: {
           onMouseLeave={hide}
           className="absolute left-0 right-0 top-full z-30 border-l-2 border-amber-600 bg-amber-50 px-4 py-2 text-[13px] text-slate-700 shadow-lg dark:border-amber-300 dark:bg-slate-900 dark:text-slate-300"
         >
-          You are in the <b>{profile}</b> profile, filled with invented accounts and made-up
-          merchants generated on this machine
-          {range && <> covering {range.from} to {range.to}</>}
-          .{" "}
           {storage ? (
-            storage.enabled ? (
-              <>
-                Changes you make are saved in this browser only — never sent anywhere — and are still
-                here next time you open this page. Clearing site data, or <b>↺ Reset</b>, removes them.
-              </>
-            ) : (
-              <>This browser can't store data for this page, so changes last until you reload.</>
-            )
+            <>
+              This is sample data: made-up accounts and shops, created in this browser.{" "}
+              {storage.enabled
+                ? <>Changes you make are kept only in this browser.</>
+                : <>This browser can't keep anything for this page, so changes last until you reload.</>}
+            </>
           ) : (
-            <>Your own data is in a separate database file and is untouched.</>
+            <>
+              This is sample data: made-up accounts and shops, created on this computer in the{" "}
+              <b>{profile}</b> profile{range && <>, covering {range.from} to {range.to}</>}. Your own data
+              is in a separate file and is untouched.
+            </>
           )}
         </p>
       )}

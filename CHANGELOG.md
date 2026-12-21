@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+**Ikid in the browser asks how you want to start, and saves nothing until you choose**
+
+A first visit used to fill the browser with two years of invented numbers and
+save them before you had said what you came for. Now the first screen asks:
+start with your own data, try the sample data, or bring back a backup file.
+Nothing is stored until you pick one, and the choice is remembered. A private
+window says up front that it won't keep anything. Data Ikid can't read, or that
+a newer Ikid saved, still opens read-only instead of this screen.
+
+An empty Ikid now shows "Add your first statement" and how to get one from your
+bank, instead of a dashboard of zeros. Restoring a backup says how many
+transactions came back, and is saved before the page reloads.
+
+The words changed too. The banner says "Sample data" and "Start the sample
+over", and both of its questions are proper dialogs with plain answers. The
+page that introduces the browser version no longer talks about `npm` or a
+sandbox: it says your statements are read and kept on this device, with no
+account to create. The menu button, the account button and the ⓘ in the banner
+are now 44px on touch screens.
+
 **Ikid works on a phone, and its dialogs work with a keyboard**
 
 On an iPhone, the transactions list and the import review were wide tables:

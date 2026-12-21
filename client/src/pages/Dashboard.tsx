@@ -5,7 +5,9 @@ import {
   Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import type { DashboardSummary, MonthlyPoint, NetWorthSummary } from "@shared/types";
+import type { DemoStatusDTO } from "@shared/demo";
 import { useFetch } from "../hooks/useFetch";
+import { IS_DEMO } from "../lib/api";
 import { fmtDate, fmtMoney, fmtMonth, fmtSigned, fmtSignedCompact, monthInputValue, pct } from "../lib/format";
 import { Badge, Card, ErrorNote, Modal, ProgressBar, Spinner, StatCard } from "../components/ui";
 import { MonthBreakdownModal } from "../components/MonthBreakdownModal";
@@ -147,6 +149,36 @@ function CspDetailModal({ csp, onClose, onOpenCategory }: {
   );
 }
 
+/**
+ * What an empty Ikid shows instead of a dashboard of zeros: the one thing to
+ * do next, and how. A health score and empty charts on day one say "you're
+ * doing badly" when the truth is "nothing's here yet".
+ */
+function FirstStatement() {
+  return (
+    <div className="card mx-auto max-w-xl space-y-4 py-8 text-center">
+      <h1 className="font-heading text-2xl font-extrabold tracking-tight">Add your first statement</h1>
+      <p className="text-slate-700 dark:text-slate-300">
+        Download a statement from your bank's website (usually under Statements, Activity or Download) as a
+        CSV or PDF file, then add it here. It's read on this device; nothing is uploaded.
+      </p>
+      <div>
+        <button className="btn-primary !px-6 !py-3 !text-base" onClick={() => window.dispatchEvent(new Event("ikid:open-import"))}>
+          Add a statement
+        </button>
+      </div>
+      <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm">
+        <a href="#/transactions" className="font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
+          Add a transaction by hand
+        </a>
+        <a href="#/settings" className="font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
+          I have a backup file
+        </a>
+      </div>
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const c = useChartColors();
   // Month/range live in the URL so browser Back returns to the exact view.
@@ -188,6 +220,14 @@ export default function Dashboard() {
   const [breakdownMonth, setBreakdownMonth] = useState<string | null>(null);
   const [cspOpen, setCspOpen] = useState(false);
   const [totalsOpen, setTotalsOpen] = useState(false);
+  // Nothing at all yet: show the way in rather than a page of zeros. In the
+  // browser build, not over sample data (someone may have deleted every
+  // sample transaction) and not while saved data is read-only, where adding
+  // a statement would only be refused.
+  const { data: txnCount } = useFetch<{ total: number }>("/api/transactions?pageSize=1");
+  const { data: demo } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
+  const notOwnData = IS_DEMO && (!demo || demo.isDemo || !!demo.browserStorage?.readOnly);
+  const empty = txnCount?.total === 0 && !notOwnData;
 
   /** Jump to the Transactions page filtered to a category and this view's date range. */
   function openCategory(c: { id: number | null }) {
@@ -196,6 +236,7 @@ export default function Dashboard() {
     navigate(`/transactions?from=${s.from}&to=${s.to}${cat}`, { state: { back: true } });
   }
 
+  if (empty) return <FirstStatement />;
   if (loading && !s) return <Spinner />;
   if (error) return <ErrorNote message={error} />;
   if (!s) return null;

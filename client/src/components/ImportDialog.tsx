@@ -7,6 +7,7 @@ import { ErrorNote, Modal, Spinner } from "./ui";
 import type { DemoStatusDTO } from "@shared/demo";
 import { useFetch } from "../hooks/useFetch";
 import { dropZoneCopy, reviewRowSkipped, reviewRowStatus } from "../lib/phoneUi";
+import { START_OWN_CONFIRM } from "../lib/sampleDataCopy";
 
 /** True on a touch screen, where there's nothing to drag a file from. */
 function useCoarsePointer(): boolean {
@@ -36,6 +37,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   // Browser build only: is it showing the generated demo, or the visitor's own data?
   const { data: demoStatus } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
   const [startingOwn, setStartingOwn] = useState(false);
+  const [confirmingOwn, setConfirmingOwn] = useState(false);
   const [parsingPdf, setParsingPdf] = useState(false);
   const drop = dropZoneCopy(useCoarsePointer());
 
@@ -154,14 +156,34 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
       </Modal>
     );
   }
+  // Asked inline, in this same dialog: a second dialog on top of this one
+  // would be one more thing to close.
+  if (IS_DEMO && demoStatus?.isDemo && confirmingOwn) {
+    return (
+      <Modal title={START_OWN_CONFIRM.title} onClose={onClose}>
+        <div className="space-y-4 text-sm">
+          {error && <ErrorNote message={error} />}
+          <p className="text-slate-700 dark:text-slate-300">{START_OWN_CONFIRM.body}</p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button className="btn-ghost" onClick={() => setConfirmingOwn(false)} disabled={startingOwn}>
+              {START_OWN_CONFIRM.cancelLabel}
+            </button>
+            <button className="btn-primary" onClick={startOwn} disabled={startingOwn} data-autofocus="">
+              {startingOwn ? "Clearing…" : START_OWN_CONFIRM.confirmLabel}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    );
+  }
   if (IS_DEMO && demoStatus?.isDemo) {
     return (
       <Modal title="Import statement" onClose={onClose}>
         <div className="space-y-3 text-sm">
           {error && <ErrorNote message={error} />}
           <p className="text-slate-700 dark:text-slate-300">
-            <b>You're looking at demo data.</b> Your statement won't be mixed in with two years of
-            invented transactions. Start with your own data and import it into a clean Ikid instead.
+            <b>You're looking at sample data.</b> Your statement won't be mixed in with two years of
+            made-up transactions. Start with your own data and add it to an empty Ikid instead.
           </p>
           <div className="rounded-surface border border-slate-200 p-3 dark:border-slate-800">
             <div className="mb-1.5 font-semibold">What happens to your file</div>
@@ -174,9 +196,9 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
             </ul>
           </div>
           <div className="flex flex-wrap justify-end gap-2 pt-1">
-            <button className="btn-ghost" onClick={onClose}>Keep exploring the demo</button>
-            <button className="btn-primary" onClick={startOwn} disabled={startingOwn}>
-              {startingOwn ? "Clearing…" : "Start with my own data →"}
+            <button className="btn-ghost" onClick={onClose}>Keep the sample data</button>
+            <button className="btn-primary" onClick={() => setConfirmingOwn(true)}>
+              Start with my own data
             </button>
           </div>
         </div>

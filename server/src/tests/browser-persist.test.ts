@@ -13,7 +13,7 @@ import {
   setSnapshotSchema, SNAPSHOT_VERSION, startEmpty,
 } from "../../../client/src/demo/index.js";
 import { classifySnapshot, type PersistBackend, type Snapshot } from "../../../client/src/demo/persist.js";
-import { noteOtherTabSaved } from "../../../client/src/demo/store.js";
+import { noteOtherTabSaved, setAskOnFirstVisit } from "../../../client/src/demo/store.js";
 
 type Goal = { id: number; name: string; deadline: string | null };
 const goals = () => handle("GET", "/api/goals", undefined) as Promise<Goal[]>;
@@ -22,6 +22,8 @@ const txnTotal = async () =>
 
 let backend: ReturnType<typeof memoryBackend>;
 const reload = () => setPersistBackend(backend);
+/** A first visit holds nothing until the person chooses; most of these choose the sample data. */
+const sample = () => handle("POST", "/api/demo/load", undefined);
 
 beforeEach(() => {
   backend = memoryBackend();
@@ -29,8 +31,8 @@ beforeEach(() => {
 });
 
 describe("browser persistence", () => {
-  it("saves the generated world on first visit, so the second opens on the same data", async () => {
-    await ready();
+  it("saves the sample data once chosen, so the second visit opens on the same data", async () => {
+    await sample();
     await flush();
     const saved = await backend.load();
     expect(saved?.version).toBe(SNAPSHOT_VERSION);
@@ -43,7 +45,7 @@ describe("browser persistence", () => {
   }, 30_000);
 
   it("keeps a change across a reload, with dates still dates", async () => {
-    await ready();
+    await sample();
     await handle("POST", "/api/goals", { name: "Persist-test fund", targetAmount: 5000, deadline: "2027-06-01" });
     await flush();
 
@@ -61,7 +63,7 @@ describe("browser persistence", () => {
   }, 30_000);
 
   it("keeps ids unique after a reload", async () => {
-    await ready();
+    await sample();
     const a = (await handle("POST", "/api/goals", { name: "A" })) as Goal;
     await flush();
     reload();
@@ -70,7 +72,7 @@ describe("browser persistence", () => {
   }, 30_000);
 
   it("collapses a burst of changes into one write", async () => {
-    await ready();
+    await sample();
     await flush();
     const savesBefore = backend.saves;
     await Promise.all([
@@ -83,7 +85,7 @@ describe("browser persistence", () => {
   }, 30_000);
 
   it("doesn't write on reads", async () => {
-    await ready();
+    await sample();
     await flush();
     const savesBefore = backend.saves;
     await goals();
@@ -93,7 +95,7 @@ describe("browser persistence", () => {
   }, 30_000);
 
   it("reset replaces the saved data too, not just the in-memory copy", async () => {
-    await ready();
+    await sample();
     await handle("POST", "/api/goals", { name: "Gone after reset" });
     await flush();
     await reset();
@@ -112,7 +114,7 @@ describe("browser persistence", () => {
       clear: async () => {},
     };
     setPersistBackend(failing);
-    await ready();
+    await startEmpty();
     await handle("POST", "/api/goals", { name: "Still works" });
     await flush();
     expect((await goals()).some((g) => g.name === "Still works")).toBe(true);
@@ -282,13 +284,35 @@ describe("saved data this page can't use is never written over", () => {
     expect(await b.load()).toEqual(before);
   }, 30_000);
 
-  it("still generates the sample data when nothing is stored at all", async () => {
+  it("a first visit saves nothing and reports firstRun", async () => {
     const b = memoryBackend();
     setPersistBackend(b);
-    expect(await txnTotal()).toBeGreaterThan(500);
+    expect(await txnTotal()).toBe(0);
     expect(persistStatus().readOnly).toBeNull();
+    expect(persistStatus().firstRun).toBe(true);
+    // Even a change made before choosing isn't saved.
+    await handle("POST", "/api/goals", { name: "Before choosing" });
     await flush();
-    expect((await b.load())?.version).toBe(SNAPSHOT_VERSION);
+    expect(await b.load()).toBeNull();
+    expect(b.saves).toBe(0);
+  }, 30_000);
+
+  it("with the first-visit question switched off, still generates and saves the sample data", async () => {
+    const b = memoryBackend();
+    setAskOnFirstVisit(false);
+    try {
+      setPersistBackend(b);
+      expect(await txnTotal()).toBeGreaterThan(500);
+      expect(persistStatus()).toMatchObject({ readOnly: null, firstRun: false });
+      await flush();
+      expect((await b.load())?.version).toBe(SNAPSHOT_VERSION);
+
+      setPersistBackend(b); // reload: the same data, not a regeneration
+      expect(await txnTotal()).toBeGreaterThan(500);
+      expect(persistStatus().lastSavedAt).not.toBeNull();
+    } finally {
+      setAskOnFirstVisit();
+    }
   }, 30_000);
 });
 

@@ -27,7 +27,10 @@ interface Acct {
 
 beforeEach(async () => {
   await ready();
-  await post("/api/demo/reset");
+  // The first test chooses the sample data (a first visit holds none); the
+  // rest start it over.
+  const { isDemo } = (await handle("GET", "/api/demo/status", undefined)) as { isDemo: boolean };
+  await post(isDemo ? "/api/demo/reset" : "/api/demo/load");
 });
 
 /**

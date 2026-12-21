@@ -19,7 +19,9 @@ import {
 import { mayHoldLegacyHashes, restoreHasher } from "@engine/hashRecovery.js";
 import { aliasKey } from "@engine/merchantCore.js";
 import { DemoHttpError, route } from "./router.js";
-import { LAST_EXPORT_KEY, db, insert, refuseIfReadOnly, scheduleSave, type DemoStore, type Row } from "./store.js";
+import {
+  LAST_EXPORT_KEY, db, endFirstRun, insert, refuseIfReadOnly, saveReplacementNow, scheduleSave, type DemoStore, type Row,
+} from "./store.js";
 import { asDate } from "./data.js";
 import { isDemoData } from "./imports.js";
 
@@ -367,7 +369,15 @@ route("POST /api/settings/import.json", async ({ body, query }) => {
   }
 
   try {
-    return { ok: true, mode, summary: restore(payload, mode) };
+    const summary = restore(payload, mode);
+    if (mode === "replace") {
+      // Restoring a backup file is one of the three ways to start: from here
+      // on, the browser keeps what it holds. Saved before answering, because
+      // the page reloads as soon as it hears back.
+      endFirstRun();
+      await saveReplacementNow();
+    }
+    return { ok: true, mode, summary };
   } catch (e) {
     if (e instanceof ImportFormatError) throw new DemoHttpError(400, e.message);
     throw e;

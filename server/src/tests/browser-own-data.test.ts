@@ -20,7 +20,10 @@ beforeEach(() => {
 });
 
 describe("starting with your own data", () => {
-  it("first visit is the demo", async () => {
+  it("first visit holds nothing until a choice; sample data is one choice", async () => {
+    expect((await status()).isDemo).toBe(false);
+    expect(await total()).toBe(0);
+    await handle("POST", "/api/demo/load", undefined);
     expect((await status()).isDemo).toBe(true);
     expect(await total()).toBeGreaterThan(500);
   }, 30_000);

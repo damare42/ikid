@@ -14,9 +14,11 @@
  *
  * The store lives in memory while the page is open and is saved to this
  * browser's IndexedDB after every change (see persist.ts), so a reload picks
- * up where the visitor left off. Only the first visit — or a reset — runs the
- * generator. Where IndexedDB is unavailable it degrades to the old behaviour:
- * in memory, regenerated on reload.
+ * up where the visitor left off. A first visit saves nothing: it holds only
+ * the default categories and rules in memory and reports `firstRun`, so the
+ * welcome screen can ask what the person wants — sample data, their own, or
+ * a backup file — and only that choice is saved (see `ASK_ON_FIRST_VISIT`).
+ * Where IndexedDB is unavailable everything stays in memory until reload.
  *
  * Saved data this build can't use — written by a newer build, or unreadable —
  * is never replaced. The page opens read-only instead (see `readOnlyState`).
@@ -235,6 +237,34 @@ export interface ReadOnlyState {
 
 let readOnly: ReadOnlyState | null = null;
 
+/**
+ * Whether a first visit asks before anything is saved. When true, a browser
+ * with nothing stored opens holding only the default categories and rules,
+ * saves nothing, and reports `firstRun` until the person picks sample data,
+ * their own data or a backup file. When false, a first visit generates the
+ * sample data and saves it straight away — what a sample-only build wants.
+ */
+const ASK_ON_FIRST_VISIT = true;
+let askOnFirstVisit = ASK_ON_FIRST_VISIT;
+
+/** Tests only: try the other first-visit behaviour. Takes effect on the next start. */
+export function setAskOnFirstVisit(ask: boolean = ASK_ON_FIRST_VISIT): void {
+  askOnFirstVisit = ask;
+  setPersistBackend(backend);
+}
+
+/**
+ * Nothing is stored and the person hasn't chosen how to start yet. While set,
+ * nothing is saved — not even a change — so leaving the welcome screen
+ * without choosing leaves this browser exactly as it was.
+ */
+let firstRun = false;
+
+/** The person chose how to start: from here on, changes are saved. */
+export function endFirstRun(): void {
+  firstRun = false;
+}
+
 export const readOnlyState = (): ReadOnlyState | null => readOnly;
 
 /**
@@ -269,6 +299,7 @@ export function setPersistBackend(b: PersistBackend | null): void {
   lastSavedAt = null;
   saveError = null;
   readOnly = null;
+  firstRun = false;
   loadedGeneration = null;
   unsavedChanges = 0;
   staleFromOtherTab = false;
@@ -293,6 +324,8 @@ export interface PersistStatus {
   lastExportAt: string | null;
   readOnly: ReadOnlyState | null;
   otherTab: OtherTabNotice | null;
+  /** Nothing stored and no choice made yet: show the welcome screen. */
+  firstRun: boolean;
 }
 
 /**
@@ -308,6 +341,7 @@ export const persistStatus = (): PersistStatus => ({
   lastExportAt: (store.setting.find((s) => s.key === LAST_EXPORT_KEY)?.value as string) ?? null,
   readOnly,
   otherTab,
+  firstRun,
 });
 
 type WriteResult = "saved" | "conflict" | "failed" | "skipped";
@@ -315,7 +349,8 @@ type WriteResult = "saved" | "conflict" | "failed" | "skipped";
 async function writeOnce(): Promise<WriteResult> {
   // Read-only means the record on disk is something this page can't use;
   // writing anything would replace it. This is the guarantee, not the router.
-  if (!backend || readOnly) return "skipped";
+  // Before the first choice nothing is saved, by design (see `firstRun`).
+  if (!backend || readOnly || firstRun) return "skipped";
   const carrying = unsavedChanges;
   const snapshot: Snapshot<DemoStore> = {
     version: schema.version,
@@ -377,7 +412,7 @@ function startSave(): Promise<void> {
  * changes (a bulk edit, a merge) collapses into one write.
  */
 export function scheduleSave(): void {
-  if (!backend || readOnly) return;
+  if (!backend || readOnly || firstRun) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -550,6 +585,9 @@ async function loadSnapshot(): Promise<Loaded> {
 /** Make a loaded snapshot (or a read-only verdict) what this tab holds. */
 function applyLoaded(loaded: Exclude<Loaded, { kind: "absent" }>): void {
   readOnly = null;
+  // Something is stored — this one's, or another tab's choice — so this is
+  // no longer a first visit.
+  firstRun = false;
   if (loaded.kind === "ok") {
     store = loaded.snapshot.store;
     nextId = loaded.snapshot.nextId;
@@ -584,9 +622,12 @@ async function generate(): Promise<void> {
  * whichever screen loads first pays the cost and the rest are instant.
  *
  * A saved snapshot wins; an older one is migrated and saved back. One this
- * build can't use leaves the page read-only (see `ReadOnlyState`). Only when
- * nothing is saved at all is the world generated and saved straight away, so the second visit opens on the same data as the first
- * rather than on a regeneration anchored to a different day.
+ * build can't use leaves the page read-only (see `ReadOnlyState`). When
+ * nothing is saved at all, the page holds the default categories and rules,
+ * saves nothing and reports `firstRun` (see `ASK_ON_FIRST_VISIT`). With that
+ * switch off, the world is generated and saved straight away instead, so the
+ * second visit opens on the same data as the first rather than on a
+ * regeneration anchored to a different day.
  *
  * The generator's anchor is today, deliberately. A demo whose newest
  * transaction is from two years ago looks abandoned, and the bills
@@ -605,6 +646,13 @@ export function ready(): Promise<void> {
       }
       readOnly = null;
       loadedGeneration = null;
+      if (askOnFirstVisit) {
+        store = EMPTY();
+        nextId = 0;
+        seedCategoriesAndRules();
+        firstRun = true;
+        return;
+      }
       await generate();
       scheduleSave();
     })();
@@ -631,6 +679,18 @@ async function commitReplacement(): Promise<void> {
 }
 
 /**
+ * Save a store just replaced from a backup file now, rather than after the
+ * usual short delay: the page reloads straight after a restore, and a
+ * delayed save could be lost with it. Refused, like a reset, if another tab
+ * saved first. Call only from inside a change.
+ */
+export async function saveReplacementNow(): Promise<void> {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  await commitReplacement();
+}
+
+/**
  * Clear everything and keep only the default categories and rules — the same
  * starting point `npm start` gives a fresh install. This is "start with my
  * own data": the generated world is gone, and nothing in the store is marked
@@ -648,6 +708,9 @@ export async function startEmpty(): Promise<void> {
     seedCategoriesAndRules();
   })();
   await seeded;
+  // Cleared even with no storage (a private window), or the welcome screen
+  // would come back forever.
+  firstRun = false;
   await commitReplacement();
 }
 
@@ -660,5 +723,6 @@ export async function reset(): Promise<void> {
   await writing;
   seeded = generate();
   await seeded;
+  firstRun = false;
   await commitReplacement();
 }

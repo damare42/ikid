@@ -81,6 +81,12 @@
     width: 20px;
     height: 20px;
   }
+  /* An icon button that is smaller than a finger with a mouse (the menu
+     button, the account avatar, the ⓘ): at least 44px on a touch screen. */
+  .tap-size {
+    min-width: 44px;
+    min-height: 44px;
+  }
   /* A label round a checkbox, so the box itself can stay small. */
   .tap-target {
     display: inline-flex;

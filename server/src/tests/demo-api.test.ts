@@ -19,8 +19,11 @@ import { DemoHttpError, handle, ready } from "../../../client/src/demo/index.js"
 const get = (url: string) => handle("GET", url, undefined);
 const post = (url: string, body?: unknown) => handle("POST", url, body);
 
+// A first visit holds nothing until the person chooses; these tests are about
+// the sample data, so they choose it.
 beforeAll(async () => {
   await ready();
+  await post("/api/demo/load");
 }, 30_000);
 
 // ---------------------------------------------------------------------------

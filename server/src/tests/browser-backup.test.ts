@@ -65,7 +65,7 @@ describe("browser backup", () => {
     await ownDataWithSomeOfEverything();
     const before = await exportDoc();
 
-    setPersistBackend(memoryBackend()); // a different browser: starts on the demo
+    setPersistBackend(memoryBackend()); // a different browser, on its first visit
     await restore(JSON.parse(JSON.stringify(before)), "replace");
     const after = await exportDoc();
 
@@ -78,6 +78,7 @@ describe("browser backup", () => {
     const doc = await exportDoc();
     const backend = memoryBackend();
     setPersistBackend(backend);
+    await handle("POST", "/api/demo/load", undefined);
     expect((await status()).isDemo).toBe(true);
     await restore(doc, "replace");
     await flush();
@@ -116,6 +117,7 @@ describe("browser backup", () => {
     const doc = await exportDoc();
 
     setPersistBackend(memoryBackend());
+    await handle("POST", "/api/demo/load", undefined);
     expect((await status()).isDemo).toBe(true);
     await expect(restore(doc, "merge")).rejects.toThrow(/replace all/);
     await restore(doc, "replace");
@@ -240,7 +242,8 @@ describe("a backup holds the whole store", () => {
     await everyTableFilled();
     const doc = await exportDoc();
     setPersistBackend(memoryBackend());
-    await ready(); // the demo, which has quarters of its own
+    await ready();
+    await handle("POST", "/api/demo/load", undefined); // the sample data, which has quarters of its own
     expect(db().investmentQuarter.length).toBeGreaterThan(0);
 
     await restore(doc, "replace");

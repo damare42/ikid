@@ -90,6 +90,12 @@ export interface BrowserStorageStatus {
    * tab of the same browser. Shown once, until dismissed.
    */
   otherTab?: BrowserOtherTabNotice | null;
+  /**
+   * Nothing is stored yet and the person hasn't chosen how to start (sample
+   * data, their own, or a backup file). Nothing is saved while this is true;
+   * the app shows the welcome screen. Never true while `readOnly` is set.
+   */
+  firstRun?: boolean;
 }
 
 export interface BrowserOtherTabNotice {

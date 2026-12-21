@@ -52,6 +52,7 @@ beforeEach(async () => {
 
 describe("statement import in the browser", () => {
   it("is refused on demo data, so a real statement never mixes with invented ones", async () => {
+    await handle("POST", "/api/demo/load", undefined);
     await expect(preview(form("s.csv", CSV, "text/csv"))).rejects.toThrow(/Start with my own data/);
   }, 30_000);
 
