@@ -122,12 +122,17 @@ const transactionSchema = z.object({
   import: importRefSchema.nullable().optional(),
 });
 
-const ruleSchema = z.object({
-  keyword: z.string().min(1),
-  priority: z.number().default(0),
-  source: z.string().default("user"),
-  category: z.string().min(1),
-});
+const ruleSchema = z
+  .object({
+    keyword: z.string().min(1),
+    priority: z.number().default(0),
+    source: z.string().default("user"),
+    category: z.string().min(1),
+  })
+  // Built-in rules always rank at 0 in both builds. Backups from the old
+  // browser build carry them at their keyword length, which would let a
+  // built-in beat a correction the person made; restore them at 0.
+  .transform((r) => (r.source === "default" ? { ...r, priority: 0 } : r));
 
 const budgetSchema = z.object({
   category: z.string().min(1),

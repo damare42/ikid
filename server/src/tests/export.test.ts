@@ -200,6 +200,22 @@ describe("parseExportDocument (untrusted input)", () => {
     expect(parsed.data.settings).toEqual({});
   });
 
+  it("restores built-in rules at priority 0, whatever an old browser backup says", () => {
+    const old = {
+      format: EXPORT_FORMAT, version: 1, exportedAt: new Date().toISOString(), appVersion: "browser",
+      data: {
+        transactions: [],
+        rules: [
+          { keyword: "STARBUCKS", priority: 9, source: "default", category: "Dining" },
+          { keyword: "MALEDA", priority: 7, source: "learned", category: "Groceries" },
+        ],
+      },
+    };
+    const rules = parseExportDocument(old).data.rules;
+    expect(rules.find((r) => r.keyword === "STARBUCKS")?.priority).toBe(0);
+    expect(rules.find((r) => r.keyword === "MALEDA")?.priority).toBe(7);
+  });
+
   it("reads a version-1 file, which has no quarters, account types, aliases or cleared flags", () => {
     const v1 = {
       format: EXPORT_FORMAT, version: 1, exportedAt: new Date().toISOString(),

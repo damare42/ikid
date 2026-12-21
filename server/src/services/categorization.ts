@@ -17,12 +17,33 @@ export interface MatchRule {
 
 const SOURCE_WEIGHT: Record<string, number> = { learned: 3, user: 2, default: 1 };
 
+const isWordChar = (c: string | undefined) => c != null && /[A-Z0-9]/.test(c);
+
+/**
+ * Does `keyword` occur in `haystack` (both upper-case)? A space at either end
+ * of a keyword means "a word ends here": "IRS " must not match the IRS inside
+ * FIRST, nor "CON ED " the CON ED inside BACON EDITION. Without that space a
+ * keyword matches anywhere, as it always has.
+ */
+export function keywordMatches(haystack: string, keyword: string): boolean {
+  const kw = keyword.toUpperCase().trim();
+  if (!kw) return false;
+  const wordStart = /^\s/.test(keyword);
+  const wordEnd = /\s$/.test(keyword);
+  for (let i = haystack.indexOf(kw); i !== -1; i = haystack.indexOf(kw, i + 1)) {
+    if (wordStart && isWordChar(haystack[i - 1])) continue;
+    if (wordEnd && isWordChar(haystack[i + kw.length])) continue;
+    return true;
+  }
+  return false;
+}
+
 export function categorize(text: string, rules: MatchRule[]): MatchRule | null {
   const haystack = text.toUpperCase();
   let best: MatchRule | null = null;
   for (const rule of rules) {
     const kw = rule.keyword.toUpperCase().trim();
-    if (!kw || !haystack.includes(kw)) continue;
+    if (!keywordMatches(haystack, rule.keyword)) continue;
     if (
       !best ||
       rule.priority > best.priority ||
@@ -136,7 +157,7 @@ export function extractMerchant(description: string): string {
 
 const mentions = (description: string, keywords: string[]): boolean => {
   const d = description.toUpperCase();
-  return keywords.some((k) => d.includes(k.toUpperCase()));
+  return keywords.some((k) => keywordMatches(d, k));
 };
 
 /**

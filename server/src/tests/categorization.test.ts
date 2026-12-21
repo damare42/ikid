@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categorize, extractMerchant, isTransferDescription, type MatchRule } from "../services/categorization.js";
+import { categorize, extractMerchant, keywordMatches, isTransferDescription, type MatchRule } from "../services/categorization.js";
 
 const rules: MatchRule[] = [
   { keyword: "STARBUCKS", categoryId: 1, priority: 0, source: "default" },
@@ -107,5 +107,33 @@ describe("stripping the trailing city and state", () => {
       "POS PURCHASE MALEDA MARKET",
     ].map(extractMerchant));
     expect([...names]).toEqual(["Maleda Market"]);
+  });
+});
+
+describe("a space at the end of a keyword means a whole word", () => {
+  const rule = (keyword: string): MatchRule => ({ keyword, categoryId: 1, priority: 0, source: "default" });
+
+  it("doesn't find IRS inside FIRST, or CON ED inside BACON EDITION", () => {
+    expect(keywordMatches("FIRST NATIONAL BANK", "IRS ")).toBe(false);
+    expect(keywordMatches("BACON EDITION BOOKS", "CON ED ")).toBe(false);
+    expect(categorize("FIRST NATIONAL BANK MORTGAGE", [rule("IRS ")])).toBeNull();
+  });
+
+  it("still matches the real thing, at the end of the text too", () => {
+    expect(keywordMatches("IRS TREAS 310 TAX REF", "IRS ")).toBe(true);
+    expect(keywordMatches("PAYMENT TO IRS", "IRS ")).toBe(true);
+    expect(keywordMatches("CON ED OF NY 12/01", "CON ED ")).toBe(true);
+    expect(keywordMatches("QT 1234 ATLANTA", "QT ")).toBe(true);
+    expect(keywordMatches("QTY DISCOUNT STORE", "QT ")).toBe(false);
+  });
+
+  it("a leading space means the word starts there", () => {
+    expect(keywordMatches("AMC THEATRES", " AMC")).toBe(true);
+    expect(keywordMatches("CAMC HOSPITAL", " AMC")).toBe(false);
+  });
+
+  it("without a space a keyword still matches anywhere, as before", () => {
+    expect(keywordMatches("STARBUCKS#1234", "STARBUCKS")).toBe(true);
+    expect(keywordMatches("UBEREATS", "UBER")).toBe(true);
   });
 });

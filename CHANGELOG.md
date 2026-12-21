@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**"IRS" no longer matches First National Bank**
+
+A rule keyword that ends in a space means a whole word — "IRS " for tax
+payments, "CON ED " for the utility, "QT " for the petrol station — but the
+space was being trimmed before matching. So "FIRST NATIONAL BANK" was filed as
+Taxes and "BACON EDITION" as Utilities. A space at either end of a keyword now
+means the word starts or ends there; keywords without one match anywhere, as
+before. Restoring a backup from the old browser version also puts built-in
+rules back at their normal rank, so they can't outrank your own corrections.
+
 **A first import comes out right, and the review says which rows to check**
 
 Importing a normal bank statement with the built-in rules used to get several
