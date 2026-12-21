@@ -15,10 +15,21 @@ import { saveBackupFile } from "../lib/browserBackup";
 import { backupReadyLine, sinceLastBackupLine } from "../lib/backupNudge";
 import { ErrorNote } from "./ui";
 
-export function KeepItSafe({ hadBackup, storage }: {
+/**
+ * Whether the done step offers a backup at all: always on a first import (no
+ * backup yet), otherwise only when there's something new since the last one.
+ */
+export function keepItSafeOffers(hadBackup: boolean, storage: BrowserStorageStatus): boolean {
+  if (!hadBackup) return true;
+  return (storage.newSinceBackup ?? 0) > 0 && !!storage.lastExportAt;
+}
+
+export function KeepItSafe({ hadBackup, storage, onSettled }: {
   /** Whether a backup file existed before this import. */
   hadBackup: boolean;
   storage: BrowserStorageStatus;
+  /** The offer was taken (file saved) or turned down ("Not now"). */
+  onSettled?: () => void;
 }) {
   const [state, setState] = useState<"offer" | "saving" | "dismissed">("offer");
   const [saved, setSaved] = useState<string | null>(null);
@@ -29,6 +40,7 @@ export function KeepItSafe({ hadBackup, storage }: {
     setError(null);
     try {
       setSaved(await saveBackupFile());
+      onSettled?.();
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -53,9 +65,10 @@ export function KeepItSafe({ hadBackup, storage }: {
     </button>
   );
 
+  if (!keepItSafeOffers(hadBackup, storage)) return null;
   if (hadBackup) {
     const n = storage.newSinceBackup ?? 0;
-    if (n <= 0 || !storage.lastExportAt) return null;
+    if (!storage.lastExportAt) return null;
     return (
       <div className="space-y-2 text-sm">
         <p className="text-slate-700 dark:text-slate-300">{sinceLastBackupLine(n, storage.lastExportAt)}</p>
@@ -77,7 +90,7 @@ export function KeepItSafe({ hadBackup, storage }: {
       </p>
       {error && <ErrorNote message={error} />}
       <div className="flex flex-wrap justify-end gap-2">
-        <button className="btn-ghost" onClick={() => setState("dismissed")} disabled={busy}>Not now</button>
+        <button className="btn-ghost" onClick={() => { setState("dismissed"); onSettled?.(); }} disabled={busy}>Not now</button>
         {saveButton}
       </div>
     </section>

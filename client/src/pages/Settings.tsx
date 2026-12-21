@@ -357,6 +357,13 @@ function uploadBackup(file: File, mode: "merge" | "replace") {
  * reloads onto the dashboard with a green message, so every screen starts
  * from the restored data and nobody is asked to reload by hand.
  */
+/**
+ * A label styled as a button round an sr-only file input. Tab lands on the
+ * input, which can't show a ring of its own, so the label shows it — the same
+ * treatment as the import drop zone.
+ */
+const FILE_LABEL_FOCUS = "focus-within:ring-2 focus-within:ring-brand-500 focus-within:ring-offset-2";
+
 function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void; onError: (m: string) => void }) {
   const { data: status } = useDemoStatus();
   const [busy, setBusy] = useState(false);
@@ -424,7 +431,7 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
       <p className="text-sm text-slate-600 dark:text-slate-300">{backupStatusLine(storage?.lastExportAt)}</p>
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" onClick={save} disabled={busy}>Save a backup file</button>
-        <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
+        <label className={`btn-ghost cursor-pointer ${FILE_LABEL_FOCUS} ${busy ? "pointer-events-none opacity-50" : ""}`}>
           {busy ? "Restoring…" : "Restore from a backup file…"}
           <input type="file" accept=".json,application/json" className="sr-only" onChange={pick("replace")} />
         </label>
@@ -435,7 +442,7 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
         <details className="text-sm">
           <summary className="cursor-pointer py-2 text-slate-600 dark:text-slate-300">More options</summary>
           <div className="mt-2 space-y-1">
-            <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
+            <label className={`btn-ghost cursor-pointer ${FILE_LABEL_FOCUS} ${busy ? "pointer-events-none opacity-50" : ""}`}>
               {MERGE_LABEL}
               <input type="file" accept=".json,application/json" className="sr-only" onChange={pick("merge")} />
             </label>
@@ -1014,6 +1021,14 @@ function MerchantsEditor({ merchants, onChanged }: {
   );
 }
 
+/** The same words the import dialog uses for the account types. */
+const ACCOUNT_TYPE_LABELS = [
+  { value: "checking", label: "Checking" },
+  { value: "savings", label: "Savings" },
+  { value: "credit", label: "Credit card" },
+  { value: "loan", label: "Loan" },
+] as const;
+
 function AccountsEditor({ accounts, onChanged }: { accounts: AccountDTO[]; onChanged: () => void }) {
   const [name, setName] = useState("");
   const [type, setType] = useState("checking");
@@ -1021,14 +1036,14 @@ function AccountsEditor({ accounts, onChanged }: { accounts: AccountDTO[]; onCha
     <div className="space-y-2">
       {accounts.map((a) => (
         <div key={a.id} className="flex items-center justify-between text-sm">
-          <span>{a.name} <span className="text-xs text-slate-400">({a.type})</span></span>
+          <span>{a.name} <span className="text-xs text-slate-400">({ACCOUNT_TYPE_LABELS.find((t) => t.value === a.type)?.label ?? a.type})</span></span>
           <span className="tabular-nums text-slate-500">{a.balance != null && a.balance.toLocaleString("en-US", { style: "currency", currency: "USD" })}</span>
         </div>
       ))}
       <div className="flex flex-wrap gap-2 pt-1">
         <input className="input min-w-0 flex-1" placeholder="New account name" value={name} onChange={(e) => setName(e.target.value)} />
         <select className="input" value={type} onChange={(e) => setType(e.target.value)}>
-          {["checking", "savings", "credit", "loan"].map((t) => <option key={t}>{t}</option>)}
+          {ACCOUNT_TYPE_LABELS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
         </select>
         <button
           className="btn-primary"
@@ -1110,7 +1125,13 @@ function RulesEditor({ rules, categories, onChanged }: {
                   <td className="td">→ {r.categoryName}</td>
                   <td className="td text-xs text-slate-400">{r.source}</td>
                   <td className="td text-right">
-                    <button className="btn-ghost !px-2 !py-0.5 text-xs" onClick={async () => { await api.delete(`/api/rules/${r.id}`); onChanged(); }}>✕</button>
+                    <button
+                      className="btn-ghost tap-size justify-center !px-2 !py-0.5 text-xs"
+                      aria-label={`Delete rule ${r.keyword}`}
+                      onClick={async () => { await api.delete(`/api/rules/${r.id}`); onChanged(); }}
+                    >
+                      ✕
+                    </button>
                   </td>
                 </tr>
               ))}

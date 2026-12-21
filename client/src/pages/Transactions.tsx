@@ -6,6 +6,7 @@ import { useFetch } from "../hooks/useFetch";
 import { fmtDate, fmtSigned } from "../lib/format";
 import { Badge, Card, EmptyState, ErrorNote, Modal, RowMenu, Spinner, UndoToast } from "../components/ui";
 import { txnCardAccount, txnCardTitle } from "../lib/phoneUi";
+import { manualEntryDefaults } from "../lib/manualEntry";
 
 /** Mirrors services/duplicateCore.ts — see there for why the rules are these. */
 interface DuplicateRowDTO {
@@ -426,7 +427,7 @@ export default function Transactions() {
             <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-brand-50 px-3 py-2 text-sm dark:bg-brand-900/20">
               <span className="font-medium">{selectionCount} selected</span>
               {!selectAllMatching && data && data.total > selected.size && (
-                <button className="text-xs text-brand-600 hover:underline" onClick={() => setSelectAllMatching(true)}>
+                <button className="tap-size text-xs text-brand-600 hover:underline" onClick={() => setSelectAllMatching(true)}>
                   Select all {data.total} matching
                 </button>
               )}
@@ -709,12 +710,13 @@ function AddDialog({ categories, onClose, onSaved }: {
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const [kind, setKind] = useState<"income" | "expense">("income");
+  const defaults = manualEntryDefaults([]);
+  const [kind, setKind] = useState<"income" | "expense">(defaults.kind);
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [description, setDescription] = useState("");
   const [amount, setAmount] = useState("");
   const [categoryId, setCategoryId] = useState<number | "">("");
-  const [accountId, setAccountId] = useState<number | "">("");
+  const [accountId, setAccountId] = useState<number | "">(defaults.accountId);
   const [accounts, setAccounts] = useState<AccountDTO[]>([]);
   const [notes, setNotes] = useState("");
   const [repeat, setRepeat] = useState(false);
@@ -723,7 +725,11 @@ function AddDialog({ categories, onClose, onSaved }: {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.get<AccountDTO[]>("/api/accounts").then(setAccounts).catch(() => {});
+    api.get<AccountDTO[]>("/api/accounts").then((list) => {
+      setAccounts(list);
+      // Only one account: nothing to choose, so it's chosen (unless already picked).
+      setAccountId((current) => (current === "" ? manualEntryDefaults(list).accountId : current));
+    }).catch(() => {});
   }, []);
 
   /** Same day-of-month, i months earlier (day clamped to shorter months). */
@@ -939,16 +945,24 @@ function EditDialog({ txn, categories, onClose, onSaved, onDelete }: {
           <textarea className="input w-full" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </div>
         <div>
-          <label className="label">Tags (comma-separated)</label>
-          <input className="input w-full" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="vacation, reimbursable" />
+          <label className="label" htmlFor="edit-txn-tags">Tags</label>
+          <input
+            id="edit-txn-tags"
+            className="input w-full"
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+            placeholder="vacation, reimbursable"
+            aria-describedby="edit-txn-tags-hint"
+          />
+          <p id="edit-txn-tags-hint" className="mt-1 text-xs text-slate-500 dark:text-slate-400">Separate with commas</p>
         </div>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={isTransfer} onChange={(e) => setIsTransfer(e.target.checked)} />
-          This is a transfer (exclude from income/spending)
+          Leave out of my totals (money moved between my own accounts)
         </label>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={learn} onChange={(e) => setLearn(e.target.checked)} />
-          Learn: apply this category to future imports from this merchant
+          Use this category for this shop from now on
         </label>
         <div className="flex items-center gap-2 pt-2">
           {/* Left, away from Save. The destructive action shares a dialog with

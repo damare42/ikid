@@ -133,7 +133,7 @@ export default function Start({ storageEnabled, onChosen }: {
         {!storageEnabled && (
           <p
             role="alert"
-            className="border-l-2 border-amber-600 bg-amber-50 px-4 py-3 text-sm text-slate-700 dark:border-amber-300 dark:bg-slate-900 dark:text-slate-300"
+            className="rounded-surface border border-amber-600 bg-amber-50 px-4 py-3 text-sm text-slate-700 dark:border-amber-300 dark:bg-slate-900 dark:text-slate-300"
           >
             This browser won't keep anything you add (for example, a private window). You can look around,
             but it will be gone when you close the page.
@@ -143,7 +143,7 @@ export default function Start({ storageEnabled, onChosen }: {
         {error && (
           <p
             role="alert"
-            className="border-l-2 border-rose-600 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-400 dark:bg-slate-900 dark:text-rose-200"
+            className="rounded-surface border border-rose-600 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-400 dark:bg-slate-900 dark:text-rose-200"
           >
             {error}
           </p>
@@ -185,7 +185,7 @@ export default function Start({ storageEnabled, onChosen }: {
             device. Ikid has no server that receives it.
           </p>
           <p className="mt-2">
-            <a href="#/welcome" className="font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
+            <a href="#/welcome" className="tap-size inline-flex items-center font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
               About Ikid
             </a>
           </p>

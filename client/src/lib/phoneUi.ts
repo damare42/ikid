@@ -229,3 +229,36 @@ export function importedLine(created: number, duplicates: number): string {
   const base = `Imported ${plural(created, "transaction", "transactions")}`;
   return duplicates > 0 ? `${base}, skipped ${duplicates} already in Ikid.` : `${base}.`;
 }
+
+/**
+ * How many rows the done step can say were "already in Ikid".
+ *
+ * Rows the review flagged and the person left unticked go to the server as
+ * `skip`, so the server's own `duplicates` count only covers rows it caught
+ * itself at commit. Counting only that made "skipped N already in Ikid" say 0
+ * on nearly every re-import. Both together are what was really left out.
+ */
+export function skippedAsDuplicates(rows: ReviewRowLike[], serverDuplicates: number): number {
+  const leftUnticked = rows.filter((r) => r.valid && r.duplicate && !r.force).length;
+  return leftUnticked + Math.max(0, serverDuplicates);
+}
+
+/**
+ * The review's line when there is nothing new in the file — every row is
+ * already in Ikid (or couldn't be read). Replaces "Everything has a
+ * category." beside a disabled "Import 0 transactions", which read as if
+ * something was wrong. Null while anything would be imported.
+ */
+export function nothingNewLine(rows: ReviewRowLike[]): string | null {
+  if (rows.length === 0) return null;
+  if (rows.some((r) => !reviewRowSkipped(r))) return null;
+  const dups = rows.filter((r) => r.valid && r.duplicate).length;
+  if (dups === 0) return null; // nothing readable: the row errors say why
+  if (dups === rows.length) {
+    return dups === 1
+      ? "This row is already in Ikid. Nothing new to import."
+      : `All ${dups} rows are already in Ikid. Nothing new to import.`;
+  }
+  const unread = rows.length - dups;
+  return `Nothing new to import: ${plural(dups, "row is", "rows are")} already in Ikid and ${plural(unread, "row", "rows")} couldn't be read.`;
+}

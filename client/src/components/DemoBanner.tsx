@@ -19,7 +19,7 @@
  *       light  amber-800 on amber-50   7.67:1   heading
  *              slate-700 on amber-50   7.17:1   body
  *              white     on amber-800  8.25:1   chip
- *              amber-600 on amber-50   4.39:1   2px rule (non-text, needs 3:1)
+ *              amber-600 on amber-50   4.39:1   1px border (non-text, needs 3:1)
  *       dark   amber-300 on slate-900  8.13:1   heading
  *              slate-300 on slate-900 11.19:1   body
  *              slate-950 on amber-300  8.93:1   chip
@@ -30,6 +30,7 @@ import type {
 } from "@shared/demo";
 import { api } from "../lib/api";
 import { DATA_CHANGED_EVENT, saveBackupFile } from "../lib/browserBackup";
+import { IMPORT_DIALOG_EVENT, isImportDialogOpen } from "../lib/appEvents";
 import { backupNudge, nudgeFingerprint } from "../lib/backupNudge";
 import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM } from "../lib/sampleDataCopy";
 import { TRY_SAMPLE_CONFIRM, sampleCardKind } from "../lib/settingsCopy";
@@ -124,7 +125,7 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
   return (
     // `relative` so the ⓘ panel can be positioned against the banner rather
     // than inserted into it — see DetailToggle.
-    <div className="no-print relative border-l-2 border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
+    <div className="no-print relative border border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
       <div
         role="status"
         className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-2 gap-y-1"
@@ -188,7 +189,7 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
  */
 function ReadOnlyNotice({ state }: { state: BrowserReadOnlyState }) {
   return (
-    <div className="no-print border-l-2 border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
+    <div className="no-print border border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
       <div
         role="alert"
         className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-3 gap-y-1 text-[13px]"
@@ -219,7 +220,7 @@ function OtherTabNotice({ notice }: { notice: BrowserOtherTabNotice }) {
   const [dismissed, setDismissed] = useState<string | null>(null);
   if (dismissed === notice.at) return null;
   return (
-    <div className="no-print border-l-2 border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
+    <div className="no-print border border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">
       <div
         role={notice.lostChange ? "alert" : "status"}
         className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center gap-x-3 gap-y-1 text-[13px]"
@@ -264,7 +265,15 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState<string | null>(readDismissed);
+  // Hidden behind an open import dialog: its done step makes the same offer.
+  const [importOpen, setImportOpen] = useState(isImportDialogOpen);
+  useEffect(() => {
+    const sync = () => setImportOpen(isImportDialogOpen());
+    window.addEventListener(IMPORT_DIALOG_EVENT, sync);
+    return () => window.removeEventListener(IMPORT_DIALOG_EVENT, sync);
+  }, []);
   const storage = status.browserStorage;
+  if (importOpen) return null;
   if (!storage?.enabled || storage.firstRun) return null;
   const input = { transactions: status.counts.transactions, storage };
   const nudge = backupNudge(input, new Date());
@@ -326,7 +335,7 @@ function StorageWarning({ storage, standalone = false }: {
     </p>
   );
   return standalone ? (
-    <div className="no-print border-l-2 border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">{text}</div>
+    <div className="no-print border border-amber-600 bg-amber-50 px-4 py-2 dark:border-amber-300 dark:bg-slate-900">{text}</div>
   ) : text;
 }
 
@@ -393,7 +402,7 @@ function DetailToggle({ profile, range, storage }: {
           role="tooltip"
           onMouseEnter={show}
           onMouseLeave={hide}
-          className="absolute left-0 right-0 top-full z-30 border-l-2 border-amber-600 bg-amber-50 px-4 py-2 text-[13px] text-slate-700 shadow-lg dark:border-amber-300 dark:bg-slate-900 dark:text-slate-300"
+          className="absolute left-0 right-0 top-full z-30 border border-amber-600 bg-amber-50 px-4 py-2 text-[13px] text-slate-700 shadow-lg dark:border-amber-300 dark:bg-slate-900 dark:text-slate-300"
         >
           {storage ? (
             <>

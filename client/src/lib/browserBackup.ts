@@ -8,15 +8,10 @@
  */
 import { api } from "./api";
 import { requestDurableStorage } from "./durableStorage";
+import { announceDataChanged } from "./appEvents";
 
-/**
- * Fired after anything that can change what the demo banner should say — a
- * backup made, a backup restored. The app is hash-routed, so moving to another
- * screen is not a reload, and a banner that fetched its status once would keep
- * saying "DEMO DATA" over restored real data until the next full reload.
- */
-export const DATA_CHANGED_EVENT = "ikid:data-changed";
-export const announceDataChanged = () => window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
+// Kept here too: existing callers import them from this module.
+export { DATA_CHANGED_EVENT, announceDataChanged } from "./appEvents";
 
 /** Downloads the backup file and returns its name. */
 export async function downloadBrowserBackup(): Promise<string> {

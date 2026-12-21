@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+**Smaller fixes from the design re-check**
+
+- The backup reminder now updates as soon as you add, edit or delete a
+  transaction by hand. You no longer have to reload to see "1 new
+  transaction since your last backup". It also stays hidden while the import
+  dialog is open, so you aren't asked twice.
+- When the import's done step offers **Save a backup file**, that's the only
+  red button. **See your dashboard** turns red again once you've saved or
+  said "Not now". The done step's "skipped N already in Ikid" now counts the
+  rows you left unticked, so it no longer says 0 on a re-import.
+- If everything in a file is already in Ikid, the review says "All 15 rows
+  are already in Ikid. Nothing new to import." and offers **Close**, instead
+  of a green "Everything has a category." beside "Import 0 transactions".
+- **Add a transaction by hand** starts on Expense with no category, not
+  Income and Salary. If you have only one account, it's already picked.
+- **Restore from a backup file…** and **Add transactions from a backup file**
+  in Settings now show a focus ring when you reach them with Tab.
+- On phones and tablets, these are now at least 44 px tall: the links on the
+  empty dashboard, "Select all N matching", Month / Year to date, the items in
+  the account menu, the menu's ✕, the ✕ beside each rule, "About Ikid" on the
+  start screen, and "Import anyway".
+- The account menu closes on Escape and gives focus back to its button.
+- Smaller things: the sample-data banner and the start screen's warnings
+  have a full border instead of a stripe down the left side. The Edit dialog
+  uses plain words ("Leave out of my totals", "Use this category for this
+  shop from now on"). Account types read "Checking", "Credit card" and so on
+  everywhere. Phone review cards show dates as "Nov 21, 2026". The page name
+  in the header is hidden on the narrowest phones, so ↑ Import stays on one
+  line.
+
 **Importing the same statement twice no longer doubles your totals**
 
 Ikid used to check for duplicates only within the account you picked. If you

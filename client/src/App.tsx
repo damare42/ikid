@@ -166,7 +166,7 @@ function MobileNav({ open, onClose, onSearch }: {
           </div>
           <button
             onClick={onClose}
-            className="-mr-1 rounded-chrome p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="tap-size -mr-1 grid place-items-center rounded-chrome p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
             aria-label="Close navigation"
           >
             ✕
@@ -231,6 +231,8 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
   const [open, setOpen] = useState(false);
   const [info, setInfo] = useState<ProfilesInfo | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -245,6 +247,19 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
     document.addEventListener("mousedown", h);
     return () => document.removeEventListener("mousedown", h);
   }, []);
+  // Like the row menus in ui.tsx: focus moves to the first item on open, and
+  // Escape closes the menu and puts focus back on the avatar button.
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current?.querySelector<HTMLElement>("button, a[href]")?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
 
   const who = (auth?.enabled ? auth.current : info?.active) ?? "?";
   const initial = who.charAt(0).toUpperCase();
@@ -276,11 +291,13 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
   }
   function go(to: string) { setOpen(false); navigate(to); }
 
-  const itemCls = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-slate-100 hover:text-brand-700 dark:hover:bg-slate-800";
+  // `tap-size`: 44px tall on a touch screen.
+  const itemCls = "tap-size flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-slate-100 hover:text-brand-700 dark:hover:bg-slate-800";
 
   return (
     <div className="relative" ref={ref}>
       <button
+        ref={triggerRef}
         // 34px for a mouse; `tap-size` makes it 44px on a touch screen.
         className="tap-size grid h-[34px] w-[34px] place-items-center rounded-chrome bg-brand-600 text-sm font-bold text-white"
         onClick={() => setOpen((o) => !o)}
@@ -298,7 +315,7 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
         ) : initial}
       </button>
       {open && (
-        <div className="absolute right-0 top-11 z-30 w-[212px] border border-slate-200 bg-white py-1 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        <div ref={menuRef} className="absolute right-0 top-11 z-30 w-[212px] border border-slate-200 bg-white py-1 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
           <div className="flex items-center justify-between px-3 py-2">
             <span className="truncate text-sm font-semibold">{IS_DEMO ? "Stored on this device" : who}</span>
             {auth?.isAdmin && (
@@ -518,7 +535,9 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
               <line x1="3" y1="18" x2="21" y2="18" />
             </svg>
           </button>
-          <div className="truncate text-[12px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">{sectionLabel}</div>
+          {/* Hidden on the narrowest phones, where it was cut to "TRANSACTIO…"
+              and squeezed ↑ Import onto two lines; the page has its own H1. */}
+          <div className="hidden truncate text-[12px] font-semibold uppercase tracking-[0.14em] text-slate-500 min-[400px]:block dark:text-slate-400">{sectionLabel}</div>
           <form onSubmit={submitSearch} className="mx-auto hidden max-w-sm flex-1 sm:block">
             <input
               className="input w-full"
@@ -528,7 +547,7 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
             />
           </form>
           <div className="ml-auto flex items-center gap-2">
-            <button className="btn-primary" onClick={() => setImportOpen(true)}>↑ Import</button>
+            <button className="btn-primary whitespace-nowrap" onClick={() => setImportOpen(true)}>↑ Import</button>
             <button className="btn-ghost !px-2" onClick={toggleTheme} title="Toggle dark mode">
               {document.documentElement.classList.contains("dark") ? "☀️" : "🌙"}
             </button>

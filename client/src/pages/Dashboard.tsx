@@ -168,10 +168,10 @@ function FirstStatement() {
         </button>
       </div>
       <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm">
-        <a href="#/transactions" className="font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
+        <a href="#/transactions" className="tap-size inline-flex items-center font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
           Add a transaction by hand
         </a>
-        <a href="#/settings" className="font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
+        <a href="#/settings" className="tap-size inline-flex items-center font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
           I have a backup file
         </a>
       </div>
@@ -258,16 +258,16 @@ export default function Dashboard() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-heading text-2xl font-extrabold tracking-tight">Dashboard</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex gap-1 rounded-lg bg-slate-200 p-1 dark:bg-slate-800">
             <button
-              className={`rounded-md px-3 py-1 text-sm ${mode === "month" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+              className={`tap-size whitespace-nowrap rounded-md px-3 py-1 text-sm ${mode === "month" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
               onClick={() => setView({ range: "month" })}
             >
               Month
             </button>
             <button
-              className={`rounded-md px-3 py-1 text-sm ${mode === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+              className={`tap-size whitespace-nowrap rounded-md px-3 py-1 text-sm ${mode === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
               onClick={() => setView({ range: "ytd" })}
             >
               Year to date
@@ -445,13 +445,13 @@ export default function Dashboard() {
           action={
             <div className="flex gap-1 rounded-lg bg-slate-200 p-0.5 text-xs dark:bg-slate-800">
               <button
-                className={`tap-size rounded-md px-2 py-0.5 ${ivRange === "12m" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+                className={`tap-size rounded-md px-2 py-0.5 ${ivRange === "12m" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
                 onClick={() => setIvRange("12m")}
               >
                 12 mo
               </button>
               <button
-                className={`tap-size rounded-md px-2 py-0.5 ${ivRange === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+                className={`tap-size rounded-md px-2 py-0.5 ${ivRange === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
                 onClick={() => setIvRange("ytd")}
               >
                 YTD

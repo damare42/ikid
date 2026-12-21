@@ -9,11 +9,12 @@ import type { DemoStatusDTO } from "@shared/demo";
 import { useFetch } from "../hooks/useFetch";
 import {
   checkChips, checkCounts, checkNote, checkSummary, dropZoneCopy, importButtonLabel, importedLine,
-  inCheckFilter, initialCheckFilter, reviewRowSkipped, reviewRowStatus, withChosenCategory,
-  type CheckFilter,
+  inCheckFilter, initialCheckFilter, nothingNewLine, reviewRowSkipped, reviewRowStatus, skippedAsDuplicates,
+  withChosenCategory, type CheckFilter,
 } from "../lib/phoneUi";
 import { DATA_CHANGED_EVENT, announceDataChanged } from "../lib/browserBackup";
-import { KeepItSafe } from "./KeepItSafe";
+import { setImportDialogOpen } from "../lib/appEvents";
+import { KeepItSafe, keepItSafeOffers } from "./KeepItSafe";
 import { defaultImportAccount, importAccountStep, type AccountChoice } from "../lib/importAccount";
 import { START_OWN_CONFIRM } from "../lib/sampleDataCopy";
 
@@ -70,6 +71,13 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   // The "Keep a copy somewhere safe" step is decided once per import, from the
   // status as it stood before that import: whether a backup existed then.
   const [hadBackup, setHadBackup] = useState<boolean | null>(null);
+  // The keep-it-safe offer was taken or turned down ("Not now").
+  const [safeSettled, setSafeSettled] = useState(false);
+  // The backup reminder strip stays hidden while this dialog is open.
+  useEffect(() => {
+    setImportDialogOpen(true);
+    return () => setImportDialogOpen(false);
+  }, []);
   useEffect(() => {
     if (!IS_DEMO) return;
     // A backup saved from the done step moves the last-backup time.
@@ -213,7 +221,12 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
         })),
       });
       const uncategorised = rows.filter((r) => !reviewRowSkipped(r) && r.suggestedCategoryId == null).length;
-      setResult({ ...res, uncategorised: Math.min(uncategorised, res.created) });
+      setResult({
+        created: res.created,
+        duplicates: skippedAsDuplicates(rows, res.duplicates),
+        uncategorised: Math.min(uncategorised, res.created),
+      });
+      setSafeSettled(false);
       setHadBackup(demoStatus?.browserStorage ? demoStatus.browserStorage.lastExportAt != null : null);
       setStage("done");
       onImported();
@@ -258,10 +271,14 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   const dupCount = rows.filter((r) => r.duplicate).length;
   const forcedCount = rows.filter((r) => r.duplicate && r.force).length;
   const allDupForced = dupCount > 0 && forcedCount === dupCount;
+  const nothingNew = nothingNewLine(rows);
   function toggleAllDuplicates() {
     const next = !allDupForced;
     setRows((rs) => rs.map((r) => (r.duplicate ? { ...r, force: next } : r)));
   }
+
+  const offeringBackup = IS_DEMO && result != null && result.created > 0 && hadBackup != null
+    && !!demoStatus?.browserStorage && keepItSafeOffers(hadBackup, demoStatus.browserStorage);
 
   // The browser version imports for real — the file is read inside this tab
   // and never uploaded — but never into the generated demo. A real statement
@@ -480,7 +497,9 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
             )}
           </div>
           <div className="text-sm" role="status">
-            {summary.clear ? (
+            {nothingNew ? (
+              <span className="font-medium">{nothingNew}</span>
+            ) : summary.clear ? (
               <span className="font-medium text-pos dark:text-pos-dark">{summary.headline}</span>
             ) : (
               <>
@@ -527,7 +546,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
                           {fmtMoney(r.amount, { maximumFractionDigits: 2 })}
                         </span>
                       </div>
-                      <div className="text-[13px] text-slate-600 dark:text-slate-400">{r.date}</div>
+                      <div className="text-[13px] text-slate-600 dark:text-slate-400">{phoneDate(r.date)}</div>
                       {categorySelect(r, i, "w-full min-h-11")}
                       <div className="truncate text-xs text-slate-500 dark:text-slate-400" title={r.description}>
                         {r.description}
@@ -593,9 +612,13 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
           </div>
           <div className="flex justify-end gap-2">
             <button className="btn-ghost" onClick={() => setStage("pick")}>Back</button>
-            <button className="btn-primary" onClick={commit} disabled={importable === 0}>
-              {importButtonLabel(importable)}
-            </button>
+            {nothingNew ? (
+              <button className="btn-primary" onClick={onClose}>Close</button>
+            ) : (
+              <button className="btn-primary" onClick={commit} disabled={importable === 0}>
+                {importButtonLabel(importable)}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -613,16 +636,22 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
             </p>
           )}
           {IS_DEMO && hadBackup != null && result.created > 0 && demoStatus?.browserStorage && (
-            <KeepItSafe hadBackup={hadBackup} storage={demoStatus.browserStorage} />
+            <KeepItSafe hadBackup={hadBackup} storage={demoStatus.browserStorage} onSettled={() => setSafeSettled(true)} />
           )}
           <div className="flex flex-wrap justify-center gap-2">
             <button
               className="btn-ghost"
-              onClick={() => { setResult(null); setHadBackup(null); setPreview(null); setRows([]); filterChosen.current = false; setFilter("all"); setStage("pick"); }}
+              onClick={() => { setResult(null); setHadBackup(null); setSafeSettled(false); setPreview(null); setRows([]); filterChosen.current = false; setFilter("all"); setStage("pick"); }}
             >
               Add another statement
             </button>
-            <button className="btn-primary" onClick={() => { navigate("/"); onClose(); }} data-autofocus="">
+            {/* One primary at a time: while "Save a backup file" is on offer,
+                it is the thing to press, not the way out. */}
+            <button
+              className={offeringBackup && !safeSettled ? "btn-ghost" : "btn-primary"}
+              onClick={() => { navigate("/"); onClose(); }}
+              data-autofocus=""
+            >
               See your dashboard
             </button>
           </div>
@@ -630,6 +659,11 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
       )}
     </Modal>
   );
+}
+
+/** A review card's date in words ("Nov 21, 2026"), or as read when it isn't a date. */
+function phoneDate(iso: string): string {
+  return /^\d{4}-\d{2}-\d{2}/.test(iso) ? fmtDate(iso) : iso;
 }
 
 /** What a review row needs you to know, or nothing when it will import as-is. */
@@ -651,7 +685,9 @@ function RowStatus({ status, force, onForce }: {
     <div className="flex flex-wrap items-center gap-x-3 text-[13px]">
       <span className="font-semibold text-amber-700 dark:text-amber-300">{status.label}</span>
       <label
-        className="inline-flex min-h-11 cursor-pointer items-center gap-2 sm:min-h-0"
+        // 44px on any touch screen (`tap-size`), phone or tablet; compact
+        // with a mouse. (A `sm:min-h-0` here used to beat it on a tablet.)
+        className="tap-size inline-flex cursor-pointer items-center gap-2"
         title="Tick to import it anyway, e.g. two identical charges on the same day."
       >
         <input type="checkbox" checked={force} onChange={(e) => onForce(e.target.checked)} />
