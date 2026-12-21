@@ -318,3 +318,32 @@ describe("between the browser version and the installed app", () => {
     });
   }, 60_000);
 });
+
+describe("createProfile", () => {
+  it("starts a new profile with none of the copied profile's rows, even in free pages", async () => {
+    const { createProfile } = await import("../lib/prisma.js");
+    await inProfile("ikid", fillEveryTable);
+    const name = await inProfile("ikid", () => createProfile("leak check"));
+    const counts = await inProfile(name, async () => ({
+      transaction: await prisma.transaction.count(),
+      import: await prisma.import.count(),
+      budget: await prisma.budget.count(),
+      goal: await prisma.goal.count(),
+      tag: await prisma.tag.count(),
+      merchant: await prisma.merchant.count(),
+      merchantAlias: await prisma.merchantAlias.count(),
+      account: await prisma.account.count(),
+      asset: await prisma.asset.count(),
+      assetSnapshot: await prisma.assetSnapshot.count(),
+      investmentQuarter: await prisma.investmentQuarter.count(),
+      conversation: await prisma.conversation.count(),
+      savedCalculation: await prisma.savedCalculation.count(),
+    }));
+    expect(Object.values(counts).every((n) => n === 0), JSON.stringify(counts)).toBe(true);
+    await inProfile(name, () => prisma.$disconnect());
+    const bytes = fs.readFileSync(path.join(TMP, `${name}.db`)).toString("latin1");
+    for (const marker of ["Employer RSUs", "Work 401k", "chase-june.csv", "FIRE at 4%"]) {
+      expect(bytes.includes(marker), marker).toBe(false);
+    }
+  });
+});

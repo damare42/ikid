@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+**A new profile no longer starts with another profile's investments**
+
+Creating a profile copies the current database and wipes it. The wipe missed
+investment accounts and property, their quarterly history and snapshots,
+merchant merges and saved calculations — so a new person's profile could open
+showing someone else's 401k. Every table is now wiped (a test checks the list
+against the schema), and the file is compacted afterwards so the deleted rows
+don't linger in it either.
+
 **Backups keep investment quarters, account types and merchant merges**
 
 A JSON backup left out three things: the quarterly history of investment
