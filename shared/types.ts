@@ -134,6 +134,11 @@ export interface ParsedRow {
   merchant: string;
   suggestedCategoryId: number | null;
   suggestedCategoryName: string | null;
+  /** Will be left out of income and spending: the text says it moved between
+   *  your own accounts, or the suggested category is a transfer type. */
+  transfer: boolean;
+  /** Money sent to a person (Zelle, Venmo…). Counted as spending; worth a look. */
+  personPayment: boolean;
   duplicate: boolean;
   valid: boolean;
   problems: string[];

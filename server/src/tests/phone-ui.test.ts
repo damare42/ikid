@@ -10,8 +10,9 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  confirmInitialFocus, dropZoneCopy, reviewRowSkipped, reviewRowStatus,
-  txnCardAccount, txnCardTitle, wrapFocusIndex,
+  checkChips, checkCounts, checkNote, checkSummary, confirmInitialFocus, dropZoneCopy, importButtonLabel,
+  importedLine, inCheckFilter, initialCheckFilter, reviewRowSkipped, reviewRowStatus,
+  txnCardAccount, txnCardTitle, withChosenCategory, wrapFocusIndex,
 } from "../../../client/src/lib/phoneUi.js";
 
 describe("Tab inside an open dialog", () => {
@@ -74,6 +75,79 @@ describe("import review status", () => {
     const words = [ok, { ...ok, duplicate: true }, { ...ok, valid: false, problems: ["x"] }]
       .map((r) => reviewRowStatus(r)?.label ?? "");
     for (const w of words) expect(w).not.toMatch(/^(ok|invalid|duplicate)$/);
+  });
+});
+
+describe("import review: Check these", () => {
+  const row = (over: Partial<Parameters<typeof checkCounts>[0][number]> = {}) => ({
+    valid: true, duplicate: false, problems: [] as string[], suggestedCategoryId: 1 as number | null,
+    transfer: false, personPayment: false, ...over,
+  });
+  const housing = { id: 7, name: "Housing", type: "expense" };
+  const savings = { id: 21, name: "Savings", type: "transfer" };
+
+  it("counts each group, and each row once", () => {
+    const rows = [
+      row(),
+      row({ suggestedCategoryId: null }),
+      row({ suggestedCategoryId: null, personPayment: true }), // in two groups, counted once
+      row({ transfer: true }),
+      row({ personPayment: true, transfer: true }), // left out wins over "to a person"
+      row({ suggestedCategoryId: null, duplicate: true }), // skipped: not asked about
+      row({ suggestedCategoryId: null, valid: false, problems: ["no date"] }),
+    ];
+    expect(checkCounts(rows)).toEqual({ total: 7, toCheck: 4, needCategory: 2, leftOut: 2, toPeople: 1 });
+  });
+
+  it("words the summary with singulars and drops empty parts", () => {
+    expect(checkSummary({ total: 15, toCheck: 2, needCategory: 0, leftOut: 1, toPeople: 1 })).toEqual({
+      headline: "Check these 2 before importing",
+      parts: ["1 left out of your totals", "1 payment to a person"],
+      clear: false,
+    });
+    expect(checkSummary({ total: 9, toCheck: 5, needCategory: 3, leftOut: 0, toPeople: 2 }).parts)
+      .toEqual(["3 need a category", "2 payments to people"]);
+    expect(checkSummary({ total: 9, toCheck: 1, needCategory: 1, leftOut: 0, toPeople: 0 }).parts)
+      .toEqual(["1 needs a category"]);
+    expect(checkSummary({ total: 9, toCheck: 0, needCategory: 0, leftOut: 0, toPeople: 0 }))
+      .toEqual({ headline: "Everything has a category.", parts: [], clear: true });
+  });
+
+  it("opens on the first group with something in it", () => {
+    const c = { total: 5, toCheck: 0, needCategory: 0, leftOut: 0, toPeople: 0 };
+    expect(initialCheckFilter(c)).toBe("all");
+    expect(initialCheckFilter({ ...c, toPeople: 1 })).toBe("toPeople");
+    expect(initialCheckFilter({ ...c, toPeople: 1, leftOut: 1 })).toBe("leftOut");
+    expect(initialCheckFilter({ ...c, toPeople: 1, leftOut: 1, needCategory: 1 })).toBe("needCategory");
+    expect(checkChips({ ...c, leftOut: 1 }).map((x) => `${x.label} ${x.count}`))
+      .toEqual(["All 5", "Need a category 0", "Left out of totals 1", "Payments to people 0"]);
+  });
+
+  it("re-files a row live when its category changes: the choice decides whether it counts", () => {
+    const flagged = row({ transfer: true });
+    expect(inCheckFilter(flagged, "leftOut")).toBe(true);
+    const asRent = withChosenCategory(flagged, housing);
+    expect(asRent).toMatchObject({ suggestedCategoryId: 7, suggestedCategoryName: "Housing", transfer: false, chosen: true });
+    expect(inCheckFilter(asRent, "leftOut")).toBe(false);
+    const toSavings = withChosenCategory(row({ personPayment: true }), savings);
+    expect(inCheckFilter(toSavings, "leftOut")).toBe(true);
+    expect(inCheckFilter(toSavings, "toPeople")).toBe(false);
+    const cleared = withChosenCategory(row(), null);
+    expect(inCheckFilter(cleared, "needCategory")).toBe(true);
+    expect(cleared.transfer).toBe(false);
+  });
+
+  it("explains why a row is in a group", () => {
+    expect(checkNote(row({ transfer: true }))).toMatch(/^Left out of your totals: looks like money moved/);
+    expect(checkNote(row({ personPayment: true }))).toBe("Paid to a person. Counted as spending; pick the right category.");
+    expect(checkNote(row())).toBeNull();
+  });
+
+  it("pluralises the import button and the done line", () => {
+    expect(importButtonLabel(1)).toBe("Import 1 transaction");
+    expect(importButtonLabel(15)).toBe("Import 15 transactions");
+    expect(importedLine(1, 0)).toBe("Imported 1 transaction.");
+    expect(importedLine(12, 3)).toBe("Imported 12 transactions, skipped 3 already in Ikid.");
   });
 });
 

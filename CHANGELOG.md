@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+**A first import comes out right, and the review says which rows to check**
+
+Importing a normal bank statement with the built-in rules used to get several
+rows wrong. Rent paid by Zelle was hidden as a transfer, so a month that spent
+$2,388 showed as $538 and a 63% savings rate as 92%. Safeway, Whole Foods
+("WHOLEFDS") and PG&E had no category at all. Payments to a person through
+Zelle, Venmo, Cash App or Apple Cash now count as spending. "Transfer to
+savings" is still left out of your totals, because moving money to savings is
+the saving. More grocers, utilities, internet providers and gas stations are
+known, and "RENT-A-CAR" is Travel, not Housing. New rules apply to people
+starting fresh. Rules you already have and transactions already imported are
+not changed.
+
+The category you pick while importing now decides whether a row counts.
+Before, a row whose bank text said "TRANSFER" stayed out of your totals even
+after you picked Housing for it. In the browser, a correction you made while
+importing ("COSTCO is Shopping") now beats the built-in rule on the next
+import, as it already did in the installed app. Your saved data gets this
+fix once, the next time you open Ikid.
+
+The import dialog asks "Which account is this statement from?" and can add a
+new account right there. The review starts with "Check these 2 before
+importing", followed by the reasons: how many rows need a category, how many
+are left out of your totals, and how many are payments to people. One tap
+filters the list to each group, and each flagged row says why it was flagged.
+When the import finishes, you can see your dashboard or add another statement,
+and you're told if any rows still need a category. The dashboard shows a
+"Finish setting up" card while the month has uncategorised transactions. "Import 1
+transactions" now reads "Import 1 transaction".
+
 **Ikid in the browser asks how you want to start, and saves nothing until you choose**
 
 A first visit used to fill the browser with two years of invented numbers and

@@ -172,9 +172,10 @@ function seedCategoriesAndRules(): void {
     insert("rule", {
       keyword,
       categoryId,
-      // Longer keywords are more specific, so they win — same rule the real
-      // categorizer applies.
-      priority: keyword.length,
+      // 0, as on the server. The categorizer already prefers the longer
+      // keyword among equals; a priority here would rank built-ins above a
+      // person's own corrections (priority 5). See rulePriority.ts.
+      priority: 0,
       source: "default",
     });
   }

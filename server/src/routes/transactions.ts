@@ -444,7 +444,7 @@ transactionsRouter.post(
   "/detect-transfers",
   asyncHandler(async (_req, res) => {
     const { isTransferDescription } = await import("../services/categorization.js");
-    const { TRANSFER_KEYWORDS } = await import("../services/defaults.js");
+    const { PERSON_PAYMENT_KEYWORDS, TRANSFER_KEYWORDS } = await import("../services/defaults.js");
     const txns = await prisma.transaction.findMany({
       where: { isTransfer: false },
       select: { id: true, description: true, category: { select: { type: true } } },
@@ -452,7 +452,7 @@ transactionsRouter.post(
     const ids = txns
       .filter(
         (t) =>
-          isTransferDescription(t.description, TRANSFER_KEYWORDS) ||
+          isTransferDescription(t.description, TRANSFER_KEYWORDS, PERSON_PAYMENT_KEYWORDS) ||
           t.category?.type === "transfer",
       )
       .map((t) => t.id);

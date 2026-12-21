@@ -55,6 +55,7 @@ const commitSchema = z.object({
       skip: z.boolean().optional(),
       learn: z.boolean().optional(),
       force: z.boolean().optional(),
+      isTransfer: z.boolean().optional(),
     }),
   ),
 });

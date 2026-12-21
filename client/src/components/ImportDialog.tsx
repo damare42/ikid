@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import type { AccountDTO, AccountStatusDTO, CategoryDTO, ImportPreview, ParsedRow } from "@shared/types";
 import { api, IS_DEMO } from "../lib/api";
 import { fmtDate, fmtMoney } from "../lib/format";
@@ -6,7 +7,12 @@ import { freshness } from "../pages/Accounts";
 import { ErrorNote, Modal, Spinner } from "./ui";
 import type { DemoStatusDTO } from "@shared/demo";
 import { useFetch } from "../hooks/useFetch";
-import { dropZoneCopy, reviewRowSkipped, reviewRowStatus } from "../lib/phoneUi";
+import {
+  checkChips, checkCounts, checkNote, checkSummary, dropZoneCopy, importButtonLabel, importedLine,
+  inCheckFilter, initialCheckFilter, reviewRowSkipped, reviewRowStatus, withChosenCategory,
+  type CheckFilter,
+} from "../lib/phoneUi";
+import { announceDataChanged } from "../lib/browserBackup";
 import { START_OWN_CONFIRM } from "../lib/sampleDataCopy";
 
 /** True on a touch screen, where there's nothing to drag a file from. */
@@ -19,7 +25,14 @@ function useCoarsePointer(): boolean {
 }
 
 type Stage = "pick" | "parsing" | "review" | "committing" | "done";
-type ReviewRow = ParsedRow & { learn?: boolean; force?: boolean };
+type ReviewRow = ParsedRow & { learn?: boolean; force?: boolean; chosen?: boolean };
+
+const ACCOUNT_TYPES: { value: AccountDTO["type"]; label: string }[] = [
+  { value: "checking", label: "Checking" },
+  { value: "savings", label: "Savings" },
+  { value: "credit", label: "Credit card" },
+  { value: "loan", label: "Loan" },
+];
 
 export function ImportDialog({ onClose, onImported, initialAccountId }: {
   onClose: () => void; onImported: () => void; initialAccountId?: number | null;
@@ -33,13 +46,25 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   const [categories, setCategories] = useState<CategoryDTO[]>([]);
   const [accountId, setAccountId] = useState<number | "">(initialAccountId ?? "");
   const [dragOver, setDragOver] = useState(false);
-  const [result, setResult] = useState<{ created: number; duplicates: number } | null>(null);
+  const [result, setResult] = useState<{ created: number; duplicates: number; uncategorised: number } | null>(null);
+  const [filter, setFilter] = useState<CheckFilter>("all");
+  // Where the review opens is decided once, after the first file — not every
+  // time a category changes, which would pull the list out from under you.
+  const filterChosen = useRef(false);
+  // The inline "New account" fields.
+  const [addingAccount, setAddingAccount] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [newType, setNewType] = useState<AccountDTO["type"]>("checking");
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [accountError, setAccountError] = useState<string | null>(null);
+  const [addedAccount, setAddedAccount] = useState<string | null>(null);
   // Browser build only: is it showing the generated demo, or the visitor's own data?
   const { data: demoStatus } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
   const [startingOwn, setStartingOwn] = useState(false);
   const [confirmingOwn, setConfirmingOwn] = useState(false);
   const [parsingPdf, setParsingPdf] = useState(false);
   const drop = dropZoneCopy(useCoarsePointer());
+  const navigate = useNavigate();
 
   async function startOwn() {
     setStartingOwn(true);
@@ -54,13 +79,49 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   }
 
   useEffect(() => {
-    api.get<AccountDTO[]>("/api/accounts").then(setAccounts).catch(() => {});
+    api.get<AccountDTO[]>("/api/accounts").then((list) => {
+      setAccounts(list);
+      // Nothing to pick from yet: open the fields to make one.
+      if (list.length === 0) setAddingAccount(true);
+    }).catch(() => {});
     api.get<AccountStatusDTO[]>("/api/accounts/status").then(setStatus).catch(() => {});
     api.get<CategoryDTO[]>("/api/categories").then(setCategories).catch(() => {});
   }, []);
 
   // Status for the currently-selected account (or the Unassigned bucket).
   const selectedStatus = status.find((s) => s.id === (accountId === "" ? null : accountId));
+
+  async function addAccount() {
+    const name = newName.trim();
+    if (!name) {
+      setAccountError("Give the account a name, e.g. Chase checking.");
+      return;
+    }
+    setSavingAccount(true);
+    setAccountError(null);
+    try {
+      const created = await api.post<AccountDTO>("/api/accounts", { name, type: newType });
+      setAccounts((list) => [...list, created]);
+      setAccountId(created.id);
+      setAddingAccount(false);
+      setNewName("");
+      setAddedAccount(created.name);
+    } catch (e) {
+      setAccountError((e as Error).message);
+    } finally {
+      setSavingAccount(false);
+    }
+  }
+
+  function chooseAccount(value: string) {
+    setAddedAccount(null);
+    if (value === "new") {
+      setAddingAccount(true);
+      return;
+    }
+    setAddingAccount(false);
+    setAccountId(value ? Number(value) : "");
+  }
 
   async function handleFile(file: File) {
     setError(null);
@@ -73,6 +134,10 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
       const p = await api.upload<ImportPreview>("/api/imports/preview", form);
       setPreview(p);
       setRows(p.rows);
+      if (!filterChosen.current) {
+        filterChosen.current = true;
+        setFilter(initialCheckFilter(checkCounts(p.rows)));
+      }
       setStage("review");
     } catch (e: any) {
       setError(e.message);
@@ -99,11 +164,15 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
           skip: !r.valid || (r.duplicate && !r.force),
           learn: r.learn ?? false,
           force: r.force ?? false,
+          // The user's choice of category decides whether the row counts.
+          ...(r.chosen ? { isTransfer: r.transfer } : {}),
         })),
       });
-      setResult(res);
+      const uncategorised = rows.filter((r) => !reviewRowSkipped(r) && r.suggestedCategoryId == null).length;
+      setResult({ ...res, uncategorised: Math.min(uncategorised, res.created) });
       setStage("done");
       onImported();
+      announceDataChanged();
     } catch (e: any) {
       setError(e.message);
       setStage("review");
@@ -122,12 +191,10 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
         value={r.suggestedCategoryId ?? ""}
         onChange={(e) => {
           const id = e.target.value ? Number(e.target.value) : null;
-          // Manual correction — remember it as a learned rule on commit.
-          updateRow(i, {
-            suggestedCategoryId: id,
-            suggestedCategoryName: categories.find((c) => c.id === id)?.name ?? null,
-            learn: id != null,
-          });
+          const category = categories.find((c) => c.id === id) ?? null;
+          // Manual correction — remember it as a learned rule on commit, and
+          // let the chosen category decide whether the row counts.
+          setRows((rs) => rs.map((row, j) => (j === i ? { ...withChosenCategory(row, category), learn: id != null } : row)));
         }}
       >
         <option value="">Unknown</option>
@@ -137,6 +204,10 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   }
 
   const importable = rows.filter((r) => r.valid && (!r.duplicate || r.force)).length;
+  const counts = checkCounts(rows);
+  const summary = checkSummary(counts);
+  const shown = rows.map((r, i) => ({ r, i })).filter(({ r }) => inCheckFilter(r, filter));
+  const unknownId = categories.find((c) => c.name === "Unknown")?.id;
   const dupCount = rows.filter((r) => r.duplicate).length;
   const forcedCount = rows.filter((r) => r.duplicate && r.force).length;
   const allDupForced = dupCount > 0 && forcedCount === dupCount;
@@ -225,12 +296,55 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
             </p>
           )}
           <div>
-            <label className="label" htmlFor="import-account">Account (optional)</label>
-            <select id="import-account" className="input w-full" value={accountId} onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : "")}>
-              <option value="">— No account —</option>
+            <label className="label" htmlFor="import-account">Which account is this statement from?</label>
+            <select
+              id="import-account"
+              className="input w-full"
+              value={addingAccount ? "new" : accountId}
+              onChange={(e) => chooseAccount(e.target.value)}
+            >
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+              <option value="new">＋ New account…</option>
+              <option value="">Not sure — skip for now</option>
             </select>
-            {selectedStatus && selectedStatus.txnCount > 0 ? (
+            {addedAccount && !addingAccount && (
+              <p className="mt-1.5 text-xs text-pos dark:text-pos-dark" role="status">Added {addedAccount}.</p>
+            )}
+            {addingAccount && (
+              <div className="mt-2 space-y-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
+                  <div>
+                    <label className="label" htmlFor="import-new-account-name">Account name</label>
+                    <input
+                      id="import-new-account-name"
+                      className="input w-full"
+                      placeholder="e.g. Chase checking"
+                      value={newName}
+                      onChange={(e) => setNewName(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addAccount(); } }}
+                    />
+                  </div>
+                  <div>
+                    <label className="label" htmlFor="import-new-account-type">Type</label>
+                    <select
+                      id="import-new-account-type"
+                      className="input w-full"
+                      value={newType}
+                      onChange={(e) => setNewType(e.target.value as AccountDTO["type"])}
+                    >
+                      {ACCOUNT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+                    </select>
+                  </div>
+                </div>
+                {accountError && <ErrorNote message={accountError} />}
+                <div className="flex justify-end">
+                  <button className="btn-primary" onClick={addAccount} disabled={savingAccount}>
+                    {savingAccount ? "Adding…" : "Add account"}
+                  </button>
+                </div>
+              </div>
+            )}
+            {addingAccount ? null : selectedStatus && selectedStatus.txnCount > 0 ? (
               <div className="mt-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60">
                 Latest on file: <b>{selectedStatus.latestTxnDate ? fmtDate(selectedStatus.latestTxnDate) : "—"}</b>
                 {" "}<span className="text-slate-500 dark:text-slate-400">({freshness(selectedStatus.latestTxnDate).label})</span>.
@@ -305,15 +419,44 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
                 </button>
               </span>
             )}
-            <span className="ml-auto text-slate-500">Review & correct, then import</span>
+          </div>
+          <div className="text-sm" role="status">
+            {summary.clear ? (
+              <span className="font-medium text-pos dark:text-pos-dark">{summary.headline}</span>
+            ) : (
+              <>
+                <span className="font-semibold">{summary.headline}</span>
+                {summary.parts.map((p) => (
+                  <span key={p} className="text-slate-600 dark:text-slate-400"> · {p}</span>
+                ))}
+              </>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Show">
+            {checkChips(counts).map((c) => (
+              <button
+                key={c.filter}
+                type="button"
+                aria-pressed={filter === c.filter}
+                onClick={() => setFilter(c.filter)}
+                className={`tap-size rounded-full border px-3 py-1 text-[13px] ${
+                  filter === c.filter
+                    ? "border-brand-600 bg-brand-600 text-white"
+                    : "border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                }`}
+              >
+                {c.label} <span className="tabular-nums">{c.count}</span>
+              </button>
+            ))}
           </div>
           <div className="max-h-[50vh] overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
             {/* Phones: one card per row. The six-column table needed
                 sideways scrolling to reach the amount and category, which are
                 the two things you're checking. */}
             <ul className="divide-y divide-slate-100 sm:hidden dark:divide-slate-800">
-              {rows.map((r, i) => {
+              {shown.map(({ r, i }) => {
                 const st = reviewRowStatus(r);
+                const note = checkNote(r);
                 return (
                   <li key={i} className="space-y-2 p-3">
                     <div className={`space-y-2 ${reviewRowSkipped(r) ? "opacity-50" : ""}`}>
@@ -330,6 +473,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
                       <div className="truncate text-xs text-slate-500 dark:text-slate-400" title={r.description}>
                         {r.description}
                       </div>
+                      {note && <div className="text-xs text-slate-600 dark:text-slate-400">{note}</div>}
                     </div>
                     <RowStatus status={st} force={!!r.force} onForce={(v) => updateRow(i, { force: v })} />
                   </li>
@@ -344,7 +488,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {rows.map((r, i) => (
+                {shown.map(({ r, i }) => (
                   <tr key={i} className={reviewRowSkipped(r) ? "opacity-50" : ""}>
                     <td className="td align-top">
                       <input
@@ -369,7 +513,12 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
                       </div>
                     </td>
                     <td className={`td align-top text-right tabular-nums ${r.amount < 0 ? "" : "text-emerald-600 dark:text-emerald-400"}`}>{fmtMoney(r.amount, { maximumFractionDigits: 2 })}</td>
-                    <td className="td align-top">{categorySelect(r, i)}</td>
+                    <td className="td align-top">
+                      {categorySelect(r, i)}
+                      {checkNote(r) && (
+                        <div className="mt-0.5 max-w-56 text-xs text-slate-600 dark:text-slate-400">{checkNote(r)}</div>
+                      )}
+                    </td>
                     <td className="td align-top text-xs">
                       {/* Exceptions only. A column of "ok" is noise that hides
                           the two rows needing a decision. */}
@@ -379,11 +528,14 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
                 ))}
               </tbody>
             </table>
+            {shown.length === 0 && (
+              <p className="p-4 text-center text-sm text-slate-500 dark:text-slate-400">Nothing left here.</p>
+            )}
           </div>
           <div className="flex justify-end gap-2">
             <button className="btn-ghost" onClick={() => setStage("pick")}>Back</button>
             <button className="btn-primary" onClick={commit} disabled={importable === 0}>
-              Import {importable} transactions
+              {importButtonLabel(importable)}
             </button>
           </div>
         </div>
@@ -391,12 +543,27 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
 
       {stage === "done" && result && (
         <div className="space-y-4 text-center">
-          <div className="text-4xl">✅</div>
-          <div className="font-medium">
-            Imported {result.created} transactions
-            {result.duplicates > 0 && `, skipped ${result.duplicates} duplicates`}.
+          <div className="text-4xl" aria-hidden="true">✅</div>
+          <div className="font-medium" role="status">{importedLine(result.created, result.duplicates)}</div>
+          {result.uncategorised > 0 && unknownId != null && (
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              {result.uncategorised} still {result.uncategorised === 1 ? "needs" : "need"} a category.{" "}
+              <Link className="text-brand-600 hover:underline" to={`/transactions?categoryId=${unknownId}`} onClick={onClose}>
+                Review them
+              </Link>
+            </p>
+          )}
+          <div className="flex flex-wrap justify-center gap-2">
+            <button
+              className="btn-ghost"
+              onClick={() => { setResult(null); setPreview(null); setRows([]); filterChosen.current = false; setFilter("all"); setStage("pick"); }}
+            >
+              Add another statement
+            </button>
+            <button className="btn-primary" onClick={() => { navigate("/"); onClose(); }} data-autofocus="">
+              See your dashboard
+            </button>
           </div>
-          <button className="btn-primary" onClick={onClose}>Done</button>
         </div>
       )}
     </Modal>

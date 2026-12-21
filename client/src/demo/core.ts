@@ -349,11 +349,13 @@ route("GET /api/rules", () =>
   })));
 
 route("POST /api/rules", ({ body }) => {
-  const b = (body ?? {}) as { keyword?: string; categoryId?: number };
+  const b = (body ?? {}) as { keyword?: string; categoryId?: number; priority?: number };
   const created = insert("rule", {
     keyword: String(b.keyword ?? "").toUpperCase(),
     categoryId: b.categoryId,
-    priority: String(b.keyword ?? "").length,
+    // The server's default. Not the keyword's length: that put a rule typed
+    // here above a correction learned at import (priority 5).
+    priority: typeof b.priority === "number" ? b.priority : 0,
     source: "user",
   });
   return { ...created, categoryName: categoryDTO(created.categoryId)?.name };

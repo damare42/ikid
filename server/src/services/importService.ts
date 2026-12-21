@@ -6,12 +6,11 @@ import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../lib/errors.js";
 import { logger } from "../lib/logger.js";
 import { transactionRepo, merchantRepo, ruleRepo, importRepo, categoryRepo } from "../repositories/index.js";
-import { extractMerchant, isTransferDescription } from "./categorization.js";
+import { extractMerchant } from "./categorization.js";
 import { transactionHash } from "./dedupe.js";
 import type { RawRow } from "./parsers.js";
-import { TRANSFER_KEYWORDS } from "./defaults.js";
 import {
-  ImportFormatError, PDF_DETECTED_COLUMNS, PDF_UNREADABLE, buildPreview, hashesToCheck,
+  ImportFormatError, PDF_DETECTED_COLUMNS, PDF_UNREADABLE, buildPreview, commitIsTransfer, hashesToCheck,
   parseCsvStatement, parsePdfStatement, previewRows,
 } from "./importCore.js";
 import type { ImportPreview, ParsedRow } from "../../../shared/types.js";
@@ -73,6 +72,8 @@ export interface CommitRow {
   learn?: boolean;
   /** Import even though it was flagged a duplicate (override false positives). */
   force?: boolean;
+  /** Set when the user picked the category: whether that choice leaves it out of totals. */
+  isTransfer?: boolean;
 }
 
 export async function commitImport(
@@ -115,9 +116,7 @@ export async function commitImport(
       type: r.amount >= 0 ? "credit" : "debit",
       refNumber: r.refNumber ?? null,
       hash,
-      isTransfer:
-        isTransferDescription(r.description, TRANSFER_KEYWORDS) ||
-        (r.categoryId != null && transferCatIds.has(r.categoryId)),
+      isTransfer: commitIsTransfer(r, transferCatIds),
       categoryId: r.categoryId ?? unknown?.id ?? null,
       merchantId: merchant.id,
       accountId,

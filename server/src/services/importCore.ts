@@ -13,7 +13,8 @@
  */
 import Papa from "papaparse";
 import type { ImportPreview, ParsedRow } from "../../../shared/types.js";
-import { categorize, extractMerchant, type MatchRule } from "./categorization.js";
+import { categorize, extractMerchant, isPersonPayment, isTransferDescription, type MatchRule } from "./categorization.js";
+import { PERSON_PAYMENT_KEYWORDS, TRANSFER_KEYWORDS } from "./defaults.js";
 import { transactionHash } from "./dedupe.js";
 import { detectColumns, parsePdfText, rowFromCsv, type RawRow } from "./parsers.js";
 
@@ -21,7 +22,30 @@ import { detectColumns, parsePdfText, rowFromCsv, type RawRow } from "./parsers.
 export class ImportFormatError extends Error {}
 
 /** A rule with the category it points at — what `ruleRepo.all()` returns. */
-export type RuleWithCategory = MatchRule & { id: number; category?: { id: number; name: string } | null };
+export type RuleWithCategory = MatchRule & {
+  id: number;
+  category?: { id: number; name: string; type?: string } | null;
+};
+
+/** The bank's text says money moved between your own accounts (never a payment to a person). */
+export const looksLikeTransfer = (description: string): boolean =>
+  isTransferDescription(description, TRANSFER_KEYWORDS, PERSON_PAYMENT_KEYWORDS);
+
+/**
+ * Whether a committed row is left out of income and spending.
+ *
+ * `isTransfer` is set by the review screen on any row whose category the user
+ * changed, and then it decides: picking Housing for a row whose text says
+ * "TRANSFER" means it was a payment, and it counts. Without it, the row's text
+ * or a transfer-type category decides, as before.
+ */
+export function commitIsTransfer(
+  row: { description: string; categoryId?: number | null; isTransfer?: boolean },
+  transferCategoryIds: Set<number>,
+): boolean {
+  if (typeof row.isTransfer === "boolean") return row.isTransfer;
+  return looksLikeTransfer(row.description) || (row.categoryId != null && transferCategoryIds.has(row.categoryId));
+}
 
 /** The duplicate identity used by preview and commit alike. */
 export const rowHash = (r: { date: string; amount: number; description: string }, accountId: number | null, merchant?: string) =>
@@ -68,6 +92,8 @@ export function previewRows(
       merchant: valid ? extractMerchant(r.description) : "",
       suggestedCategoryId: matchedCat?.id ?? null,
       suggestedCategoryName: matchedCat?.name ?? null,
+      transfer: valid && (looksLikeTransfer(r.description) || matchedCat?.type === "transfer"),
+      personPayment: valid && isPersonPayment(r.description),
       duplicate,
       valid,
       problems: r.problems,

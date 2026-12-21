@@ -42,13 +42,14 @@
  */
 
 import { rehashTransactions } from "./rehash.js";
+import { resetDefaultRulePriority } from "./rulePriority.js";
 
 /**
  * Bump when the stored shape changes, and add the step from the old version to
  * `MIGRATIONS` in the same change — a version with no path forward is
  * treated as unreadable, which keeps the data safe but locks the person out.
  */
-export const SNAPSHOT_VERSION = 2;
+export const SNAPSHOT_VERSION = 3;
 
 export interface Snapshot<S = unknown> {
   version: number;
@@ -105,9 +106,12 @@ export type Migration = (store: Record<string, unknown>) => Record<string, unkno
  *
  *  1 → 2  transaction hashes become real SHA-256, the same as the server's
  *         (see rehash.ts).
+ *  2 → 3  built-in rules get priority 0, the server's, so a person's own
+ *         correction beats them on the next import (see rulePriority.ts).
  */
 export const MIGRATIONS: Readonly<Record<number, Migration>> = {
   1: rehashTransactions,
+  2: resetDefaultRulePriority,
 };
 
 export interface SnapshotSchema {

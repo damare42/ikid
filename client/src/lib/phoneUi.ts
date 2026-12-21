@@ -90,3 +90,132 @@ export function txnCardTitle(t: TxnCardLike): string {
 export function txnCardAccount(t: TxnCardLike): { label: string; unassigned: boolean } {
   return t.account ? { label: t.account.name, unassigned: false } : { label: "unassigned", unassigned: true };
 }
+
+// ---------------------------------------------------------------------------
+// Import review: "Check these"
+// ---------------------------------------------------------------------------
+
+export interface CheckRowLike extends ReviewRowLike {
+  suggestedCategoryId: number | null;
+  /** Left out of income and spending as things stand. */
+  transfer: boolean;
+  personPayment: boolean;
+  /** The user picked this row's category in the review. */
+  chosen?: boolean;
+}
+
+export type CheckFilter = "all" | "needCategory" | "leftOut" | "toPeople";
+
+/** Which "Check these" groups a row is in. Rows that won't be imported are in none. */
+export function checkGroups(row: CheckRowLike): { needCategory: boolean; leftOut: boolean; toPeople: boolean } {
+  if (reviewRowSkipped(row)) return { needCategory: false, leftOut: false, toPeople: false };
+  return {
+    needCategory: row.suggestedCategoryId == null,
+    leftOut: row.transfer,
+    toPeople: row.personPayment && !row.transfer,
+  };
+}
+
+export interface CheckCounts {
+  /** Every row in the file, for the All chip. */
+  total: number;
+  /** Rows in at least one group — a row is counted once. */
+  toCheck: number;
+  needCategory: number;
+  leftOut: number;
+  toPeople: number;
+}
+
+export function checkCounts(rows: CheckRowLike[]): CheckCounts {
+  const c: CheckCounts = { total: rows.length, toCheck: 0, needCategory: 0, leftOut: 0, toPeople: 0 };
+  for (const r of rows) {
+    const g = checkGroups(r);
+    if (g.needCategory) c.needCategory++;
+    if (g.leftOut) c.leftOut++;
+    if (g.toPeople) c.toPeople++;
+    if (g.needCategory || g.leftOut || g.toPeople) c.toCheck++;
+  }
+  return c;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The review's summary line: a headline and the non-zero parts, e.g.
+ * "Check these 2 before importing" · "1 left out of your totals" ·
+ * "1 payment to a person". With nothing to check, just the reassurance.
+ */
+export function checkSummary(c: CheckCounts): { headline: string; parts: string[]; clear: boolean } {
+  if (c.toCheck === 0) return { headline: "Everything has a category.", parts: [], clear: true };
+  const parts: string[] = [];
+  if (c.needCategory) parts.push(`${c.needCategory} ${c.needCategory === 1 ? "needs" : "need"} a category`);
+  if (c.leftOut) parts.push(`${c.leftOut} left out of your totals`);
+  if (c.toPeople) parts.push(plural(c.toPeople, "payment to a person", "payments to people"));
+  return { headline: `Check these ${c.toCheck} before importing`, parts, clear: false };
+}
+
+/** The chips, in order, with their counts. */
+export function checkChips(c: CheckCounts): { filter: CheckFilter; label: string; count: number }[] {
+  return [
+    { filter: "all", label: "All", count: c.total },
+    { filter: "needCategory", label: "Need a category", count: c.needCategory },
+    { filter: "leftOut", label: "Left out of totals", count: c.leftOut },
+    { filter: "toPeople", label: "Payments to people", count: c.toPeople },
+  ];
+}
+
+/** Where the review opens: the first group with something in it, else All. */
+export function initialCheckFilter(c: CheckCounts): CheckFilter {
+  if (c.needCategory) return "needCategory";
+  if (c.leftOut) return "leftOut";
+  if (c.toPeople) return "toPeople";
+  return "all";
+}
+
+export function inCheckFilter(row: CheckRowLike, filter: CheckFilter): boolean {
+  if (filter === "all") return true;
+  return checkGroups(row)[filter];
+}
+
+/** The grey note under a row in "Left out of totals" or "Payments to people". */
+export function checkNote(row: CheckRowLike): string | null {
+  const g = checkGroups(row);
+  if (g.leftOut) {
+    return row.chosen
+      ? "Left out of your totals."
+      : "Left out of your totals: looks like money moved between your own accounts. If it was a payment, pick a category.";
+  }
+  if (g.toPeople) {
+    return row.chosen ? "Paid to a person. Counted as spending." : "Paid to a person. Counted as spending; pick the right category.";
+  }
+  return null;
+}
+
+/**
+ * A row after the user picks its category. The choice decides whether it
+ * counts: a transfer-type category leaves it out of the totals, anything else
+ * (including Unknown) counts it — even when the bank's text says "TRANSFER".
+ */
+export function withChosenCategory<R extends CheckRowLike>(
+  row: R,
+  category: { id: number; name: string; type: string } | null,
+): R & { chosen: true; suggestedCategoryName: string | null } {
+  return {
+    ...row,
+    suggestedCategoryId: category?.id ?? null,
+    suggestedCategoryName: category?.name ?? null,
+    transfer: category?.type === "transfer",
+    chosen: true,
+  };
+}
+
+/** "Import 1 transaction", "Import 12 transactions". */
+export function importButtonLabel(n: number): string {
+  return `Import ${plural(n, "transaction", "transactions")}`;
+}
+
+/** The done step's first line. */
+export function importedLine(created: number, duplicates: number): string {
+  const base = `Imported ${plural(created, "transaction", "transactions")}`;
+  return duplicates > 0 ? `${base}, skipped ${duplicates} already in Ikid.` : `${base}.`;
+}

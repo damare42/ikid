@@ -18,11 +18,10 @@
  * "Start with my own data" instead.
  */
 import { DEMO_MARKER_KEY } from "@shared/demo";
-import { extractMerchant, isTransferDescription } from "@engine/categorization.js";
-import { TRANSFER_KEYWORDS } from "@engine/defaults.js";
+import { extractMerchant } from "@engine/categorization.js";
 import { aliasKey, canonicalMerchantName } from "@engine/merchantCore.js";
 import {
-  ImportFormatError, PDF_DETECTED_COLUMNS, PDF_UNREADABLE, buildPreview, parseCsvStatement,
+  ImportFormatError, PDF_DETECTED_COLUMNS, PDF_UNREADABLE, buildPreview, commitIsTransfer, parseCsvStatement,
   parsePdfStatement, previewRows, rowHash, textFromPdfItems, type RuleWithCategory,
 } from "@engine/importCore.js";
 import { DemoHttpError, route } from "./router.js";
@@ -48,19 +47,25 @@ function refuseOnDemoData(): void {
   }
 }
 
-/** Rules joined to their category, shaped like `ruleRepo.all()`. */
+/**
+ * Rules joined to their category, shaped and ordered like `ruleRepo.all()`
+ * (priority high to low, then keyword). The order only matters on an exact
+ * tie, but then it decides, so it has to be the server's.
+ */
 function rulesWithCategory(): RuleWithCategory[] {
-  return db().rule.map((r) => {
-    const c = categoryDTO(r.categoryId);
-    return {
-      id: r.id,
-      keyword: String(r.keyword),
-      categoryId: r.categoryId as number,
-      priority: Number(r.priority ?? 0),
-      source: String(r.source ?? "user"),
-      category: c ? { id: c.id, name: c.name } : null,
-    };
-  });
+  return db().rule
+    .map((r) => {
+      const c = categoryDTO(r.categoryId);
+      return {
+        id: r.id,
+        keyword: String(r.keyword),
+        categoryId: r.categoryId as number,
+        priority: Number(r.priority ?? 0),
+        source: String(r.source ?? "user"),
+        category: c ? { id: c.id, name: c.name, type: c.type } : null,
+      };
+    })
+    .sort((a, b) => b.priority - a.priority || (a.keyword < b.keyword ? -1 : a.keyword > b.keyword ? 1 : 0));
 }
 
 const existingHashes = (): Set<string> => new Set(db().transaction.map((t) => String(t.hash)));
@@ -198,6 +203,7 @@ interface CommitRow {
   skip?: boolean;
   learn?: boolean;
   force?: boolean;
+  isTransfer?: boolean;
 }
 
 /** Mirrors `commitImport` in importService.ts, step for step. */
@@ -255,9 +261,7 @@ route("POST /api/imports/commit", ({ body }) => {
       refNumber: r.refNumber ?? null,
       notes: null,
       hash,
-      isTransfer:
-        isTransferDescription(r.description, TRANSFER_KEYWORDS) ||
-        (r.categoryId != null && transferCatIds.has(r.categoryId)),
+      isTransfer: commitIsTransfer(r, transferCatIds),
       cleared: false,
       categoryId: r.categoryId ?? unknown?.id ?? null,
       merchantId: merchant.id,

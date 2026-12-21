@@ -1,8 +1,11 @@
 /**
  * Pure categorization engine: keyword rules matched against description/merchant.
- * Longest keyword wins (more specific beats more generic), then higher priority,
- * then learned > user > default.
+ * Higher priority wins, then the longest keyword (more specific beats more
+ * generic), then learned > user > default. Built-in rules are priority 0 and a
+ * correction learned at import is 5, so a correction always beats a built-in.
  */
+
+import { PERSON_PAYMENT_KEYWORDS } from "./defaults.js";
 
 export interface MatchRule {
   id?: number;
@@ -131,7 +134,27 @@ export function extractMerchant(description: string): string {
     .join(" ");
 }
 
-export function isTransferDescription(description: string, transferKeywords: string[]): boolean {
+const mentions = (description: string, keywords: string[]): boolean => {
   const d = description.toUpperCase();
-  return transferKeywords.some((k) => d.includes(k.toUpperCase()));
+  return keywords.some((k) => d.includes(k.toUpperCase()));
+};
+
+/**
+ * Does the bank's text say this is money moved between your own accounts?
+ * Never when it also matches one of `exceptKeywords` — pass
+ * PERSON_PAYMENT_KEYWORDS so "ZELLE TRANSFER TO J SMITH" isn't caught by the
+ * generic "TRANSFER": that is a payment to someone, and it counts.
+ */
+export function isTransferDescription(
+  description: string,
+  transferKeywords: string[],
+  exceptKeywords: string[] = [],
+): boolean {
+  if (mentions(description, exceptKeywords)) return false;
+  return mentions(description, transferKeywords);
+}
+
+/** Money sent to a person (Zelle, Venmo, Cash App, Apple Cash): counted as spending. */
+export function isPersonPayment(description: string): boolean {
+  return mentions(description, PERSON_PAYMENT_KEYWORDS);
 }

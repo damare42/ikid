@@ -143,7 +143,7 @@ describe("rehashTransactions (snapshot 1 → 2)", () => {
       version: 1, savedAt: "2026-01-01T00:00:00.000Z", nextId: 60,
       store: { merchant: [{ id: 50, name: "Kroger" }], transaction: [row(1, { hash: legacy })] },
     });
-    expect(SNAPSHOT_VERSION).toBe(2);
+    expect(SNAPSHOT_VERSION).toBeGreaterThanOrEqual(2);
     expect(r).toMatchObject({ kind: "ok", migratedFrom: 1 });
     const hash = (r as unknown as { snapshot: Snapshot<{ transaction: { hash: string }[] }> }).snapshot.store.transaction[0].hash;
     expect(hash).toBe(nodeHash({ ...key, merchant: "KROGER" }));
@@ -198,7 +198,7 @@ describe("data saved by the old browser build", () => {
     await b.put(v1);
   });
 
-  it("is brought forward to SHA-256, saved as version 2, otherwise unchanged", async () => {
+  it("is brought forward to SHA-256, saved at the current version, otherwise unchanged", async () => {
     setPersistBackend(b);
     const list = (await handle("GET", "/api/transactions?pageSize=50", undefined)) as { total: number };
     expect(list.total).toBe(4);
@@ -206,7 +206,7 @@ describe("data saved by the old browser build", () => {
     await flush();
 
     const saved = (await b.load()) as Snapshot<Store>;
-    expect(saved.version).toBe(2);
+    expect(saved.version).toBe(SNAPSHOT_VERSION);
     for (const t of saved.store.transaction) {
       expect(t.hash).toBe(nodeHash({
         date: t.date.toISOString().slice(0, 10), amount: t.amount, description: t.description,

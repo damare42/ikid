@@ -62,17 +62,31 @@ export const DEFAULT_RULES: [string, string][] = [
   ["CORTLAND", "Housing"],
   ["MOVINGHELP.COM", "Housing"],
   ["U-HAUL", "Housing"],
+  ["PROPERTY MGMT", "Housing"],
+  ["PROPERTY MANAGEMENT", "Housing"],
   // Utilities
   ["GEORGIA POWER", "Utilities"],
   ["GA NATGAS", "Utilities"],
   ["ELECTRIC", "Utilities"],
   ["WATER UTIL", "Utilities"],
   ["GAS SOUTH", "Utilities"],
+  ["PG&E", "Utilities"],
+  ["SDG&E", "Utilities"],
+  ["PSE&G", "Utilities"],
+  ["CON ED ", "Utilities"],
+  ["CONSOLIDATED ED", "Utilities"],
+  ["DUKE ENERGY", "Utilities"],
+  ["DOMINION ENERGY", "Utilities"],
+  ["XCEL ENERGY", "Utilities"],
+  ["NATIONAL GRID", "Utilities"],
   // Internet / Phone
   ["COMCAST", "Internet"],
   ["XFINITY", "Internet"],
   ["AT&T INTERNET", "Internet"],
   ["SPECTRUM", "Internet"],
+  ["COX COMM", "Internet"],
+  ["FRONTIER COMM", "Internet"],
+  ["OPTIMUM", "Internet"],
   ["T-MOBILE", "Phone"],
   ["VERIZON", "Phone"],
   ["MINT MOBILE", "Phone"],
@@ -82,6 +96,10 @@ export const DEFAULT_RULES: [string, string][] = [
   ["EXXON", "Transportation"],
   ["QT ", "Transportation"],
   ["RACETRAC", "Transportation"],
+  ["VALERO", "Transportation"],
+  ["SUNOCO", "Transportation"],
+  ["CIRCLE K", "Transportation"],
+  ["SPEEDWAY", "Transportation"],
   ["UBER", "Transportation"],
   ["LYFT", "Transportation"],
   ["MARTA", "Transportation"],
@@ -181,6 +199,24 @@ export const DEFAULT_RULES: [string, string][] = [
   ["WHOLE FOODS", "Groceries"],
   ["COSTCO", "Groceries"],
   ["FOOD MART", "Groceries"],
+  ["SAFEWAY", "Groceries"],
+  ["WHOLEFDS", "Groceries"],
+  ["ALBERTSONS", "Groceries"],
+  ["VONS", "Groceries"],
+  ["RALPHS", "Groceries"],
+  ["WEGMANS", "Groceries"],
+  ["MEIJER", "Groceries"],
+  ["FOOD LION", "Groceries"],
+  ["HARRIS TEETER", "Groceries"],
+  ["SPROUTS", "Groceries"],
+  ["STOP & SHOP", "Groceries"],
+  ["SHOPRITE", "Groceries"],
+  ["H-E-B", "Groceries"],
+  ["HY-VEE", "Groceries"],
+  ["LIDL", "Groceries"],
+  ["WINCO", "Groceries"],
+  ["FRED MEYER", "Groceries"],
+  ["SMART & FINAL", "Groceries"],
   // Shopping
   ["AMAZON", "Shopping"],
   ["AMZN", "Shopping"],
@@ -228,6 +264,9 @@ export const DEFAULT_RULES: [string, string][] = [
   ["SUPER.COM", "Travel"],
   ["WIZFAIR", "Travel"],
   ["BOOKING.COM", "Travel"],
+  // Longer than "RENT", so a car rental isn't filed under Housing.
+  ["RENT-A-CAR", "Travel"],
+  ["RENT A CAR", "Travel"],
   // Fees / Taxes
   ["OVERDRAFT", "Fees & Charges"],
   ["SERVICE FEE", "Fees & Charges"],
@@ -256,9 +295,13 @@ export const DEFAULT_RULES: [string, string][] = [
   ["SCHWAB", "Investment"],
   // Transfers / Savings
   ["TRANSFER TO SAVINGS", "Savings"],
+  ["TRANSFER TO SAV", "Savings"],
+  ["TRANSFER FROM SAV", "Savings"],
+  // "ONLINE TRANSFER TO SAV…" matches both "ONLINE TRANSFER" and "TRANSFER TO
+  // SAV" at the same length; this longer one settles it the same way in both
+  // builds instead of leaving it to the order rules are loaded in.
+  ["ONLINE TRANSFER TO SAV", "Savings"],
   ["ONLINE TRANSFER", "Transfers"],
-  ["ZELLE", "Transfers"],
-  ["VENMO", "Transfers"],
   ["AUTOPAY", "Transfers"],
   ["PAYMENT THANK YOU", "Transfers"],
   ["CARD PAYMENT", "Transfers"],
@@ -282,7 +325,15 @@ export const TRANSFER_KEYWORDS = [
   "CARDMEMBER SERV",
   "APPLECARD GSBANK",
   "ONLINE PAYMENT TO",
-  "ZELLE",
-  "VENMO",
   "ACH PMT",
 ];
+
+/**
+ * Money sent to a person. Not transfers: paying a sitter, a landlord or your
+ * share of a dinner is spending, so these rows count. They are flagged in the
+ * import review ("Payments to people") so the right category gets picked.
+ *
+ * Also the exceptions to TRANSFER_KEYWORDS: "ZELLE TRANSFER TO J SMITH" is a
+ * payment to someone, not a move between your own accounts.
+ */
+export const PERSON_PAYMENT_KEYWORDS = ["ZELLE", "VENMO", "CASH APP", "APPLE CASH"];

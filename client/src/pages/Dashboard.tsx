@@ -4,7 +4,7 @@ import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend,
   Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import type { DashboardSummary, MonthlyPoint, NetWorthSummary } from "@shared/types";
+import type { CategoryDTO, DashboardSummary, MonthlyPoint, NetWorthSummary } from "@shared/types";
 import type { DemoStatusDTO } from "@shared/demo";
 import { useFetch } from "../hooks/useFetch";
 import { IS_DEMO } from "../lib/api";
@@ -225,9 +225,20 @@ export default function Dashboard() {
   // sample transaction) and not while saved data is read-only, where adding
   // a statement would only be refused.
   const { data: txnCount } = useFetch<{ total: number }>("/api/transactions?pageSize=1");
-  const { data: demo } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
+  // Both builds: the installed app can hold sample data too, and "Finish
+  // setting up" is never shown over it.
+  const { data: demo } = useFetch<DemoStatusDTO>("/api/demo/status");
   const notOwnData = IS_DEMO && (!demo || demo.isDemo || !!demo.browserStorage?.readOnly);
   const empty = txnCount?.total === 0 && !notOwnData;
+  // Transactions in the shown period still in Unknown: the spending breakdown
+  // is incomplete until they have a category.
+  const { data: categories } = useFetch<CategoryDTO[]>("/api/categories");
+  const unknownId = categories?.find((c) => c.name === "Unknown")?.id;
+  const { data: uncategorised } = useFetch<{ total: number }>(
+    s && unknownId != null && demo && !demo.isDemo
+      ? `/api/transactions?categoryId=${unknownId}&from=${s.from}&to=${s.to}&pageSize=1`
+      : null,
+  );
 
   /** Jump to the Transactions page filtered to a category and this view's date range. */
   function openCategory(c: { id: number | null }) {
@@ -287,6 +298,23 @@ export default function Dashboard() {
 
           Budget status and health score used to sit here too, duplicating the
           budget list and the health breakdown further down the page. */}
+      {uncategorised && uncategorised.total > 0 && unknownId != null && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-surface border border-amber-300 bg-amber-50 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-900/20">
+          <span className="font-semibold">Finish setting up</span>
+          <span className="text-slate-700 dark:text-slate-300">
+            {uncategorised.total} {uncategorised.total === 1 ? "transaction doesn't" : "transactions don't"} have
+            a category yet, so your spending breakdown is incomplete.
+          </span>
+          <button
+            type="button"
+            className="font-medium text-brand-600 hover:underline dark:text-brand-400"
+            onClick={() => navigate(`/transactions?categoryId=${unknownId}&from=${s.from}&to=${s.to}`, { state: { back: true } })}
+          >
+            Review them
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         <StatCard label="Income" value={fmtMoney(s.income)} tone="good" />
         <StatCard label="Spending" value={fmtMoney(s.spending)} />
