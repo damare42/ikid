@@ -490,9 +490,13 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
                 <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
                   {dupCount} duplicate{dupCount === 1 ? "" : "s"}{forcedCount > 0 ? ` · ${forcedCount} kept` : " skipped"}
                 </span>
-                <button className="text-xs text-brand-600 hover:underline" onClick={toggleAllDuplicates}>
-                  {allDupForced ? "Skip all duplicates" : "Import all anyway"}
-                </button>
+                {/* Not offered when the whole file is already here: that one tap
+                    would double every total. Rows can still be ticked one by one. */}
+                {!nothingNew && (
+                  <button className="tap-size text-xs text-brand-600 hover:underline" onClick={toggleAllDuplicates}>
+                    {allDupForced ? "Skip all duplicates" : "Import all anyway"}
+                  </button>
+                )}
               </span>
             )}
           </div>

@@ -73,3 +73,20 @@ export function backupReadyLine(filename: string): string {
   return `Backup file ready: ${filename}. Check it's in your Downloads, then keep a copy off this device, ` +
     "for example on a USB stick or in your own cloud storage.";
 }
+
+/** sessionStorage key for "Not now" on the backup reminder. */
+export const NUDGE_DISMISSED_KEY = "ikid:backupNudgeDismissed";
+/**
+ * Stored by "Not now" in the import's keep-it-safe step, which can't know the
+ * reminder strip's fingerprint: the strip adopts whatever it would show next
+ * as dismissed, and comes back once the data changes again.
+ */
+export const NUDGE_DISMISSED_PENDING = "pending";
+
+export function dismissNudgeUntilChange(): void {
+  try {
+    window.sessionStorage.setItem(NUDGE_DISMISSED_KEY, NUDGE_DISMISSED_PENDING);
+  } catch {
+    /* no sessionStorage: the strip may ask once more */
+  }
+}

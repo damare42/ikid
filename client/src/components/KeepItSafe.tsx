@@ -12,7 +12,7 @@
 import { useState } from "react";
 import type { BrowserStorageStatus } from "@shared/demo";
 import { saveBackupFile } from "../lib/browserBackup";
-import { backupReadyLine, sinceLastBackupLine } from "../lib/backupNudge";
+import { dismissNudgeUntilChange, backupReadyLine, sinceLastBackupLine } from "../lib/backupNudge";
 import { ErrorNote } from "./ui";
 
 /**
@@ -90,7 +90,7 @@ export function KeepItSafe({ hadBackup, storage, onSettled }: {
       </p>
       {error && <ErrorNote message={error} />}
       <div className="flex flex-wrap justify-end gap-2">
-        <button className="btn-ghost" onClick={() => { setState("dismissed"); onSettled?.(); }} disabled={busy}>Not now</button>
+        <button className="btn-ghost" onClick={() => { dismissNudgeUntilChange(); setState("dismissed"); onSettled?.(); }} disabled={busy}>Not now</button>
         {saveButton}
       </div>
     </section>

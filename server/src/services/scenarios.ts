@@ -496,15 +496,26 @@ export function statsFromSeries(text: string, series: MonthTotals[]): ScenarioRe
  * Split out for the same reason as `runScenario`: the demo has its own series
  * and must not compute its averages a second, slightly different way.
  */
-export function profileAverages(series: MonthTotals[]): {
+export function profileAverages(
+  series: MonthTotals[],
+  currentMonth: string = new Date().toISOString().slice(0, 7),
+): {
   avgMonthlyIncome: number; avgMonthlyExpenses: number; avgMonthlySavings: number;
   savingsRate: number; monthsOfData: number;
 } {
-  const complete = series.slice(0, -1);
+  // Only the month we're in is unfinished. The server's series ends there, but
+  // the browser's ends at the latest month with data — dropping that one
+  // unconditionally threw away someone's only imported month and planned on $0.
+  const lastIsPartial = series.length > 0 && series[series.length - 1].month === currentMonth;
+  const complete = lastIsPartial ? series.slice(0, -1) : series;
   // Months before the user's data starts have no activity and would drag the
   // averages toward zero.
-  const active = complete.filter((p) => p.income > 0 || p.expenses > 0);
-  const src = active.length > 0 ? active : complete.length > 0 ? complete : series;
+  const isActive = (p: MonthTotals) => p.income > 0 || p.expenses > 0;
+  const active = complete.filter(isActive);
+  // Nothing finished yet (only this month has data): use what there is rather
+  // than an average of empty months.
+  const activeAny = series.filter(isActive);
+  const src = active.length > 0 ? active : activeAny.length > 0 ? activeAny : complete.length > 0 ? complete : series;
   const n = Math.max(1, src.length);
   const avgIncome = src.reduce((s, p) => s + p.income, 0) / n;
   const avgExpenses = src.reduce((s, p) => s + p.expenses, 0) / n;

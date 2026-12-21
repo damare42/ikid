@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**The Planner uses your imported month, not $0**
+
+After a first statement the Planner said you earn and spend $0.00 a month
+and warned that a $30k car would put you cash-flow negative. It always set
+aside the last month of the series as unfinished — right for the installed
+app, whose series ends today, but in the browser the series ends at your
+latest data, so your only month was thrown away. Now only the current
+calendar month is treated as unfinished.
+
+Also: "Not now" on "Keep a copy somewhere safe" quiets the backup reminder
+too, until something changes; and when everything in a file is already in
+Ikid, the one-tap "Import all anyway" isn't offered — it would double every
+total. Rows can still be ticked one by one.
+
 **Smaller fixes from the design re-check**
 
 - The backup reminder now updates as soon as you add, edit or delete a

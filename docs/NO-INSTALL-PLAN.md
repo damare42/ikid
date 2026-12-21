@@ -157,6 +157,26 @@ investments. Small leftovers, deliberately not fixed yet:
 
 ### Phase 1 — land it, split, and make the first ten minutes work
 
+**Done (December 2026).** Items 7–11 are built, in the order 10 → 7 → 8 → 9 → 11
+from the [build specs](reviews/2026-12-no-install-app/phase1-specs.md), then
+re-checked twice by the design agent
+([re-check](reviews/2026-12-no-install-app/design-ux-recheck.md),
+[final](reviews/2026-12-no-install-app/design-ux-final.md)). Fixed after the
+re-checks: a statement imported under a different account (or none) was
+counted twice; a typed account name was dropped; the Planner planned on $0
+after a first import. Final verdict: **ready for the 5–8 person test.**
+
+Item 6 changed: `browser-app` was merged whole into the working branch, and
+every fix is its own commit on top, so it can still be reviewed in pieces or
+split into PRs at the owner's choice.
+
+Known and deliberately left for later: merchant names can be messy
+("Rent Payment Zelle TO"); in the installed app two Settings file buttons
+can't be reached by keyboard; Transactions still uses `window.confirm` for
+bulk delete; some 12 px grey captions are below 4.5:1 contrast; the add
+form's fields lack programmatic labels. See the final design check for the
+full minor list.
+
 6. Merge as 4 stacked PRs (transactions/merchants → browser storage+import+backup
    → month fix+zod → investments), with Phase 0 fixes in the PR they belong to.
 7. **Welcome screen** on the first visit, with three choices:

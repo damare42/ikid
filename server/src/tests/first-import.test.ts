@@ -332,3 +332,16 @@ beforeAll(() => {
 beforeEach(() => {
   demo.setPersistBackend(demo.memoryBackend());
 });
+
+describe("the Planner after a first import (browser build)", () => {
+  it("plans on the imported month, not on $0", async () => {
+    await startOwn();
+    await bCommit(await bPreview(STMT));
+    const { profile } = (await demo.handle("GET", "/api/planner/status", undefined)) as {
+      profile: { avgMonthlyIncome: number; avgMonthlyExpenses: number; savingsRate: number };
+    };
+    expect(profile.avgMonthlyIncome).toBe(6500);
+    expect(profile.avgMonthlyExpenses).toBe(2387.99);
+    expect(profile.savingsRate).toBe(0.63);
+  });
+});

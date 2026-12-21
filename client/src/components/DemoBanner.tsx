@@ -31,7 +31,7 @@ import type {
 import { api } from "../lib/api";
 import { DATA_CHANGED_EVENT, saveBackupFile } from "../lib/browserBackup";
 import { IMPORT_DIALOG_EVENT, isImportDialogOpen } from "../lib/appEvents";
-import { backupNudge, nudgeFingerprint } from "../lib/backupNudge";
+import { NUDGE_DISMISSED_KEY, NUDGE_DISMISSED_PENDING, backupNudge, nudgeFingerprint } from "../lib/backupNudge";
 import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM } from "../lib/sampleDataCopy";
 import { TRY_SAMPLE_CONFIRM, sampleCardKind } from "../lib/settingsCopy";
 import { useFetch } from "../hooks/useFetch";
@@ -243,8 +243,6 @@ function OtherTabNotice({ notice }: { notice: BrowserOtherTabNotice }) {
 }
 
 /** "Not now" on the backup reminder: hidden while the reminder stays the same. */
-const NUDGE_DISMISSED_KEY = "ikid:backupNudgeDismissed";
-
 function readDismissed(): string | null {
   try {
     return window.sessionStorage.getItem(NUDGE_DISMISSED_KEY);
@@ -268,7 +266,10 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
   // Hidden behind an open import dialog: its done step makes the same offer.
   const [importOpen, setImportOpen] = useState(isImportDialogOpen);
   useEffect(() => {
-    const sync = () => setImportOpen(isImportDialogOpen());
+    const sync = () => {
+      setImportOpen(isImportDialogOpen());
+      setDismissed(readDismissed()); // the done step's "Not now" may have set it
+    };
     window.addEventListener(IMPORT_DIALOG_EVENT, sync);
     return () => window.removeEventListener(IMPORT_DIALOG_EVENT, sync);
   }, []);
@@ -280,6 +281,20 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
   if (!nudge) return null;
   const fingerprint = nudgeFingerprint(input, nudge);
   if (dismissed === fingerprint) return null;
+  // "Not now" in the import's done step: this is the reminder it turned down.
+  if (dismissed === NUDGE_DISMISSED_PENDING) {
+    adoptDismissal(fingerprint);
+    return null;
+  }
+
+  function adoptDismissal(fp: string) {
+    try {
+      window.sessionStorage.setItem(NUDGE_DISMISSED_KEY, fp);
+    } catch {
+      /* hidden for this page view only */
+    }
+    queueMicrotask(() => setDismissed(fp));
+  }
 
   function notNow() {
     try {
