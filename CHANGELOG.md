@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+**Ikid works on a phone, and its dialogs work with a keyboard**
+
+On an iPhone, the transactions list and the import review were wide tables:
+you scrolled sideways to find the amount, and buttons and checkboxes were too
+small to hit reliably. Below 640px both are now cards. Each card shows the
+merchant and amount on the first line and the date, category and account under
+it. Tap a transaction to edit it. The checkboxes still drive bulk edit. In the
+import review each row has a full-width category picker. The review now
+mentions only rows that need you: "Already in Ikid" with an "Import anyway"
+box, or "Couldn't read this row" with the reason. On touch screens, buttons
+and fields are at least 44px tall.
+
+Dialogs are now real dialogs. Tab stays inside them, Escape and a click
+outside close them, a screen reader announces their title, and focus returns
+to the button that opened them. While a statement is being read or saved, the
+import dialog can't be closed halfway. The import drop zone can be reached with
+Tab and opened with Enter. On a phone it says "Choose a statement file".
+
 **Two tabs can't erase each other's changes**
 
 With Ikid open in two tabs of the same browser, whichever tab saved last

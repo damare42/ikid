@@ -6,6 +6,16 @@ import { freshness } from "../pages/Accounts";
 import { ErrorNote, Modal, Spinner } from "./ui";
 import type { DemoStatusDTO } from "@shared/demo";
 import { useFetch } from "../hooks/useFetch";
+import { dropZoneCopy, reviewRowSkipped, reviewRowStatus } from "../lib/phoneUi";
+
+/** True on a touch screen, where there's nothing to drag a file from. */
+function useCoarsePointer(): boolean {
+  const [coarse] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(pointer: coarse)").matches
+      : false);
+  return coarse;
+}
 
 type Stage = "pick" | "parsing" | "review" | "committing" | "done";
 type ReviewRow = ParsedRow & { learn?: boolean; force?: boolean };
@@ -27,6 +37,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   const { data: demoStatus } = useFetch<DemoStatusDTO>(IS_DEMO ? "/api/demo/status" : null);
   const [startingOwn, setStartingOwn] = useState(false);
   const [parsingPdf, setParsingPdf] = useState(false);
+  const drop = dropZoneCopy(useCoarsePointer());
 
   async function startOwn() {
     setStartingOwn(true);
@@ -101,6 +112,28 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   }
 
+  function categorySelect(r: ReviewRow, i: number, width = "") {
+    return (
+      <select
+        className={`input !py-0.5 ${width}`}
+        aria-label={`Category for ${r.description}`}
+        value={r.suggestedCategoryId ?? ""}
+        onChange={(e) => {
+          const id = e.target.value ? Number(e.target.value) : null;
+          // Manual correction — remember it as a learned rule on commit.
+          updateRow(i, {
+            suggestedCategoryId: id,
+            suggestedCategoryName: categories.find((c) => c.id === id)?.name ?? null,
+            learn: id != null,
+          });
+        }}
+      >
+        <option value="">Unknown</option>
+        {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select>
+    );
+  }
+
   const importable = rows.filter((r) => r.valid && (!r.duplicate || r.force)).length;
   const dupCount = rows.filter((r) => r.duplicate).length;
   const forcedCount = rows.filter((r) => r.duplicate && r.force).length;
@@ -152,7 +185,14 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   }
 
   return (
-    <Modal title="Import statement" onClose={onClose} wide={stage === "review"}>
+    // Reading or saving can't be abandoned halfway, so the dialog stays put
+    // until it finishes.
+    <Modal
+      title="Import statement"
+      onClose={onClose}
+      wide={stage === "review"}
+      dismissible={stage !== "parsing" && stage !== "committing"}
+    >
       {error && <div className="mb-3"><ErrorNote message={error} /></div>}
 
       {stage === "pick" && (
@@ -163,30 +203,35 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
             </p>
           )}
           <div>
-            <label className="label">Account (optional)</label>
-            <select className="input w-full" value={accountId} onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : "")}>
+            <label className="label" htmlFor="import-account">Account (optional)</label>
+            <select id="import-account" className="input w-full" value={accountId} onChange={(e) => setAccountId(e.target.value ? Number(e.target.value) : "")}>
               <option value="">— No account —</option>
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
             {selectedStatus && selectedStatus.txnCount > 0 ? (
               <div className="mt-1.5 rounded-lg bg-slate-50 px-3 py-2 text-xs dark:bg-slate-800/60">
                 Latest on file: <b>{selectedStatus.latestTxnDate ? fmtDate(selectedStatus.latestTxnDate) : "—"}</b>
-                {" "}<span className="text-slate-400">({freshness(selectedStatus.latestTxnDate).label})</span>.
+                {" "}<span className="text-slate-500 dark:text-slate-400">({freshness(selectedStatus.latestTxnDate).label})</span>.
                 {selectedStatus.latestTxnDate && (
                   <> Upload transactions <b>after {fmtDate(selectedStatus.latestTxnDate)}</b> — duplicates are skipped automatically.</>
                 )}
                 {selectedStatus.lastImportFile && (
-                  <div className="mt-0.5 text-slate-400">Last import: {selectedStatus.lastImportFile}</div>
+                  <div className="mt-0.5 text-slate-500 dark:text-slate-400">Last import: {selectedStatus.lastImportFile}</div>
                 )}
               </div>
             ) : (
-              <div className="mt-1.5 text-xs text-slate-400">
+              <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                 {accountId === "" ? "Tip: pick the account to see where its last upload left off." : "No transactions imported for this account yet."}
               </div>
             )}
           </div>
-          <div
-            className={`flex cursor-pointer flex-col items-center gap-2 rounded-surface border-2 border-dashed p-10 text-center transition-colors ${
+          {/* A label for the file input, so it is a real control: Tab reaches
+              the input inside it, Enter or Space opens the file chooser, and a
+              screen reader hears what it's for. The input is sr-only rather
+              than hidden, because a hidden input can't take focus. */}
+          <label
+            htmlFor="import-file-input"
+            className={`flex cursor-pointer flex-col items-center gap-2 rounded-surface border-2 border-dashed p-10 text-center transition-colors focus-within:border-brand-500 focus-within:ring-2 focus-within:ring-brand-500 ${
               dragOver ? "border-brand-500 bg-brand-50 dark:bg-brand-900/20" : "border-slate-300 dark:border-slate-700"
             }`}
             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -197,19 +242,18 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
               const f = e.dataTransfer.files?.[0];
               if (f) handleFile(f);
             }}
-            onClick={() => document.getElementById("import-file-input")?.click()}
           >
-            <div className="text-4xl">📄</div>
-            <div className="font-medium">Drop a CSV or PDF statement here</div>
-            <div className="text-sm text-slate-500">or click to browse. Any bank — columns are auto-detected.</div>
+            <span className="text-4xl" aria-hidden="true">📄</span>
+            <span className="font-medium">{drop.title}</span>
+            <span className="text-sm text-slate-500 dark:text-slate-400">{drop.hint}</span>
             <input
               id="import-file-input"
               type="file"
               accept=".csv,.pdf"
-              className="hidden"
+              className="sr-only"
               onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }}
             />
-          </div>
+          </label>
         </div>
       )}
 
@@ -242,59 +286,72 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
             <span className="ml-auto text-slate-500">Review & correct, then import</span>
           </div>
           <div className="max-h-[50vh] overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
-            <table className="w-full">
+            {/* Phones: one card per row. The six-column table needed
+                sideways scrolling to reach the amount and category, which are
+                the two things you're checking. */}
+            <ul className="divide-y divide-slate-100 sm:hidden dark:divide-slate-800">
+              {rows.map((r, i) => {
+                const st = reviewRowStatus(r);
+                return (
+                  <li key={i} className="space-y-2 p-3">
+                    <div className={`space-y-2 ${reviewRowSkipped(r) ? "opacity-50" : ""}`}>
+                      <div className="flex items-baseline gap-3">
+                        <span className="min-w-0 flex-1 truncate font-semibold" title={r.description}>
+                          {r.merchant || r.description}
+                        </span>
+                        <span className={`shrink-0 font-semibold tabular-nums ${r.amount < 0 ? "" : "text-emerald-600 dark:text-emerald-400"}`}>
+                          {fmtMoney(r.amount, { maximumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                      <div className="text-[13px] text-slate-600 dark:text-slate-400">{r.date}</div>
+                      {categorySelect(r, i, "w-full min-h-11")}
+                      <div className="truncate text-xs text-slate-500 dark:text-slate-400" title={r.description}>
+                        {r.description}
+                      </div>
+                    </div>
+                    <RowStatus status={st} force={!!r.force} onForce={(v) => updateRow(i, { force: v })} />
+                  </li>
+                );
+              })}
+            </ul>
+            <table className="hidden w-full sm:table">
               <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800">
                 <tr>
-                  <th className="th">Date</th><th className="th">Description</th><th className="th">Merchant</th>
+                  <th className="th">Date</th><th className="th">Merchant</th>
                   <th className="th text-right">Amount</th><th className="th">Category</th><th className="th">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {rows.map((r, i) => (
-                  <tr key={i} className={(r.duplicate && !r.force) || !r.valid ? "opacity-50" : ""}>
-                    <td className="td">
-                      <input className="input !py-0.5 w-32" value={r.date} onChange={(e) => updateRow(i, { date: e.target.value })} />
+                  <tr key={i} className={reviewRowSkipped(r) ? "opacity-50" : ""}>
+                    <td className="td align-top">
+                      <input
+                        className="input !py-0.5 w-32"
+                        value={r.date}
+                        aria-label={`Date for ${r.description}`}
+                        onChange={(e) => updateRow(i, { date: e.target.value })}
+                      />
                     </td>
-                    <td className="td max-w-56 truncate" title={r.description}>{r.description}</td>
-                    <td className="td">
-                      <input className="input !py-0.5 w-36" value={r.merchant} onChange={(e) => updateRow(i, { merchant: e.target.value })} />
+                    <td className="td align-top">
+                      <input
+                        className="input !py-0.5 w-48"
+                        value={r.merchant}
+                        title={r.description}
+                        aria-label={`Merchant for ${r.description}`}
+                        onChange={(e) => updateRow(i, { merchant: e.target.value })}
+                      />
+                      {/* The bank's own text, for when the merchant guess is
+                          wrong and you need to see what it was guessed from. */}
+                      <div className="mt-0.5 max-w-48 truncate text-xs text-slate-500 dark:text-slate-400" title={r.description}>
+                        {r.description}
+                      </div>
                     </td>
-                    <td className={`td text-right tabular-nums ${r.amount < 0 ? "" : "text-emerald-600 dark:text-emerald-400"}`}>{fmtMoney(r.amount, { maximumFractionDigits: 2 })}</td>
-                    <td className="td">
-                      <select
-                        className="input !py-0.5"
-                        value={r.suggestedCategoryId ?? ""}
-                        onChange={(e) => {
-                          const id = e.target.value ? Number(e.target.value) : null;
-                          // Manual correction — remember it as a learned rule on commit.
-                          updateRow(i, {
-                            suggestedCategoryId: id,
-                            suggestedCategoryName: categories.find((c) => c.id === id)?.name ?? null,
-                            learn: id != null,
-                          });
-                        }}
-                      >
-                        <option value="">Unknown</option>
-                        {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                      </select>
-                    </td>
-                    <td className="td text-xs">
-                      {!r.valid ? (
-                        <span className="text-rose-500 dark:text-rose-400" title={r.problems.join("; ")}>invalid</span>
-                      ) : r.duplicate ? (
-                        <label className="flex cursor-pointer items-center gap-1" title="Flagged as a duplicate. Tick to import it anyway (e.g. two identical charges on the same day).">
-                          <input
-                            type="checkbox"
-                            checked={!!r.force}
-                            onChange={(e) => updateRow(i, { force: e.target.checked })}
-                          />
-                          <span className={r.force ? "text-emerald-500" : "text-amber-500"}>
-                            {r.force ? "import" : "duplicate"}
-                          </span>
-                        </label>
-                      ) : (
-                        <span className="text-emerald-500">ok</span>
-                      )}
+                    <td className={`td align-top text-right tabular-nums ${r.amount < 0 ? "" : "text-emerald-600 dark:text-emerald-400"}`}>{fmtMoney(r.amount, { maximumFractionDigits: 2 })}</td>
+                    <td className="td align-top">{categorySelect(r, i)}</td>
+                    <td className="td align-top text-xs">
+                      {/* Exceptions only. A column of "ok" is noise that hides
+                          the two rows needing a decision. */}
+                      <RowStatus status={reviewRowStatus(r)} force={!!r.force} onForce={(v) => updateRow(i, { force: v })} />
                     </td>
                   </tr>
                 ))}
@@ -321,5 +378,34 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
         </div>
       )}
     </Modal>
+  );
+}
+
+/** What a review row needs you to know, or nothing when it will import as-is. */
+function RowStatus({ status, force, onForce }: {
+  status: ReturnType<typeof reviewRowStatus>;
+  force: boolean;
+  onForce: (v: boolean) => void;
+}) {
+  if (!status) return null;
+  if (status.kind === "invalid") {
+    return (
+      <div className="text-[13px] text-rose-600 dark:text-rose-400">
+        <div className="font-semibold">{status.label}</div>
+        {status.detail && <div className="text-xs">{status.detail}</div>}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 text-[13px]">
+      <span className="font-semibold text-amber-700 dark:text-amber-300">{status.label}</span>
+      <label
+        className="inline-flex min-h-11 cursor-pointer items-center gap-2 sm:min-h-0"
+        title="Tick to import it anyway, e.g. two identical charges on the same day."
+      >
+        <input type="checkbox" checked={force} onChange={(e) => onForce(e.target.checked)} />
+        Import anyway
+      </label>
+    </div>
   );
 }

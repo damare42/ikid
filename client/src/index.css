@@ -61,6 +61,37 @@
   }
 }
 
+/* ---------- touch screens ---------- */
+
+/* A finger needs about 44px. Measured on an iPhone, most buttons here were 30
+   to 34px tall and the row checkboxes 13px, so taps landed on the neighbour.
+   Only on coarse pointers: a mouse doesn't need the extra height, and the
+   desktop tables were laid out around the smaller controls. Outside the
+   layers so it beats the `!py-1` that trims buttons in toolbars. */
+@media (pointer: coarse) {
+  .btn,
+  .btn-primary,
+  .btn-ghost,
+  .btn-danger,
+  .input,
+  select.input {
+    min-height: 44px;
+  }
+  input[type="checkbox"] {
+    width: 20px;
+    height: 20px;
+  }
+  /* A label round a checkbox, so the box itself can stay small. */
+  .tap-target {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+    margin: -12px;
+  }
+}
+
 /* ---------- motion ---------- */
 
 @keyframes rise {

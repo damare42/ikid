@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { AccountDTO, CategoryDTO, MerchantDTO, Paginated, TransactionDTO } from "@shared/types";
 import { api, qs } from "../lib/api";
 import { useFetch } from "../hooks/useFetch";
 import { fmtDate, fmtSigned } from "../lib/format";
 import { Badge, Card, EmptyState, ErrorNote, Modal, RowMenu, Spinner, UndoToast } from "../components/ui";
+import { txnCardAccount, txnCardTitle } from "../lib/phoneUi";
 
 /** Mirrors services/duplicateCore.ts — see there for why the rules are these. */
 interface DuplicateRowDTO {
@@ -500,7 +501,62 @@ export default function Transactions() {
               )}
             </div>
           )}
-          <div className="overflow-x-auto">
+          {/* Phones get cards, not the table. Eight columns at 390px meant
+              scrolling sideways to find the amount, which is the one thing you
+              came to read. A card shows the merchant and amount on one line
+              and the rest underneath; tapping it opens Edit, where Delete
+              lives too. The checkbox keeps its own 44px so bulk edit still
+              works with a thumb. */}
+          <ul className="-mx-4 divide-y divide-slate-100 border-t border-slate-100 sm:hidden dark:divide-slate-800 dark:border-slate-800">
+            {data?.items.map((t) => {
+              const acct = txnCardAccount(t);
+              const isSelected = selectAllMatching || selected.has(t.id);
+              return (
+                <li key={t.id} className={`flex items-stretch ${selected.has(t.id) ? "bg-brand-50/60 dark:bg-brand-900/10" : ""}`}>
+                  <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center self-center">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleRow(t.id)}
+                      aria-label={`Select ${txnCardTitle(t)}, ${fmtSigned(t.amount)} on ${fmtDate(t.date)}`}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 py-2.5 pr-4 text-left"
+                    onClick={() => setEditing(t)}
+                    aria-label={`Edit ${txnCardTitle(t)}, ${fmtSigned(t.amount)} on ${fmtDate(t.date)}`}
+                  >
+                    <span className="flex items-baseline gap-3">
+                      <span className="min-w-0 flex-1 truncate font-semibold" title={t.description}>{txnCardTitle(t)}</span>
+                      <span className={`shrink-0 font-semibold tabular-nums ${t.amount > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
+                        {fmtSigned(t.amount)}
+                      </span>
+                    </span>
+                    <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-slate-600 dark:text-slate-400">
+                      <span className="whitespace-nowrap">{fmtDate(t.date)}</span>
+                      {/* Each separator travels with the item after it, so a
+                          wrap never leaves a dot hanging at a line end. */}
+                      {t.category && (
+                        <span className="inline-flex items-center gap-1.5">
+                          <span aria-hidden="true">·</span><Badge color={t.category.color}>{t.category.name}</Badge>
+                        </span>
+                      )}
+                      <span className={`min-w-0 ${acct.unassigned ? "text-amber-600 dark:text-amber-400" : ""}`}>
+                        <span aria-hidden="true">· </span>{acct.label}
+                      </span>
+                      {t.isTransfer && (
+                        <span className="rounded-chrome bg-slate-200 px-1.5 text-[12px] text-slate-700 dark:bg-slate-700 dark:text-slate-200">
+                          Left out of totals
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="hidden overflow-x-auto sm:block">
             <table className="w-full">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800">
@@ -524,7 +580,14 @@ export default function Transactions() {
                 {data?.items.map((t) => (
                   <tr key={t.id} className={`hover:bg-slate-50 dark:hover:bg-slate-800/50 ${selected.has(t.id) ? "bg-brand-50/60 dark:bg-brand-900/10" : ""}`}>
                     <td className="td">
-                      <input type="checkbox" checked={selectAllMatching || selected.has(t.id)} onChange={() => toggleRow(t.id)} />
+                      <label className="tap-target cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={selectAllMatching || selected.has(t.id)}
+                          onChange={() => toggleRow(t.id)}
+                          aria-label={`Select ${t.description}, ${fmtSigned(t.amount)} on ${fmtDate(t.date)}`}
+                        />
+                      </label>
                     </td>
                     <td className="td whitespace-nowrap">{fmtDate(t.date)}</td>
                     <td className="td max-w-64 truncate" title={t.description}>
@@ -605,10 +668,14 @@ export default function Transactions() {
         <DuplicatesDialog
           onClose={() => setShowDuplicates(false)}
           onDeleted={(msg, rows) => { setUndo({ message: msg, rows }); refresh(); }}
-        />
+        >
+          {undo && (
+            <UndoToast message={undo.message} onAction={undoDelete} onDismiss={() => setUndo(null)} />
+          )}
+        </DuplicatesDialog>
       )}
 
-      {undo && (
+      {undo && !showDuplicates && (
         <UndoToast
           message={undo.message}
           onAction={undoDelete}
@@ -916,9 +983,12 @@ function EditDialog({ txn, categories, onClose, onSaved, onDelete }: {
  * button. The exact group could support one; the near-match group could not,
  * and a single button that is safe for half its input is worse than no button.
  */
-function DuplicatesDialog({ onClose, onDeleted }: {
+function DuplicatesDialog({ onClose, onDeleted, children }: {
   onClose: () => void;
   onDeleted: (message: string, rows: unknown[]) => void;
+  /** The Undo toast. It has to sit inside the dialog to be clickable: an
+      open dialog makes the rest of the page inert. */
+  children?: ReactNode;
 }) {
   const { data, loading, error, refresh } = useFetch<{ groups: DuplicateGroupDTO[] }>(
     "/api/transactions/duplicates");
@@ -1001,6 +1071,7 @@ function DuplicatesDialog({ onClose, onDeleted }: {
           </p>
         )}
       </div>
+      {children}
     </Modal>
   );
 }
