@@ -4,6 +4,7 @@
  * Reads charges out of SQLite and hands them to the pure engine in
  * billsCore.ts. There is no arithmetic in this file.
  */
+import { today, ymdOf } from "./calendar.js";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { sumMoney, round2 } from "./money.js";
@@ -106,8 +107,7 @@ export type Horizon = (typeof HORIZONS)[number];
 
 /** Today in the server's local timezone, as YYYY-MM-DD. */
 function localToday(now = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+  return ymdOf(today(now));
 }
 
 export async function billsSummary(horizonDays: Horizon = 30): Promise<BillsSummary> {

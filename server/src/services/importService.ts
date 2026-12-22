@@ -2,56 +2,56 @@
  * File-import pipeline: parse CSV/PDF -> preview rows (with suggested
  * categories + duplicate flags) -> commit corrected rows to the database.
  */
-import Papa from "papaparse";
 import { prisma } from "../lib/prisma.js";
 import { ApiError } from "../lib/errors.js";
 import { logger } from "../lib/logger.js";
 import { transactionRepo, merchantRepo, ruleRepo, importRepo, categoryRepo } from "../repositories/index.js";
-import { categorize, extractMerchant, isTransferDescription } from "./categorization.js";
+import { extractMerchant } from "./categorization.js";
 import { transactionHash } from "./dedupe.js";
-import { detectColumns, parsePdfText, rowFromCsv, type RawRow } from "./parsers.js";
-import { TRANSFER_KEYWORDS } from "./defaults.js";
-import type { ImportPreview, ParsedRow } from "../../../shared/types.js";
+import type { RawRow } from "./parsers.js";
+import {
+  ImportFormatError, PDF_DETECTED_COLUMNS, PDF_UNREADABLE, buildPreview, commitIsTransfer, dateSpan, hashesToCheck,
+  lookalikeIndex, lookalikeKey, parseCsvStatement, parsePdfStatement, previewRows, validRows,
+} from "./importCore.js";
+import type { DuplicateLocation, ImportPreview, ParsedRow } from "../../../shared/types.js";
+
+/**
+ * Stored transactions in the rows' date window, keyed account-agnostically —
+ * so a statement already imported under another account (or none) is caught.
+ * One indexed range query, however many transactions there are in total.
+ */
+async function storedLookalikes(rows: { date: string }[]): Promise<Map<string, DuplicateLocation>> {
+  const span = dateSpan(rows);
+  if (!span) return new Map();
+  // Dates are stored as instants and keyed by their UTC calendar day (an
+  // imported "2026-11-30" is 2026-11-30T00:00Z; one entered with a time can be
+  // later that day). So the window is [from 00:00Z, the day after `to` 00:00Z).
+  const before = new Date(span.to + "T00:00:00Z");
+  before.setUTCDate(before.getUTCDate() + 1);
+  const stored = await transactionRepo.lookalikesBetween(new Date(span.from + "T00:00:00Z"), before);
+  return lookalikeIndex(stored.map((t) => ({
+    date: t.date.toISOString().slice(0, 10),
+    amount: t.amount,
+    description: t.description,
+    accountId: t.accountId,
+    accountName: t.account?.name ?? null,
+  })));
+}
 
 async function toPreviewRows(raw: RawRow[], accountId: number | null): Promise<ParsedRow[]> {
   const rules = await ruleRepo.all();
-  // Duplicate identity = date · amount · description · merchant · account.
-  const hashOf = (r: RawRow) =>
-    transactionHash({
-      date: r.date, amount: r.amount, description: r.description,
-      merchant: extractMerchant(r.description), accountId,
-    });
-  const hashes = raw.filter((r) => r.problems.length === 0).map(hashOf);
-  const existing = new Set((await transactionRepo.findByHashes(hashes)).map((t) => t.hash));
+  const existing = new Set((await transactionRepo.findByHashes(hashesToCheck(raw, accountId))).map((t) => t.hash));
+  return previewRows(raw, rules, existing, accountId, await storedLookalikes(validRows(raw)));
+}
 
-  // also flag duplicates within the same file
-  const seenInFile = new Set<string>();
-
-  return raw.map((r) => {
-    const valid = r.problems.length === 0;
-    let duplicate = false;
-    if (valid) {
-      const h = hashOf(r);
-      duplicate = existing.has(h) || seenInFile.has(h);
-      seenInFile.add(h);
-    }
-    const matched = valid ? categorize(r.description, rules) : null;
-    const matchedCat = matched ? rules.find((x) => x.id === matched.id)?.category : null;
-    return {
-      date: r.date,
-      description: r.description,
-      amount: r.amount,
-      balance: r.balance,
-      type: r.type,
-      refNumber: r.refNumber,
-      merchant: valid ? extractMerchant(r.description) : "",
-      suggestedCategoryId: matchedCat?.id ?? null,
-      suggestedCategoryName: matchedCat?.name ?? null,
-      duplicate,
-      valid,
-      problems: r.problems,
-    };
-  });
+/** File problems become a 400 with the message intact; anything else is a real error. */
+function asApiError<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof ImportFormatError) throw new ApiError(400, e.message);
+    throw e;
+  }
 }
 
 export async function previewCsv(
@@ -59,31 +59,8 @@ export async function previewCsv(
   content: string,
   accountId: number | null,
 ): Promise<ImportPreview> {
-  const parsed = Papa.parse<Record<string, any>>(content, {
-    header: true,
-    skipEmptyLines: true,
-    transformHeader: (h) => h.trim(),
-  });
-  if (!parsed.meta.fields || parsed.meta.fields.length < 2) {
-    throw new ApiError(400, "Could not read CSV headers. Is the file a valid CSV export?");
-  }
-  const cols = detectColumns(parsed.meta.fields);
-  if (!cols.date || (!cols.amount && !cols.debit && !cols.credit)) {
-    throw new ApiError(
-      400,
-      `Could not detect required columns. Found headers: ${parsed.meta.fields.join(", ")}. Need at least a date column and an amount (or debit/credit) column.`,
-    );
-  }
-  const raw = parsed.data.map((rec) => rowFromCsv(rec, cols));
-  const rows = await toPreviewRows(raw, accountId);
-  return {
-    fileType: "csv",
-    filename,
-    detectedColumns: cols,
-    rows,
-    totalRows: rows.length,
-    duplicates: rows.filter((r) => r.duplicate).length,
-  };
+  const { cols, raw } = asApiError(() => parseCsvStatement(content));
+  return buildPreview("csv", filename, cols, await toPreviewRows(raw, accountId));
 }
 
 export async function previewPdf(
@@ -99,24 +76,10 @@ export async function previewPdf(
     text = result.text;
   } catch (e) {
     logger.error("PDF parse failed", { message: (e as Error).message });
-    throw new ApiError(400, "Could not read this PDF. It may be scanned/image-only.");
+    throw new ApiError(400, PDF_UNREADABLE);
   }
-  const raw = parsePdfText(text);
-  if (raw.length === 0) {
-    throw new ApiError(
-      400,
-      "No transactions found in this PDF. Ikid looks for lines like 'MM/DD DESCRIPTION $AMOUNT'. Try the CSV export from your bank instead.",
-    );
-  }
-  const rows = await toPreviewRows(raw, accountId);
-  return {
-    fileType: "pdf",
-    filename,
-    detectedColumns: { date: "auto", description: "auto", amount: "auto", balance: "auto" },
-    rows,
-    totalRows: rows.length,
-    duplicates: rows.filter((r) => r.duplicate).length,
-  };
+  const raw = asApiError(() => parsePdfStatement(text));
+  return buildPreview("pdf", filename, PDF_DETECTED_COLUMNS, await toPreviewRows(raw, accountId));
 }
 
 export interface CommitRow {
@@ -132,6 +95,8 @@ export interface CommitRow {
   learn?: boolean;
   /** Import even though it was flagged a duplicate (override false positives). */
   force?: boolean;
+  /** Set when the user picked the category: whether that choice leaves it out of totals. */
+  isTransfer?: boolean;
 }
 
 export async function commitImport(
@@ -143,6 +108,10 @@ export async function commitImport(
   const unknown = await categoryRepo.byName("Unknown");
   const categories = await categoryRepo.all();
   const transferCatIds = new Set(categories.filter((c) => c.type === "transfer").map((c) => c.id));
+  // Look-alikes stored before this import, under any account — the preview
+  // flagged these, and only "Import anyway" lets one through. Rows created by
+  // this commit aren't added: repeats within a file are the hash's business.
+  const lookalikes = await storedLookalikes(rows.filter((r) => !r.skip));
   const imp = await importRepo.create({ filename, fileType, accountId });
 
   let created = 0;
@@ -150,6 +119,10 @@ export async function commitImport(
   let forcedCounter = 0;
   for (const r of rows) {
     if (r.skip) continue;
+    if (!r.force && lookalikes.has(lookalikeKey(r))) {
+      duplicates++;
+      continue;
+    }
     const merchantName = r.merchant?.trim() || extractMerchant(r.description);
     const merchant = await merchantRepo.upsertByName(merchantName);
     const hash = transactionHash({
@@ -174,9 +147,7 @@ export async function commitImport(
       type: r.amount >= 0 ? "credit" : "debit",
       refNumber: r.refNumber ?? null,
       hash,
-      isTransfer:
-        isTransferDescription(r.description, TRANSFER_KEYWORDS) ||
-        (r.categoryId != null && transferCatIds.has(r.categoryId)),
+      isTransfer: commitIsTransfer(r, transferCatIds),
       categoryId: r.categoryId ?? unknown?.id ?? null,
       merchantId: merchant.id,
       accountId,

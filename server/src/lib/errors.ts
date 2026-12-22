@@ -26,7 +26,10 @@ export function parse<S extends ZodTypeAny>(schema: S, data: unknown): z.output<
     return schema.parse(data);
   } catch (e) {
     if (e instanceof ZodError) {
-      const detail = e.errors.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      // zod v4 renamed `.errors` to `.issues`. The old name is gone rather
+      // than deprecated, so it read as undefined and every validation failure
+      // threw a TypeError instead of the 400 it was meant to produce.
+      const detail = e.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
       throw new ApiError(400, `Validation failed — ${detail}`);
     }
     throw e;

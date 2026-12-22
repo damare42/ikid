@@ -1,4 +1,5 @@
 /** Pure goal-planning math (no DB, easily unit-tested). */
+import { addMonths, monthKeyOf as ym, monthsBetween, today } from "./calendar.js";
 
 export interface GoalInput {
   targetAmount: number;
@@ -16,16 +17,9 @@ export interface GoalComputed {
   projection: { month: string; balance: number }[];
 }
 
-function ym(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function addMonths(d: Date, n: number): Date {
-  return new Date(d.getFullYear(), d.getMonth() + n, 1);
-}
-
 export function computeGoal(g: GoalInput): GoalComputed {
-  const now = g.now ?? new Date();
+  // `now` is the clock; the deadline is a stored calendar day (calendar.ts).
+  const now = today(g.now ?? new Date());
   const remaining = Math.max(0, g.targetAmount - g.currentSaved);
   const progressPct =
     g.targetAmount > 0 ? Math.min(100, (g.currentSaved / g.targetAmount) * 100) : 100;
@@ -42,10 +36,7 @@ export function computeGoal(g: GoalInput): GoalComputed {
 
   let requiredMonthly: number | null = null;
   if (g.deadline) {
-    const monthsToDeadline = Math.max(
-      1,
-      (g.deadline.getFullYear() - now.getFullYear()) * 12 + (g.deadline.getMonth() - now.getMonth()),
-    );
+    const monthsToDeadline = Math.max(1, monthsBetween(now, g.deadline));
     requiredMonthly = Math.max(0, remaining / monthsToDeadline);
   }
 

@@ -15,7 +15,7 @@ process.env.IKID_DATA_DIR = TMP;
 const svc = await import("../services/accountService.js");
 
 beforeEach(() => svc._resetStoreForTests());
-afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 describe("bootstrap", () => {
   it("adopts existing profiles and makes the active one admin", () => {

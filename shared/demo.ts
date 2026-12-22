@@ -63,6 +63,72 @@ export interface DemoStatusDTO {
   demoProfileExists: boolean;
   /** True when accounts are enabled, which disables profile switching. */
   authEnabled: boolean;
+  /**
+   * Browser build only: whether this session is being kept in the browser's
+   * own storage. Absent on the server, where the data is a database file.
+   */
+  browserStorage?: BrowserStorageStatus;
+}
+
+export interface BrowserStorageStatus {
+  /** False where IndexedDB is unavailable, and in the hosted demo — changes last until reload. */
+  enabled: boolean;
+  /**
+   * The hosted demo: sample data, never kept, by design. The UI points to the
+   * app for anything of the person's own rather than warning about storage.
+   */
+  ephemeral?: boolean;
+  /** ISO timestamp of the last successful save, or null if none yet. */
+  lastSavedAt: string | null;
+  /** Why the last save or load failed, if it did. */
+  error: string | null;
+  /** ISO timestamp of the last JSON backup downloaded from this browser. */
+  lastExportAt: string | null;
+  /**
+   * Set when the saved data can't be used by this page — written by a newer
+   * version, or unreadable. Nothing is loaded or saved; every change is
+   * refused so the stored data is kept as it is.
+   */
+  readOnly?: BrowserReadOnlyState | null;
+  /**
+   * Set when this tab replaced what it held with newer data saved by another
+   * tab of the same browser. Shown once, until dismissed.
+   */
+  otherTab?: BrowserOtherTabNotice | null;
+  /**
+   * Nothing is stored yet and the person hasn't chosen how to start (sample
+   * data, their own, or a backup file). Nothing is saved while this is true;
+   * the app shows the welcome screen. Never true while `readOnly` is set.
+   */
+  firstRun?: boolean;
+  /**
+   * Transactions added since the last backup file (`createdAt` after
+   * `lastExportAt`), or all of them if there has never been one. Drives the
+   * backup reminder.
+   */
+  newSinceBackup?: number;
+  /**
+   * The browser's last answer to "will you keep this site's data?"
+   * (`navigator.storage.persisted()`), or null where it can't say.
+   */
+  persisted?: boolean | null;
+}
+
+export interface BrowserOtherTabNotice {
+  /** ISO timestamp of the reload — identifies this notice for dismissal. */
+  at: string;
+  /** Whether a change made in this tab at the same moment couldn't be kept. */
+  lostChange: boolean;
+  /** Plain-words explanation for the banner. */
+  message: string;
+}
+
+export interface BrowserReadOnlyState {
+  reason: "newer" | "unreadable";
+  /** Plain-words explanation for the banner. */
+  message: string;
+  /** Technical cause, when there is one. */
+  detail: string | null;
 }
 
 /**

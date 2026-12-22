@@ -1,0 +1,98 @@
+/**
+ * "Keep a copy somewhere safe": the browser build's import done step.
+ *
+ * The moment someone has just put real statements into Ikid is the moment a
+ * backup file means something to them, so it is offered there rather than
+ * left to a banner they learn to ignore. "Save a backup file" is also the
+ * only place the browser is asked to keep this site's data (see
+ * lib/durableStorage.ts).
+ *
+ * Browser build, own data only. The installed build's done step is unchanged.
+ */
+import { useState } from "react";
+import type { BrowserStorageStatus } from "@shared/demo";
+import { saveBackupFile } from "../lib/browserBackup";
+import { dismissNudgeUntilChange, backupReadyLine, sinceLastBackupLine } from "../lib/backupNudge";
+import { ErrorNote } from "./ui";
+
+/**
+ * Whether the done step offers a backup at all: always on a first import (no
+ * backup yet), otherwise only when there's something new since the last one.
+ */
+export function keepItSafeOffers(hadBackup: boolean, storage: BrowserStorageStatus): boolean {
+  if (!hadBackup) return true;
+  return (storage.newSinceBackup ?? 0) > 0 && !!storage.lastExportAt;
+}
+
+export function KeepItSafe({ hadBackup, storage, onSettled }: {
+  /** Whether a backup file existed before this import. */
+  hadBackup: boolean;
+  storage: BrowserStorageStatus;
+  /** The offer was taken (file saved) or turned down ("Not now"). */
+  onSettled?: () => void;
+}) {
+  const [state, setState] = useState<"offer" | "saving" | "dismissed">("offer");
+  const [saved, setSaved] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setState("saving");
+    setError(null);
+    try {
+      setSaved(await saveBackupFile());
+      onSettled?.();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setState("offer");
+    }
+  }
+
+  if (state === "dismissed") return null;
+
+  if (saved) {
+    return (
+      <div role="status" className="rounded-surface border border-emerald-300 bg-emerald-50 p-3 text-left text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950 dark:text-emerald-100">
+        <span aria-hidden="true">✓ </span>{backupReadyLine(saved)}
+      </div>
+    );
+  }
+
+  const busy = state === "saving";
+  const saveButton = (
+    <button className="btn-primary" onClick={save} disabled={busy}>
+      {busy ? "Preparing…" : "Save a backup file"}
+    </button>
+  );
+
+  if (!keepItSafeOffers(hadBackup, storage)) return null;
+  if (hadBackup) {
+    const n = storage.newSinceBackup ?? 0;
+    if (!storage.lastExportAt) return null;
+    return (
+      <div className="space-y-2 text-sm">
+        <p className="text-slate-700 dark:text-slate-300">{sinceLastBackupLine(n, storage.lastExportAt)}</p>
+        {error && <ErrorNote message={error} />}
+        <div className="flex justify-center">{saveButton}</div>
+      </div>
+    );
+  }
+
+  return (
+    <section
+      aria-labelledby="keep-it-safe-title"
+      className="space-y-2 rounded-surface border border-emerald-300 p-3 text-left text-sm dark:border-emerald-800"
+    >
+      <h3 id="keep-it-safe-title" className="font-semibold">Keep a copy somewhere safe</h3>
+      <p className="text-slate-700 dark:text-slate-300">
+        Ikid keeps your data only in this browser on this device. If the browser's data is cleared, or this
+        device is lost, it's gone, unless you have a backup file.
+      </p>
+      {error && <ErrorNote message={error} />}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button className="btn-ghost" onClick={() => { dismissNudgeUntilChange(); setState("dismissed"); onSettled?.(); }} disabled={busy}>Not now</button>
+        {saveButton}
+      </div>
+    </section>
+  );
+}

@@ -9,7 +9,7 @@
  * preserved with a uniqueness suffix so nothing is lost.
  */
 import { prisma } from "../lib/prisma.js";
-import { transactionHash, HASH_VERSION } from "./dedupe.js";
+import { transactionHash, uniqueHash, HASH_VERSION } from "./dedupe.js";
 import { logger } from "../lib/logger.js";
 
 const FLAG_KEY = "dedupeHashVersion";
@@ -23,19 +23,16 @@ export async function migrateTransactionHashes(): Promise<number> {
   let changed = 0;
 
   for (const t of txns) {
-    let h = transactionHash({
-      date: t.date.toISOString().slice(0, 10),
-      amount: t.amount,
-      description: t.description,
-      merchant: t.merchant?.name ?? null,
-      accountId: t.accountId,
-    });
-    if (used.has(h)) {
-      let n = 2;
-      while (used.has(`${h}:dup-${n}`)) n++;
-      h = `${h}:dup-${n}`;
-    }
-    used.add(h);
+    const h = uniqueHash(
+      transactionHash({
+        date: t.date.toISOString().slice(0, 10),
+        amount: t.amount,
+        description: t.description,
+        merchant: t.merchant?.name ?? null,
+        accountId: t.accountId,
+      }),
+      used,
+    );
     if (h !== t.hash) {
       try {
         await prisma.transaction.update({ where: { id: t.id }, data: { hash: h } });

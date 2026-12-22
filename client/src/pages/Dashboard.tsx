@@ -4,8 +4,10 @@ import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend,
   Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
-import type { DashboardSummary, MonthlyPoint, NetWorthSummary } from "@shared/types";
+import type { CategoryDTO, DashboardSummary, MonthlyPoint, NetWorthSummary } from "@shared/types";
+import type { DemoStatusDTO } from "@shared/demo";
 import { useFetch } from "../hooks/useFetch";
+import { IS_DEMO } from "../lib/api";
 import { fmtDate, fmtMoney, fmtMonth, fmtSigned, fmtSignedCompact, monthInputValue, pct } from "../lib/format";
 import { Badge, Card, ErrorNote, Modal, ProgressBar, Spinner, StatCard } from "../components/ui";
 import { MonthBreakdownModal } from "../components/MonthBreakdownModal";
@@ -147,6 +149,36 @@ function CspDetailModal({ csp, onClose, onOpenCategory }: {
   );
 }
 
+/**
+ * What an empty Ikid shows instead of a dashboard of zeros: the one thing to
+ * do next, and how. A health score and empty charts on day one say "you're
+ * doing badly" when the truth is "nothing's here yet".
+ */
+function FirstStatement() {
+  return (
+    <div className="card mx-auto max-w-xl space-y-4 py-8 text-center">
+      <h1 className="font-heading text-2xl font-extrabold tracking-tight">Add your first statement</h1>
+      <p className="text-slate-700 dark:text-slate-300">
+        Download a statement from your bank's website (usually under Statements, Activity or Download) as a
+        CSV or PDF file, then add it here. It's read on this device; nothing is uploaded.
+      </p>
+      <div>
+        <button className="btn-primary !px-6 !py-3 !text-base" onClick={() => window.dispatchEvent(new Event("ikid:open-import"))}>
+          Add a statement
+        </button>
+      </div>
+      <div className="flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm">
+        <a href="#/transactions" className="tap-size inline-flex items-center font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
+          Add a transaction by hand
+        </a>
+        <a href="#/settings" className="tap-size inline-flex items-center font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400">
+          I have a backup file
+        </a>
+      </div>
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const c = useChartColors();
   // Month/range live in the URL so browser Back returns to the exact view.
@@ -188,6 +220,25 @@ export default function Dashboard() {
   const [breakdownMonth, setBreakdownMonth] = useState<string | null>(null);
   const [cspOpen, setCspOpen] = useState(false);
   const [totalsOpen, setTotalsOpen] = useState(false);
+  // Nothing at all yet: show the way in rather than a page of zeros. In the
+  // browser build, not over sample data (someone may have deleted every
+  // sample transaction) and not while saved data is read-only, where adding
+  // a statement would only be refused.
+  const { data: txnCount } = useFetch<{ total: number }>("/api/transactions?pageSize=1");
+  // Both builds: the installed app can hold sample data too, and "Finish
+  // setting up" is never shown over it.
+  const { data: demo } = useFetch<DemoStatusDTO>("/api/demo/status");
+  const notOwnData = IS_DEMO && (!demo || demo.isDemo || !!demo.browserStorage?.readOnly);
+  const empty = txnCount?.total === 0 && !notOwnData;
+  // Transactions in the shown period still in Unknown: the spending breakdown
+  // is incomplete until they have a category.
+  const { data: categories } = useFetch<CategoryDTO[]>("/api/categories");
+  const unknownId = categories?.find((c) => c.name === "Unknown")?.id;
+  const { data: uncategorised } = useFetch<{ total: number }>(
+    s && unknownId != null && demo && !demo.isDemo
+      ? `/api/transactions?categoryId=${unknownId}&from=${s.from}&to=${s.to}&pageSize=1`
+      : null,
+  );
 
   /** Jump to the Transactions page filtered to a category and this view's date range. */
   function openCategory(c: { id: number | null }) {
@@ -196,6 +247,7 @@ export default function Dashboard() {
     navigate(`/transactions?from=${s.from}&to=${s.to}${cat}`, { state: { back: true } });
   }
 
+  if (empty) return <FirstStatement />;
   if (loading && !s) return <Spinner />;
   if (error) return <ErrorNote message={error} />;
   if (!s) return null;
@@ -206,16 +258,16 @@ export default function Dashboard() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-heading text-2xl font-extrabold tracking-tight">Dashboard</h1>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex gap-1 rounded-lg bg-slate-200 p-1 dark:bg-slate-800">
             <button
-              className={`rounded-md px-3 py-1 text-sm ${mode === "month" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+              className={`tap-size whitespace-nowrap rounded-md px-3 py-1 text-sm ${mode === "month" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
               onClick={() => setView({ range: "month" })}
             >
               Month
             </button>
             <button
-              className={`rounded-md px-3 py-1 text-sm ${mode === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+              className={`tap-size whitespace-nowrap rounded-md px-3 py-1 text-sm ${mode === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
               onClick={() => setView({ range: "ytd" })}
             >
               Year to date
@@ -246,6 +298,23 @@ export default function Dashboard() {
 
           Budget status and health score used to sit here too, duplicating the
           budget list and the health breakdown further down the page. */}
+      {uncategorised && uncategorised.total > 0 && unknownId != null && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-surface border border-amber-300 bg-amber-50 px-4 py-3 text-sm dark:border-amber-800 dark:bg-amber-900/20">
+          <span className="font-semibold">Finish setting up</span>
+          <span className="text-slate-700 dark:text-slate-300">
+            {uncategorised.total} {uncategorised.total === 1 ? "transaction doesn't" : "transactions don't"} have
+            a category yet, so your spending breakdown is incomplete.
+          </span>
+          <button
+            type="button"
+            className="tap-size inline-flex items-center font-medium text-brand-600 hover:underline dark:text-brand-400"
+            onClick={() => navigate(`/transactions?categoryId=${unknownId}&from=${s.from}&to=${s.to}`, { state: { back: true } })}
+          >
+            Review them
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         <StatCard label="Income" value={fmtMoney(s.income)} tone="good" />
         <StatCard label="Spending" value={fmtMoney(s.spending)} />
@@ -344,7 +413,7 @@ export default function Dashboard() {
                 {s.largestCategories.map((c) => (
                   <button
                     key={c.name}
-                    className="flex min-w-0 items-center justify-between gap-2 rounded px-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="tap-size flex min-w-0 items-center justify-between gap-2 rounded px-1 text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
                     onClick={() => openCategory(c)}
                     title="View these transactions"
                   >
@@ -376,13 +445,13 @@ export default function Dashboard() {
           action={
             <div className="flex gap-1 rounded-lg bg-slate-200 p-0.5 text-xs dark:bg-slate-800">
               <button
-                className={`rounded-md px-2 py-0.5 ${ivRange === "12m" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+                className={`tap-size rounded-md px-2 py-0.5 ${ivRange === "12m" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
                 onClick={() => setIvRange("12m")}
               >
                 12 mo
               </button>
               <button
-                className={`rounded-md px-2 py-0.5 ${ivRange === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500 dark:text-slate-400"}`}
+                className={`tap-size rounded-md px-2 py-0.5 ${ivRange === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
                 onClick={() => setIvRange("ytd")}
               >
                 YTD

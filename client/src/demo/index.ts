@@ -8,7 +8,15 @@
 import "./core.js";
 import "./analytics.js";
 import "./planning.js";
+import "./imports.js";
+import "./backup.js";
 import "./stubs.js";
 
 export { handle, DemoHttpError } from "./router.js";
-export { ready, reset } from "./store.js";
+export {
+  flush, persistStatus, ready, readOnlyState, reset, setPersistBackend, setSnapshotSchema,
+} from "./store.js";
+export { classifySnapshot, memoryBackend, MIGRATIONS, SNAPSHOT_VERSION } from "./persist.js";
+export { setAskOnFirstVisit, startEmpty } from "./store.js";
+export { pdfTextWith, setPdfTextExtractor } from "./imports.js";
+export { restore, rawSnapshot, LAST_EXPORT_KEY } from "./backup.js";

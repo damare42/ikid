@@ -1,8 +1,8 @@
 /**
  * What `@demo` resolves to in a normal build.
  *
- * The demo's in-browser API pulls in the data generator, the pure engines and
- * a node:crypto shim — none of which belong in the app people actually install.
+ * The demo's in-browser API pulls in the data generator and the pure engines —
+ * none of which belong in the app people actually install.
  * Relying on dead-code elimination to drop them turned out to be wishful:
  * Vite left the dynamic import reachable and the normal build failed trying to
  * bundle node:crypto. So exclusion is done by resolution instead, which either
@@ -30,3 +30,4 @@ const wrongBuild = (): never => {
 export const handle = wrongBuild as (method: string, url: string, body: unknown) => Promise<unknown>;
 export const ready = wrongBuild as () => Promise<void>;
 export const reset = wrongBuild as () => Promise<void>;
+export const flush = wrongBuild as () => Promise<void>;

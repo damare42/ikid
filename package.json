@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.19"
   },
   "description": "Ikid \u2014 local-first personal finance dashboard. Your money never leaves your machine.",
   "workspaces": [
@@ -17,10 +17,12 @@
     "build": "npm run generate --workspace server && npm run build --workspace server && npm run build --workspace client",
     "start": "npm run db:setup && npm run start --workspace server",
     "build:demo": "npm run build:demo --workspace client && node scripts/verify-demo-build.mjs",
+    "build:app": "npm run build:app --workspace client && node scripts/verify-app-build.mjs",
+    "build:site": "npm run build:demo && npm run build:app",
     "test": "npm test --workspace server",
     "lint": "eslint server/src client/src --ext .ts,.tsx --max-warnings 0",
     "format": "prettier --write \"{server,client,shared}/**/*.{ts,tsx,css,json}\"",
-    "preview:demo": "npm run preview:demo --workspace client"
+    "preview:site": "node scripts/preview-site.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",

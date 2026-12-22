@@ -1,6 +1,7 @@
 import { prisma } from "../lib/prisma.js";
 import { budgetRepo } from "../repositories/index.js";
 import type { BudgetStatusDTO } from "../../../shared/types.js";
+import { daysInMonth as monthDays, monthEnd, monthStart, today } from "./calendar.js";
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -9,12 +10,12 @@ export async function budgetStatus(year: number, month: number): Promise<BudgetS
   const budgets = await budgetRepo.all();
   if (budgets.length === 0) return [];
 
-  const from = new Date(year, month - 1, 1);
-  const to = new Date(year, month, 0, 23, 59, 59);
-  const now = new Date();
-  const daysInMonth = new Date(year, month, 0).getDate();
+  const from = monthStart(year, month);
+  const to = monthEnd(year, month);
+  const now = today();
+  const daysInMonth = monthDays(year, month);
   const isCurrentMonth = now >= from && now <= to;
-  const daysElapsed = isCurrentMonth ? Math.max(1, now.getDate()) : daysInMonth;
+  const daysElapsed = isCurrentMonth ? Math.max(1, now.getUTCDate()) : daysInMonth;
 
   const spentRows = await prisma.transaction.groupBy({
     by: ["categoryId"],

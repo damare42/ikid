@@ -1,119 +1,71 @@
 /**
- * Merchant normalization: collapses variants of the same merchant
- * ("IPIC", "Ipic Atlanta", "Ipic Atlanta Boca Raton" → "IPIC";
- *  "WM Supercenter"/"Wal-Mart" → "Walmart"; "Zara Usa" → "Zara") using
- * a brand alias table plus a generic word-prefix rule.
+ * Merchant normalization — the database half.
+ *
+ * The grouping rules live in merchantCore.ts, which is pure and shared with the
+ * hosted demo. This file is the part that touches rows: performing a merge, and
+ * remembering it so the next import doesn't undo it.
  */
 import { prisma } from "../lib/prisma.js";
 import { logger } from "../lib/logger.js";
+import { aliasKey, canonicalMerchantName, computeMerchantGroups } from "./merchantCore.js";
 
-const BRAND_ALIASES: [RegExp, string][] = [
-  [/^(WM SUPERCENTER|WAL-?MART)/i, "Walmart"],
-  [/^(SAMS? ?CLUB|SAM'S)/i, "Sam's Club"],
-  [/^PUBLIX/i, "Publix"],
-  [/^KROGER/i, "Kroger"],
-  [/^ZARA/i, "Zara"],
-  [/^IPIC/i, "IPIC"],
-  [/^STARBUCKS/i, "Starbucks"],
-  [/^DUNKIN/i, "Dunkin"],
-  [/^CHEVRON/i, "Chevron"],
-  [/^SHELL( OIL)?\b/i, "Shell"],
-  [/^EXXON/i, "Exxon"],
-  [/^TARGET/i, "Target"],
-  [/^(AMAZON|AMZN)/i, "Amazon"],
-  [/^COSTCO/i, "Costco"],
-  [/^CVS/i, "CVS"],
-  [/^WALGREENS/i, "Walgreens"],
-  [/^T-?MOBILE/i, "T-Mobile"],
-  [/^NETFLIX/i, "Netflix"],
-  [/^SPOTIFY/i, "Spotify"],
-  [/^APPLE\.?COM/i, "Apple"],
-  [/^GEORGIA POWER/i, "Georgia Power"],
-  [/^STATE FARM/i, "State Farm"],
-  [/^MALEDA MARKET/i, "Maleda Market"],
-  [/^ALDI/i, "Aldi"],
-  [/^(DOORDASH|DD \*)/i, "DoorDash"],
-  [/^UBER EATS/i, "Uber Eats"],
-  [/^CHIPOTLE/i, "Chipotle"],
-  [/^CHICK-?FIL-?A/i, "Chick-fil-A"],
-  [/^HOME DEPOT/i, "Home Depot"],
-  [/^(XFINITY|COMCAST)/i, "Xfinity"],
-  [/^ROSS (STORES|DRESS)/i, "Ross"],
-  [/^T\.?J\.? ?MAXX/i, "TJ Maxx"],
-];
-
-/** Map a merchant name to its canonical brand name (or itself). */
-export function canonicalMerchantName(name: string): string {
-  const trimmed = name.trim();
-  for (const [re, canon] of BRAND_ALIASES) if (re.test(trimmed)) return canon;
-  return trimmed;
-}
-
-export interface MerchantRow {
-  id: number;
-  name: string;
-}
+export { aliasKey, canonicalMerchantName, computeMerchantGroups };
+export type { MerchantRow } from "./merchantCore.js";
 
 /**
- * Pure grouping: returns target-name -> merchant ids to merge into it.
- * Pass 1: brand aliases. Pass 2: word-prefix rule — "Publix Decatur" merges
- * into "Publix" when a merchant with that shorter name (≥4 chars) exists.
- * Only groups that actually change something are returned.
+ * Merge the given merchant ids into one merchant named `targetName`, and
+ * remember the merge so it survives the next import.
+ *
+ * The remembering is the point. Moving the transactions and deleting the spare
+ * merchant rows fixes the past; without an alias the next statement containing
+ * "MALEDA MARKET" calls `upsertByName`, finds no merchant by that name, and
+ * creates it again — so the merge appeared to work and then silently came
+ * undone. Recording each source name against the target makes a user's merge
+ * behave the way the built-in brand list already did.
  */
-export function computeMerchantGroups(merchants: MerchantRow[]): Map<string, number[]> {
-  const canonical = new Map<number, string>();
-  for (const m of merchants) canonical.set(m.id, canonicalMerchantName(m.name));
-
-  // Word-prefix pass against the set of canonical names
-  const names = [...new Set(canonical.values())].sort((a, b) => a.length - b.length);
-  const finalName = new Map<number, string>();
-  for (const m of merchants) {
-    const cur = canonical.get(m.id)!;
-    let target = cur;
-    for (const candidate of names) {
-      if (candidate.length >= 4 && candidate.length < target.length &&
-          target.toUpperCase().startsWith(candidate.toUpperCase() + " ")) {
-        target = candidate;
-        break; // names sorted shortest-first, so first hit is the shortest
-      }
-    }
-    finalName.set(m.id, target);
-  }
-
-  const groups = new Map<string, number[]>();
-  for (const m of merchants) {
-    const target = finalName.get(m.id)!;
-    const list = groups.get(target) ?? [];
-    list.push(m.id);
-    groups.set(target, list);
-  }
-  // Keep only groups that change something (rename or 2+ members)
-  for (const [target, ids] of groups) {
-    const changes =
-      ids.length > 1 || merchants.find((m) => m.id === ids[0])!.name !== target;
-    if (!changes) groups.delete(target);
-  }
-  return groups;
-}
-
-/** Merge the given merchant ids into one merchant named `targetName`. */
 export async function mergeMerchants(ids: number[], targetName: string): Promise<number> {
   const name = targetName.trim();
+  const sources = await prisma.merchant.findMany({ where: { id: { in: ids } }, select: { name: true } });
   const target = await prisma.merchant.upsert({ where: { name }, update: {}, create: { name } });
   const sourceIds = ids.filter((id) => id !== target.id);
+
   if (sourceIds.length > 0) {
     await prisma.transaction.updateMany({
       where: { merchantId: { in: sourceIds } },
       data: { merchantId: target.id },
     });
+    // Aliases first: deleting a merchant cascades to its own aliases, so any
+    // name a source merchant had already absorbed has to be re-pointed at the
+    // new target before the source row goes. Otherwise merging A into B and
+    // then B into C would lose A's aliases and A would come back on the next
+    // import — the original bug, one level deeper.
+    await prisma.merchantAlias.updateMany({
+      where: { merchantId: { in: sourceIds } },
+      data: { merchantId: target.id },
+    });
     await prisma.merchant.deleteMany({ where: { id: { in: sourceIds } } });
+  }
+
+  // Every name involved, including the target's own: an incoming statement
+  // line that extracts to the target name should short-circuit here too.
+  for (const alias of new Set(sources.map((s) => aliasKey(s.name)).concat(aliasKey(name)))) {
+    await prisma.merchantAlias.upsert({
+      where: { alias },
+      update: { merchantId: target.id },
+      create: { alias, merchantId: target.id },
+    });
   }
   return target.id;
 }
 
 /** Run auto-normalization across all merchants. Returns a summary. */
 export async function normalizeAllMerchants() {
-  const merchants = await prisma.merchant.findMany({ select: { id: true, name: true } });
+  // Counts come along so the group can be named after the spelling people
+  // actually see, rather than whichever happens to be shortest.
+  const rows = await prisma.merchant.findMany({
+    select: { id: true, name: true, _count: { select: { transactions: true } } },
+  });
+  const merchants = rows.map((m) => ({ id: m.id, name: m.name, transactionCount: m._count.transactions }));
   const groups = computeMerchantGroups(merchants);
   let merged = 0;
   const applied: { target: string; from: string[] }[] = [];

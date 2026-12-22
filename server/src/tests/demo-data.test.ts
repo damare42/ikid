@@ -112,6 +112,7 @@ function makeFakeDb(preload: Partial<Record<string, unknown[]>> = {}) {
     goal: [],
     asset: [],
     assetSnapshot: [],
+    investmentQuarter: [],
     import: [],
     setting: [],
     ...preload,
@@ -150,6 +151,7 @@ function makeFakeDb(preload: Partial<Record<string, unknown[]>> = {}) {
     goal: model("goal"),
     asset: model("asset"),
     assetSnapshot: model("assetSnapshot"),
+    investmentQuarter: model("investmentQuarter"),
     import: model("import"),
     setting: model("setting"),
     category: {

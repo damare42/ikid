@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { IkidLogo } from "../components/Logo";
 import { IS_DEMO } from "../lib/api";
+import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
 import { useFetch } from "../hooks/useFetch";
 
 /**
@@ -29,19 +30,33 @@ function useCta() {
   // Skipped entirely in the demo — there's nothing to ask and no server to ask.
   const { data } = useFetch<AuthCtaStatus>(IS_DEMO ? null : "/api/auth/status");
 
+  if (IS_HOSTED_DEMO) {
+    return {
+      // The demo keeps nothing, so the way to start for real is the app,
+      // beside it on the same site.
+      primary: { href: APP_PATH, label: "Use Ikid with your own data. Free, in your browser", short: "Use Ikid" },
+      secondary: { href: "#/", label: "Or keep exploring the sample data", quiet: true },
+      note: "This demo shows made-up data and forgets everything when you reload. Ikid itself keeps your data in your browser, on your device. Nothing is uploaded.",
+    };
+  }
   if (IS_DEMO) {
     return {
-      primary: { href: "#/", label: "Open the demo →" },
+      // The welcome screen asks how to start; once that's answered it
+      // forwards to the app.
+      // `short` is for the sticky header, where the full sentence won't fit
+      // beside the logo on a phone.
+      primary: { href: "#/start", label: "Start using Ikid. Free, in your browser", short: "Start using Ikid" },
       // "../" from /ikid/demo/ is the marketing site, where installing is
-      // explained. Relative so it works in local preview too.
-      secondary: { href: "../#start", label: "Install it for real" },
-      note: "This is a sandbox filled with invented data. Accounts, sign-in and your own transactions exist only in an install on your own machine.",
+      // explained. Relative so it works in local preview too. A quiet text
+      // link: most people never need it.
+      secondary: { href: "../#start", label: "Or install it on your own computer", quiet: true },
+      note: "Your statements are read on this device and saved in this browser. Nothing is uploaded, and there's no account to create.",
     };
   }
   if (data?.enabled && !data.signedIn) {
     return {
       primary: { href: "#/", label: "Sign in" },
-      secondary: data.allowSignups ? { href: "#/signup", label: "Create an account" } : null,
+      secondary: data.allowSignups ? { href: "#/signup", label: "Create an account", quiet: false } : null,
       note: null,
     };
   }
@@ -65,12 +80,24 @@ function CtaNote() {
   );
 }
 
-function Cta({ size = "" }: { size?: string }) {
+function Cta({ size = "", compact = false }: { size?: string; compact?: boolean }) {
   const { primary, secondary } = useCta();
+  const label = compact && "short" in primary ? primary.short : primary.label;
   return (
     <>
-      <a href={primary.href} className={`btn-primary ${size}`}>{primary.label}</a>
-      {secondary && <a href={secondary.href} className={`btn-ghost ${size}`}>{secondary.label}</a>}
+      <a href={primary.href} className={`btn-primary ${size}`}>{label}</a>
+      {secondary && (
+        <a
+          href={secondary.href}
+          className={
+            secondary.quiet
+              ? `${compact ? "hidden md:inline " : ""}self-center text-sm font-semibold text-slate-600 underline underline-offset-2 hover:text-brand-700 dark:text-slate-400`
+              : `btn-ghost ${size}`
+          }
+        >
+          {secondary.label}
+        </a>
+      )}
     </>
   );
 }
@@ -249,17 +276,29 @@ const NAV_SECTIONS = [
   { id: "faq", label: "FAQ" },
 ];
 
+/**
+ * Copy that differs between the two builds. The browser build stores
+ * everything in this browser on this device; the installed build is a
+ * database file on your own computer. Each says only what is true of it.
+ */
+const BROWSER = IS_DEMO;
+
+const HOUSEHOLD_CARD = { icon: "👥", title: "Accounts for the household", body: "Each person gets a separate database behind their own password. Nobody sees anyone else's numbers." };
+const PHONE_CARD = { icon: "📱", title: "Works on your phone", body: "The same Ikid on phone and computer. Your data stays on the device you use it on." };
+
 const CARDS = [
   { icon: "📄", title: "Statement import", body: "Drop CSV or PDF from any bank. Columns auto-detected, duplicates skipped, 190+ rules categorize instantly." },
   { icon: "📊", title: "Dashboards that drill down", body: "Cash flow, category donuts, heatmaps, a Conscious Spending Plan — every chart clicks through to the transactions." },
   { icon: "🎯", title: "Budgets with forecasts", body: "Monthly limits with spent, remaining, and a projected end-of-month total so overshoots surface early." },
   { icon: "🏁", title: "Goals that date themselves", body: "Targets compute their own completion dates, required contributions, and projection curves." },
   { icon: "🧮", title: "What-if planner", body: "House, car, wedding, career break — exact math from your real averages, plus optional local AI chat." },
-  { icon: "👥", title: "Accounts for the household", body: "Each person gets a separate database behind their own password. Nobody sees anyone else's numbers." },
+  BROWSER ? PHONE_CARD : HOUSEHOLD_CARD,
 ];
 
 const FAQS = [
-  ["Is my data really private?", "Yes — architecturally. Ikid is a local app: your transactions live in a SQLite file on your own disk, the API only listens on your machine, and there are zero calls to any external service. Delete the folder and every trace is gone."],
+  ["Is my data really private?", BROWSER
+    ? "Yes, by design. Your transactions are saved in this browser on your device. The site only sends you the app; it never receives your data. Clearing your browser's site data removes it, so save a backup file."
+    : "Yes — architecturally. Ikid is a local app: your transactions live in a SQLite file on your own disk, the API only listens on your machine, and there are zero calls to any external service. Delete the folder and every trace is gone."],
   ["Does it connect to my bank?", "No, by design. You export a CSV or PDF statement from your bank's website and drop it in. That means no credentials shared with anyone, ever — and it works with any bank in the world."],
   ["What does the AI see?", "The optional planner AI runs via Ollama on your own computer. It receives only summary averages (income, spending, savings) as context, and every calculation comes from Ikid's deterministic engine, not the model."],
   ["How much does it cost?", "Nothing. It's your software running on your hardware — no subscription, no ads, no premium tier."],
@@ -285,7 +324,7 @@ export default function Landing() {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-2">
-            <Cta />
+            <Cta compact />
           </div>
         </div>
       </header>
@@ -296,14 +335,14 @@ export default function Landing() {
         <div className="mx-auto grid grid-cols-1 max-w-6xl items-center gap-10 px-5 py-14 md:grid-cols-2 md:py-20">
           <div>
             <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-brand-300/60 bg-brand-50 px-3 py-1 text-xs font-medium text-brand-700 dark:border-brand-800 dark:bg-brand-900/20 dark:text-brand-300" style={{ animation: "popIn .5s ease both" }}>
-              🔒 100% local · no bank logins · no subscription
+              {BROWSER ? "🔒 Stays on your device · no bank logins · free" : "🔒 100% local · no bank logins · no subscription"}
             </div>
             <h1 className="font-display text-4xl font-extrabold leading-tight tracking-tight md:text-5xl" style={{ animation: "rise .6s ease both .1s" }}>
               Know where every dollar goes — <span className="text-brand-600">without sending it anywhere.</span>
             </h1>
             <p className="mt-4 max-w-md text-lg text-slate-500 dark:text-slate-400" style={{ animation: "rise .6s ease both .25s" }}>
-              Ikid (Amharic for <em>"plan"</em>) turns bank statements into budgets, goals, and
-              what-if plans. Everything stays on your computer.
+              Ikid (Amharic for <em>"plan"</em>) turns bank statements into budgets, goals{BROWSER ? "" : ","} and
+              what-if plans. Everything stays on your {BROWSER ? "device" : "computer"}.
             </p>
             <div className="mt-6 flex flex-wrap gap-3" style={{ animation: "rise .6s ease both .4s" }}>
               <Cta size="!px-6 !py-3 !text-base" />
@@ -311,8 +350,17 @@ export default function Landing() {
             <CtaNote />
             <ul className="mt-6 space-y-1.5 text-sm text-slate-500 dark:text-slate-400" style={{ animation: "rise .6s ease both .5s" }}>
               <li>✓ Works with any bank — import CSV or PDF statements</li>
-              <li>✓ Your data never leaves this machine</li>
-              <li>✓ Set up in two minutes with <code className="rounded bg-slate-100 px-1 text-xs dark:bg-slate-800">npm run dev</code></li>
+              {BROWSER ? (
+                <>
+                  <li>✓ Your data never leaves this device</li>
+                  <li>✓ Works on your phone and computer</li>
+                </>
+              ) : (
+                <>
+                  <li>✓ Your data never leaves this machine</li>
+                  <li>✓ Set up in two minutes with <code className="rounded bg-slate-100 px-1 text-xs dark:bg-slate-800">npm run dev</code></li>
+                </>
+              )}
             </ul>
           </div>
           <div style={{ animation: "rise .7s ease both .3s" }}>
@@ -324,7 +372,7 @@ export default function Landing() {
       {/* stat strip */}
       <section className="border-y border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto grid max-w-6xl grid-cols-2 gap-4 px-5 py-6 text-center md:grid-cols-4">
-          {[["100%", "local — zero cloud calls"], ["$0", "forever, no subscription"], ["190+", "built-in categorization rules"], ["1 file", "is your whole database"]].map(([n, l]) => (
+          {[["100%", "local — zero cloud calls"], ["$0", "forever, no subscription"], ["190+", "built-in categorization rules"], BROWSER ? ["0", "accounts to create"] : ["1 file", "is your whole database"]].map(([n, l]) => (
             <div key={l}>
               <div className="font-display text-3xl font-extrabold text-brand-600">{n}</div>
               <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{l}</div>
@@ -387,9 +435,19 @@ export default function Landing() {
             <div>
               <h2 className="font-display text-3xl font-extrabold md:text-4xl">Private by architecture, not by promise</h2>
               <p className="mt-4 leading-relaxed text-slate-300">
-                Everything is a file on your disk: one SQLite database per person, an API that only
-                answers localhost, and zero third-party calls. Households share one install with
-                scrypt-hashed passwords and per-request database isolation.
+                {BROWSER ? (
+                  <>
+                    Everything is stored in your browser on your own device. Ikid has no server that
+                    receives your data, and it makes no calls to anyone else. Back it up to a file whenever
+                    you like.
+                  </>
+                ) : (
+                  <>
+                    Everything is a file on your disk: one SQLite database per person, an API that only
+                    answers localhost, and zero third-party calls. Households share one install with
+                    scrypt-hashed passwords and per-request database isolation.
+                  </>
+                )}
               </p>
             </div>
           </Reveal>
@@ -398,7 +456,7 @@ export default function Landing() {
               {[
                 "No bank credentials — you import statements yourself",
                 "No cloud, no telemetry, no ads, no tracking pixels",
-                "Backups are just file copies you control",
+                BROWSER ? "Backups are files you keep" : "Backups are just file copies you control",
                 "Optional AI runs locally via Ollama — nothing leaves the machine",
               ].map((t) => (
                 <li key={t} className="flex items-start gap-2.5 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-slate-200">
@@ -436,7 +494,11 @@ export default function Landing() {
         <div className="mx-auto max-w-6xl px-5 py-16 text-center">
           <Reveal>
             <h2 className="font-display text-4xl font-extrabold">Ready when you are</h2>
-            <p className="mt-3 text-slate-500 dark:text-slate-400">Two minutes from install to your first imported statement.</p>
+            <p className="mt-3 text-slate-500 dark:text-slate-400">
+              {BROWSER
+                ? "One minute from opening the page to your first statement."
+                : "Two minutes from install to your first imported statement."}
+            </p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
               <Cta size="!px-8 !py-3 !text-base" />
             </div>
@@ -447,7 +509,7 @@ export default function Landing() {
       <footer className="border-t border-slate-200 py-6 dark:border-slate-800">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 text-xs text-slate-400">
           <IkidLogo height={20} />
-          <span>local-first personal finance · your data never leaves this computer</span>
+          <span>local-first personal finance · your data never leaves this {BROWSER ? "device" : "computer"}</span>
         </div>
       </footer>
     </div>

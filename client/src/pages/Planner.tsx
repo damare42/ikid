@@ -211,7 +211,7 @@ export default function Planner() {
                   "Exact scenario engine active. Install Ollama (ollama.com) for freeform chat."
             }
           >
-            {status.ollama.available ? `🤖 Local AI: ${status.ollama.model}` : "🧮 Engine mode (no AI installed)"}
+            {status.ollama.available ? `🤖 Local AI: ${status.ollama.model}` : "🧮 Built-in calculator"}
           </span>
         )}
       </div>

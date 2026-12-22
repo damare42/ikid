@@ -1,14 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { HashRouter, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { HashRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, IS_DEMO } from "./lib/api";
+import { IS_HOSTED_DEMO, STORAGE } from "./lib/build";
+import { takeFlash } from "./lib/flash";
 import { setCurrency } from "./lib/format";
 import { pageEvent, track } from "./lib/track";
 import type { SettingsDTO } from "@shared/types";
+import type { DemoStatusDTO } from "@shared/demo";
+import { Toast } from "./components/ui";
 import { ImportDialog } from "./components/ImportDialog";
 import { LoginScreen, type AuthStatus } from "./components/LoginScreen";
 import { SignupScreen } from "./components/SignupScreen";
 import { IkidLogo } from "./components/Logo";
 import Landing from "./pages/Landing";
+import Start from "./pages/Start";
 import Dashboard from "./pages/Dashboard";
 import Transactions from "./pages/Transactions";
 import Accounts from "./pages/Accounts";
@@ -25,6 +30,7 @@ import Settings from "./pages/Settings";
 import Bills from "./pages/Bills";
 import Reconcile from "./pages/Reconcile";
 import DemoBanner from "./components/DemoBanner";
+import UpdateNotice from "./components/UpdateNotice";
 
 interface ProfilesInfo {
   active: string;
@@ -68,6 +74,11 @@ const NAV_GROUPS = [
 ];
 
 type NavEntry = { to: string; label: string; icon: string };
+
+/** Under the navigation. The browser build has no SQLite: say what's true there. */
+const FOOTER_LINE = IS_HOSTED_DEMO
+  ? "Sample data · nothing kept · nothing uploaded"
+  : IS_DEMO ? "Saved in this browser · nothing uploaded" : "100% local · SQLite · no cloud";
 
 /**
  * One navigation link, shared by the desktop rail and the mobile drawer.
@@ -159,7 +170,7 @@ function MobileNav({ open, onClose, onSearch }: {
           </div>
           <button
             onClick={onClose}
-            className="-mr-1 rounded-chrome p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="tap-size -mr-1 grid place-items-center rounded-chrome p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
             aria-label="Close navigation"
           >
             ✕
@@ -205,8 +216,8 @@ function MobileNav({ open, onClose, onSearch }: {
             </div>
           ))}
         </div>
-        <div className="mt-5 border-t border-slate-100 pt-3 text-[12px] text-slate-400 dark:border-slate-800">
-          100% local · SQLite · no cloud
+        <div className="mt-5 border-t border-slate-100 pt-3 text-[12px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+          {FOOTER_LINE}
         </div>
       </nav>
     </div>
@@ -224,9 +235,13 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
   const [open, setOpen] = useState(false);
   const [info, setInfo] = useState<ProfilesInfo | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
+    // The browser build has one set of data and no profiles to switch.
+    if (IS_DEMO) return;
     api.get<ProfilesInfo>("/api/profiles").then(setInfo).catch(() => {});
   }, []);
   useEffect(() => {
@@ -236,6 +251,19 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
     document.addEventListener("mousedown", h);
     return () => document.removeEventListener("mousedown", h);
   }, []);
+  // Like the row menus in ui.tsx: focus moves to the first item on open, and
+  // Escape closes the menu and puts focus back on the avatar button.
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current?.querySelector<HTMLElement>("button, a[href]")?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
 
   const who = (auth?.enabled ? auth.current : info?.active) ?? "?";
   const initial = who.charAt(0).toUpperCase();
@@ -267,28 +295,39 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
   }
   function go(to: string) { setOpen(false); navigate(to); }
 
-  const itemCls = "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-slate-100 hover:text-brand-700 dark:hover:bg-slate-800";
+  // `tap-size`: 44px tall on a touch screen.
+  const itemCls = "tap-size flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-slate-100 hover:text-brand-700 dark:hover:bg-slate-800";
 
   return (
     <div className="relative" ref={ref}>
       <button
-        className="grid h-[34px] w-[34px] place-items-center rounded-chrome bg-brand-600 text-sm font-bold text-white"
+        ref={triggerRef}
+        // 34px for a mouse; `tap-size` makes it 44px on a touch screen.
+        className="tap-size grid h-[34px] w-[34px] place-items-center rounded-chrome bg-brand-600 text-sm font-bold text-white"
         onClick={() => setOpen((o) => !o)}
-        title={who}
-        aria-label="Account menu"
+        title={IS_DEMO ? "Menu" : who}
+        aria-label={IS_DEMO ? "Menu" : "Account menu"}
+        aria-expanded={open}
       >
-        {initial}
+        {IS_DEMO ? (
+          // A person, not a letter: there's no name here to take one from.
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor"
+               strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21c0-4.4 3.6-8 8-8s8 3.6 8 8" />
+          </svg>
+        ) : initial}
       </button>
       {open && (
-        <div className="absolute right-0 top-11 z-30 w-[212px] border border-slate-200 bg-white py-1 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        <div ref={menuRef} className="absolute right-0 top-11 z-30 w-[212px] border border-slate-200 bg-white py-1 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
           <div className="flex items-center justify-between px-3 py-2">
-            <span className="truncate text-sm font-semibold">{who}</span>
+            <span className="truncate text-sm font-semibold">{IS_HOSTED_DEMO ? "Demo · nothing kept" : IS_DEMO ? "Stored on this device" : who}</span>
             {auth?.isAdmin && (
               <span className="rounded-chrome bg-brand-100 px-1.5 py-0.5 text-[12px] font-semibold text-brand-800 dark:bg-brand-900/40 dark:text-brand-200">admin</span>
             )}
           </div>
 
-          {!auth?.enabled && info && (
+          {!IS_DEMO && !auth?.enabled && info && (
             <div className="border-t border-slate-100 py-1 dark:border-slate-800">
               <div className="px-3 py-1 text-[12px] font-semibold uppercase tracking-widest text-slate-400">Profiles</div>
               {info.profiles.map((p) => (
@@ -326,20 +365,20 @@ function applyTheme(theme: string) {
 function Shell({ auth }: { auth: AuthStatus | null }) {
   const [importOpen, setImportOpen] = useState(false);
   const [importAccount, setImportAccount] = useState<number | null>(null);
-  const [theme, setTheme] = useState<string>(localStorage.getItem("ikid-theme") ?? "system");
+  const [theme, setTheme] = useState<string>(localStorage.getItem(STORAGE.key("theme")) ?? "system");
   const [refreshKey, setRefreshKey] = useState(0);
   const [search, setSearch] = useState("");
   const navigate = useNavigate();
   const location = useLocation();
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
-    try { return JSON.parse(localStorage.getItem("ikid-nav-groups") ?? "") ?? {}; }
+    try { return JSON.parse(localStorage.getItem(STORAGE.key("nav-groups")) ?? "") ?? {}; }
     catch { return {}; }
   });
   const isGroupOpen = (k: string) => openGroups[k] !== false; // default open
   function toggleGroup(k: string) {
     setOpenGroups((prev) => {
       const next = { ...prev, [k]: prev[k] === false ? true : false };
-      localStorage.setItem("ikid-nav-groups", JSON.stringify(next));
+      localStorage.setItem(STORAGE.key("nav-groups"), JSON.stringify(next));
       return next;
     });
   }
@@ -348,15 +387,18 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
   // wide tables (Transactions, Reconcile) and on a 13" laptop generally.
   // Remembered, because a person who wants the room wants it every time.
   const [railCollapsed, setRailCollapsed] = useState(
-    () => localStorage.getItem("ikid-nav-collapsed") === "1",
+    () => localStorage.getItem(STORAGE.key("nav-collapsed")) === "1",
   );
   function toggleRail() {
     setRailCollapsed((prev) => {
-      localStorage.setItem("ikid-nav-collapsed", prev ? "0" : "1");
+      localStorage.setItem(STORAGE.key("nav-collapsed"), prev ? "0" : "1");
       return !prev;
     });
   }
   const [menuOpen, setMenuOpen] = useState(false);
+  // A success message left by whatever reloaded the page (a restored backup,
+  // say). Taken once, on mount, so it shows once.
+  const [flash, setFlash] = useState<string | null>(() => takeFlash());
   const sectionLabel = ROUTE_LABELS[location.pathname] ?? "";
 
   // Belt and braces: NavItem closes the drawer on tap, but anything else that
@@ -382,7 +424,7 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
 
   useEffect(() => {
     applyTheme(theme);
-    localStorage.setItem("ikid-theme", theme);
+    localStorage.setItem(STORAGE.key("theme"), theme);
   }, [theme]);
 
   useEffect(() => {
@@ -474,8 +516,8 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
           ))}
         </nav>
         {!railCollapsed && (
-          <div className="mt-4 border-t border-slate-100 pt-3 text-[12px] text-slate-400 dark:border-slate-800">
-            100% local · SQLite · no cloud
+          <div className="mt-4 border-t border-slate-100 pt-3 text-[12px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            {FOOTER_LINE}
           </div>
         )}
       </aside>
@@ -485,7 +527,7 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
         <header className="no-print sticky top-0 z-10 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/85 px-4 backdrop-blur sm:px-5 dark:border-slate-800 dark:bg-slate-900/85">
           {/* The only way into the rest of the app below 768px. */}
           <button
-            className="-ml-1 rounded-chrome p-2 text-slate-600 hover:bg-slate-100 md:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+            className="tap-size -ml-1 grid place-items-center rounded-chrome p-2 text-slate-600 hover:bg-slate-100 md:hidden dark:text-slate-300 dark:hover:bg-slate-800"
             onClick={() => setMenuOpen(true)}
             aria-label="Open navigation"
             aria-expanded={menuOpen}
@@ -497,7 +539,9 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
               <line x1="3" y1="18" x2="21" y2="18" />
             </svg>
           </button>
-          <div className="truncate text-[12px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">{sectionLabel}</div>
+          {/* Hidden on the narrowest phones, where it was cut to "TRANSACTIO…"
+              and squeezed ↑ Import onto two lines; the page has its own H1. */}
+          <div className="hidden truncate text-[12px] font-semibold uppercase tracking-[0.14em] text-slate-500 min-[400px]:block dark:text-slate-400">{sectionLabel}</div>
           <form onSubmit={submitSearch} className="mx-auto hidden max-w-sm flex-1 sm:block">
             <input
               className="input w-full"
@@ -507,8 +551,8 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
             />
           </form>
           <div className="ml-auto flex items-center gap-2">
-            <button className="btn-primary" onClick={() => setImportOpen(true)}>↑ Import</button>
-            <button className="btn-ghost !px-2" onClick={toggleTheme} title="Toggle dark mode">
+            <button className="btn-primary whitespace-nowrap" onClick={() => setImportOpen(true)}>↑ Import</button>
+            <button className="btn-ghost tap-size !px-2" onClick={toggleTheme} title="Toggle dark mode">
               {document.documentElement.classList.contains("dark") ? "☀️" : "🌙"}
             </button>
             <AvatarMenu auth={auth} />
@@ -540,6 +584,8 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
         </main>
       </div>
 
+      {flash && <Toast message={flash} onDismiss={() => setFlash(null)} />}
+
       {importOpen && (
         <ImportDialog
           initialAccountId={importAccount}
@@ -554,6 +600,10 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
 export default function App() {
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [checked, setChecked] = useState(false);
+  // Browser build only: has this browser chosen how to start yet? Asked once,
+  // before anything renders, so a first visit never flashes the dashboard.
+  const [storage, setStorage] = useState<DemoStatusDTO["browserStorage"] | null>(null);
+  const [storageChecked, setStorageChecked] = useState(!IS_DEMO);
 
   const checkAuth = () =>
     api
@@ -563,6 +613,13 @@ export default function App() {
       .finally(() => setChecked(true));
 
   useEffect(() => {
+    if (IS_DEMO) {
+      api
+        .get<DemoStatusDTO>("/api/demo/status")
+        .then((s) => setStorage(s.browserStorage ?? null))
+        .catch(() => setStorage(null))
+        .finally(() => setStorageChecked(true));
+    }
     checkAuth();
     // Session expired mid-use → bounce to the login screen.
     const onUnauthorized = () => checkAuth();
@@ -570,27 +627,54 @@ export default function App() {
     return () => window.removeEventListener("ikid:unauthorized", onUnauthorized);
   }, []);
 
-  if (!checked) return null;
+  if (!checked || !storageChecked) return null;
+  // Read-only data is never a first visit (the store makes sure), so the
+  // read-only notice is shown rather than the welcome screen.
+  const firstRun = IS_DEMO && storage?.firstRun === true;
   return (
-    <HashRouter>
-      <Routes>
-        {/* Public — no sign-in required */}
-        <Route path="/welcome" element={<Landing />} />
-        {/* There is nothing to sign up to in the demo: no server, no accounts.
-            Showing the form and failing on submit would waste someone's time
-            and teach them the wrong thing about the product. */}
-        <Route path="/signup" element={IS_DEMO ? <Landing /> : <SignupScreen />} />
-        <Route
-          path="*"
-          element={
-            auth?.enabled && !auth.signedIn ? (
-              <LoginScreen status={auth} onSignedIn={() => location.reload()} />
-            ) : (
-              <Shell auth={auth} />
-            )
-          }
-        />
-      </Routes>
-    </HashRouter>
+    <>
+      {/* Outside the routes, so a new version is offered on every screen. */}
+      <UpdateNotice />
+      <HashRouter>
+        <Routes>
+          {/* Public — no sign-in required */}
+          <Route path="/welcome" element={<Landing />} />
+          {/* Browser build: the first-visit choice. Only while there is one to
+              make; the installed build never has this screen. */}
+          <Route
+            path="/start"
+            element={
+              firstRun ? (
+                <Start
+                  storageEnabled={storage?.enabled !== false}
+                  onChosen={() => {
+                    setStorage((s) => (s ? { ...s, firstRun: false } : s));
+                    window.location.hash = "#/";
+                  }}
+                />
+              ) : (
+                <Navigate to="/" replace />
+              )
+            }
+          />
+          {/* There is nothing to sign up to in the demo: no server, no accounts.
+              Showing the form and failing on submit would waste someone's time
+              and teach them the wrong thing about the product. */}
+          <Route path="/signup" element={IS_DEMO ? <Landing /> : <SignupScreen />} />
+          <Route
+            path="*"
+            element={
+              firstRun ? (
+                <Navigate to="/start" replace />
+              ) : auth?.enabled && !auth.signedIn ? (
+                <LoginScreen status={auth} onSignedIn={() => location.reload()} />
+              ) : (
+                <Shell auth={auth} />
+              )
+            }
+          />
+        </Routes>
+      </HashRouter>
+    </>
   );
 }
