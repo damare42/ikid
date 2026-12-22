@@ -244,6 +244,8 @@ full minor list.
 
 ### Phase 3 — App lock
 
+Spec, journeys, wording and the ordered build list: [`reviews/2026-12-no-install-app/phase3-spec.md`](reviews/2026-12-no-install-app/phase3-spec.md). To be built after the 5–8 person test of Phases 0–2.
+
 17. **Encryption at rest**, as a wrapper around the existing `PersistBackend`
     in `persist.ts`:
     - PBKDF2-SHA256 (≥600k iterations) derives a key, which wraps a random data key;
