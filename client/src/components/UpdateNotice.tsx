@@ -10,6 +10,7 @@
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { IMPORT_DIALOG_EVENT, isImportDialogOpen } from "../lib/appEvents";
+import { watchFocus } from "../lib/focus";
 import { shellUpdate } from "../lib/shellUpdate";
 
 /** Phones: a full-width strip in the page's flow, at the very top. */
@@ -53,7 +54,11 @@ export default function UpdateNotice() {
             <button className="btn-primary tap-size" disabled={applying} onClick={() => void update.apply()}>
               {applying ? "Updating…" : "Update now"}
             </button>
-            <button className="btn-ghost tap-size" disabled={applying} onClick={() => update.later()}>
+            <button className="btn-ghost tap-size" disabled={applying} onClick={(e) => {
+                const done = watchFocus(e.currentTarget);
+                update.later();
+                done();
+              }}>
               Later
             </button>
           </>

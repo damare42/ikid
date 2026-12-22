@@ -233,6 +233,10 @@ describe("the update notice on a phone (m6)", () => {
     expect(s).toMatch(/className=\{`\$\{PHONE_STRIP\} \$\{WIDE_FLOAT\}/);
   });
 
+  it("Later hands focus on when it takes the notice away", () => {
+    expect(s).toMatch(/const done = watchFocus\(e\.currentTarget\);\s*update\.later\(\);\s*done\(\);/);
+  });
+
   it("keeps its words, its role and its tap-sized buttons", () => {
     expect(s).toContain("A new version of Ikid is ready. Your data stays as it is.");
     expect(s).toMatch(/role="status"/);
