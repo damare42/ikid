@@ -424,7 +424,10 @@ describe("wiring", () => {
     expect(card).toMatch(/\{open && \(/);
     expect(card).toMatch(/aria-expanded=\{open\}/);
     expect(card).toMatch(/onSettings = pathname === "\/settings"/);
-    expect(card).toMatch(/step\.action === "done"[\s\S]*?installOffer\.notNow\(\)[\s\S]*?Done/);
+    // Done and Not now both go through dismiss(), which records "not now"
+    // (and hands focus on: lib/focus.ts).
+    expect(card).toMatch(/function dismiss\(button: Element\) \{[\s\S]*?installOffer\.notNow\(\);/);
+    expect(card).toMatch(/step\.action === "done"[\s\S]*?dismiss\(e\.currentTarget\)[\s\S]*?Done/);
     // The neutral panel, not the pink-and-red that read as an error.
     expect(card).toMatch(/border-slate-300 bg-white/);
     expect(card).not.toMatch(/bg-brand-50/);

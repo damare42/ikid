@@ -24,6 +24,11 @@
   app**; the update notice adds "Your data stays as it is."; the backup
   strip stacks on phones; the demo banner's button no longer runs past its
   edge; larger tap targets for 🌙, "Review them" and "More options".
+- Focus no longer drops to the top of the page: after picking a statement
+  it moves to what the review found, and after the install card's or the
+  backup strip's buttons close them it moves to the page heading. On a
+  phone the update notice is a strip at the top of the page instead of
+  sitting on the dashboard's totals.
 - Landing page: the hero has side padding on phones, the header's
   **Use Ikid** is readable, and the terminal route is labelled **Install
   the desktop version (advanced)**.

@@ -22,6 +22,7 @@ import {
 import { backupSavedToday } from "../lib/backupNudge";
 import { saveBackupFile } from "../lib/browserBackup";
 import { BUILD } from "../lib/build";
+import { watchFocus } from "../lib/focus";
 import { onIos, runningStandalone, installOffer } from "../lib/installOffer";
 import { INSTALL_COPY, iosCardStep, offerInstallFirst, showInstallCard } from "../lib/installPrompt";
 import { ErrorNote } from "./ui";
@@ -107,13 +108,23 @@ export default function InstallCard({ storage }: {
   const onSettings = pathname === "/settings";
   if (!showInstallCard({ state, way, importDialogOpen, backupReminderShown, onSettings })) return null;
 
-  async function install() {
+  // Each of these can take the card away with the button that was pressed;
+  // focus then goes to the page's heading, not to <body> (lib/focus.ts).
+  async function install(button: Element) {
+    const settle = watchFocus(button);
     setBusy(true);
     try {
       await installOffer.install();
     } finally {
       setBusy(false);
+      settle();
     }
+  }
+
+  function dismiss(button: Element) {
+    const settle = watchFocus(button);
+    installOffer.notNow();
+    settle();
   }
 
   async function saveBackup() {
@@ -130,7 +141,7 @@ export default function InstallCard({ storage }: {
   }
 
   const notNow = (
-    <button className="btn-ghost tap-size shrink-0" onClick={() => installOffer.notNow()} disabled={busy}>
+    <button className="btn-ghost tap-size shrink-0" onClick={(e) => dismiss(e.currentTarget)} disabled={busy}>
       Not now
     </button>
   );
@@ -150,7 +161,7 @@ export default function InstallCard({ storage }: {
               {INSTALL_COPY.promptBody}
             </p>
             <div className="flex shrink-0 items-center gap-2">
-              <button className="btn-primary tap-size" onClick={() => void install()} disabled={busy}>
+              <button className="btn-primary tap-size" onClick={(e) => void install(e.currentTarget)} disabled={busy}>
                 Install
               </button>
               {notNow}
@@ -186,7 +197,7 @@ export default function InstallCard({ storage }: {
                 <div className="flex flex-wrap items-center justify-end gap-2">
                   {step.action === "done" ? (
                     // Recorded like "Not now": nothing left to ask for now.
-                    <button className="btn-primary tap-size" onClick={() => installOffer.notNow()}>
+                    <button className="btn-primary tap-size" onClick={(e) => dismiss(e.currentTarget)}>
                       Done
                     </button>
                   ) : (

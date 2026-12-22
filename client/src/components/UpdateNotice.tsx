@@ -1,12 +1,22 @@
 /**
- * The offer of a new version (lib/shellUpdate.ts). Small, at the bottom, and
- * never in the way: nothing happens until someone presses a button, and it
- * stays out of sight while the import dialog is open so a reload can't land
- * in the middle of an import.
+ * The offer of a new version (lib/shellUpdate.ts). Never in the way: nothing
+ * happens until someone presses a button, and it stays out of sight while the
+ * import dialog is open so a reload can't land in the middle of an import.
+ *
+ * On a phone it's a strip at the top of the page, in the flow like the backup
+ * reminder, so it pushes the page down rather than sitting on the dashboard's
+ * totals (it used to float over them). From `sm` up there's room beside the
+ * content, and it floats at the bottom like the Toast.
  */
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { IMPORT_DIALOG_EVENT, isImportDialogOpen } from "../lib/appEvents";
 import { shellUpdate } from "../lib/shellUpdate";
+
+/** Phones: a full-width strip in the page's flow, at the very top. */
+const PHONE_STRIP = "relative w-full border-b border-slate-300 px-4 py-2 dark:border-slate-700";
+/** `sm` and up: the floating card at the bottom, as before. */
+const WIDE_FLOAT =
+  "sm:fixed sm:inset-x-3 sm:bottom-6 sm:z-40 sm:mx-auto sm:w-auto sm:max-w-md sm:rounded-surface sm:border sm:px-4 sm:py-3 sm:shadow-lg";
 
 export default function UpdateNotice() {
   const state = useSyncExternalStore(shellUpdate.subscribe, shellUpdate.state);
@@ -26,9 +36,9 @@ export default function UpdateNotice() {
   return (
     <div
       role="status"
-      className="fixed inset-x-3 bottom-20 z-40 mx-auto flex max-w-md flex-wrap items-center gap-x-3 gap-y-2 rounded-surface border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 shadow-lg sm:bottom-6 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      className={`${PHONE_STRIP} ${WIDE_FLOAT} no-print flex flex-wrap items-center gap-x-3 gap-y-2 bg-white text-sm text-slate-800 dark:bg-slate-900 dark:text-slate-100`}
     >
-      <span className="min-w-0 flex-1">
+      <span className="min-w-0 flex-1 basis-56">
         {elsewhere
           ? "Ikid was updated in another tab. Reload this one to keep using it."
           : "A new version of Ikid is ready. Your data stays as it is."}

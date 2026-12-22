@@ -35,6 +35,7 @@ import { IMPORT_DIALOG_EVENT, isImportDialogOpen, setBackupReminderShown } from 
 import {
   NUDGE_DISMISSED_KEY, NUDGE_DISMISSED_PENDING, backupNudge, nudgeFingerprint, stripSavedLine,
 } from "../lib/backupNudge";
+import { watchFocus } from "../lib/focus";
 import { onIos } from "../lib/installOffer";
 import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
 import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM, USE_APP_LABEL } from "../lib/sampleDataCopy";
@@ -337,16 +338,21 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
     queueMicrotask(() => setDismissed(fp));
   }
 
-  function notNow() {
+  // Both buttons take the strip's buttons away (Save leaves a line saying the
+  // file is ready); focus then goes to the page's heading (lib/focus.ts).
+  function notNow(button: Element) {
+    const settle = watchFocus(button);
     try {
       window.sessionStorage.setItem(NUDGE_DISMISSED_KEY, shownFingerprint);
     } catch {
       /* hidden for this page view only */
     }
     setDismissed(shownFingerprint);
+    settle();
   }
 
-  async function save() {
+  async function save(button: Element) {
+    const settle = watchFocus(button);
     setBusy(true);
     setError(null);
     try {
@@ -356,6 +362,7 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      settle();
     }
   }
 
@@ -366,10 +373,10 @@ function BackupReminder({ status }: { status: DemoStatusDTO }) {
       <div role="status" className="mx-auto flex w-full max-w-[1200px] flex-col gap-2 text-[13px] sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:gap-y-1">
         <span className="min-w-0 flex-1 text-slate-700 dark:text-slate-300">{nudge.text}</span>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <button className="btn-primary shrink-0 !py-1 text-xs" onClick={save} disabled={busy}>
+          <button className="btn-primary shrink-0 !py-1 text-xs" onClick={(e) => void save(e.currentTarget)} disabled={busy}>
             {busy ? "Preparing…" : "Save a backup file"}
           </button>
-          <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={notNow} disabled={busy}>
+          <button className="btn-ghost shrink-0 !py-1 text-xs" onClick={(e) => notNow(e.currentTarget)} disabled={busy}>
             Not now
           </button>
         </div>

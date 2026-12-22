@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DemoStatusDTO } from "@shared/demo";
 import { IkidLogo } from "../components/Logo";
 import { InstallFirst } from "../components/InstallCard";
 import { api, ApiRequestError } from "../lib/api";
 import { setFlash } from "../lib/flash";
+import { focusLost } from "../lib/focus";
 import { NOT_A_BACKUP } from "../lib/settingsCopy";
 
 /**
@@ -39,6 +40,14 @@ export default function Start({ storageEnabled, onChosen }: {
   const [working, setWorking] = useState<Choice | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // The buttons are disabled while a choice is under way, which drops focus
+  // to <body>. If it's still there when a choice fails (a statement picked
+  // instead of a backup), the message gets it, so it's heard and Tab goes on
+  // from there.
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error && focusLost()) errorRef.current?.focus({ preventScroll: true });
+  }, [error]);
 
   /**
    * Another tab may have made its choice while this one sat here. If so,
@@ -145,6 +154,8 @@ export default function Start({ storageEnabled, onChosen }: {
 
         {error && (
           <p
+            ref={errorRef}
+            tabIndex={-1}
             role="alert"
             className="rounded-surface border border-rose-600 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-400 dark:bg-slate-900 dark:text-rose-200"
           >

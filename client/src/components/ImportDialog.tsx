@@ -63,6 +63,15 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
   // Where the review opens is decided once, after the first file — not every
   // time a category changes, which would pull the list out from under you.
   const filterChosen = useRef(false);
+  // Once a file is read, focus moves from the file input (now gone) to what
+  // the review found: once per file, not every time a row changes.
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const focusedPreview = useRef<ImportPreview | null>(null);
+  useEffect(() => {
+    if (stage !== "review" || !preview || focusedPreview.current === preview) return;
+    focusedPreview.current = preview;
+    summaryRef.current?.focus({ preventScroll: true });
+  }, [stage, preview]);
   // The inline "New account" fields.
   const [addingAccount, setAddingAccount] = useState(false);
   const [newName, setNewName] = useState("");
@@ -539,7 +548,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
               </span>
             )}
           </div>
-          <div className="text-sm" role="status">
+          <div ref={summaryRef} tabIndex={-1} className="text-sm" role="status">
             {nothingNew ? (
               <span className="font-medium">{nothingNew}</span>
             ) : summary.clear ? (
