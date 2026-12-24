@@ -425,6 +425,9 @@ route("GET /api/analytics/summary", async ({ query }) => {
     budgets,
     healthScore: health.score,
     healthNotes: health.notes,
+    // See the server's dashboardSummary. "Now" is the newest generated
+    // transaction, the same clock the CSP card here uses.
+    complete: to.getTime() < now.getTime(),
   };
   return summary;
 });

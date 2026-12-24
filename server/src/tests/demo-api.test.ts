@@ -116,6 +116,30 @@ describe("the generated world", () => {
     expect(failures).toEqual([]);
   }, 60_000);
 
+  // The dashboard labels an unfinished month "month to date" off this flag,
+  // rather than presenting one paycheck against most of a month's spending as
+  // how the month went.
+  it("says whether the month it summarises has finished", async () => {
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 20, 12));
+      vi.resetModules();
+      const demo = await import("../../../client/src/demo/index.js");
+      await demo.ready();
+      const summary = (month: string) =>
+        demo.handle("GET", `/api/analytics/summary${month}`, undefined) as Promise<{ month: string; complete: boolean }>;
+
+      // On the 20th the paycheck from the 15th has landed, so the dashboard
+      // opens on the current month, which is not over.
+      expect(await summary("")).toMatchObject({ month: "2026-12", complete: false });
+      expect((await summary("?month=2026-11")).complete).toBe(true);
+      // Year to date ends today, so it never counts as finished.
+      expect((await summary("?range=ytd")).complete).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("regenerates identically — the same demo for every visitor", async () => {
     const first = (await get("/api/analytics/monthly?months=6")) as unknown[];
     await post("/api/demo/reset");

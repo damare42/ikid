@@ -453,5 +453,8 @@ export async function dashboardSummary(month?: string, ytd = false): Promise<Das
     budgets,
     healthScore: health.score,
     healthNotes: health.notes,
+    // Same rule as cspBreakdown's: the period has finished only once its last
+    // moment is in the past. YTD is never complete.
+    complete: to.getTime() < now.getTime(),
   };
 }

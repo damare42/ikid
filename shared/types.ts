@@ -163,6 +163,13 @@ export interface DashboardSummary {
   budgets: BudgetStatusDTO[];
   healthScore: number; // 0..100
   healthNotes: string[];
+  /**
+   * Whether the period has finished. A month in progress holds whatever has
+   * landed so far — often one paycheck against most of the month's spending —
+   * so the dashboard labels it "month to date" instead of presenting it as a
+   * verdict on the month.
+   */
+  complete: boolean;
 }
 
 export interface MonthlyPoint {
