@@ -47,6 +47,16 @@ export function fmtMonth(ym: string): string {
   return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short", year: "2-digit" });
 }
 
+/**
+ * "December 2026". fmtMonth's "Dec 26" suits a chart axis, but in a sentence
+ * it reads as the 26th of December.
+ */
+export function fmtMonthLong(ym: string): string {
+  const [y, m] = ym.split("-").map(Number);
+  if (!m) return ym;
+  return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+}
+
 export function pct(n: number): string {
   return `${Math.round(n)}%`;
 }

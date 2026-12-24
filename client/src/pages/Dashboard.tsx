@@ -6,7 +6,7 @@ import {
 } from "recharts";
 import type { DashboardSummary, MonthlyPoint, NetWorthSummary } from "@shared/types";
 import { useFetch } from "../hooks/useFetch";
-import { fmtDate, fmtMoney, fmtMonth, fmtSigned, fmtSignedCompact, monthInputValue, pct } from "../lib/format";
+import { fmtDate, fmtMoney, fmtMonth, fmtMonthLong, fmtSigned, fmtSignedCompact, monthInputValue, pct } from "../lib/format";
 import { Badge, Card, ErrorNote, Modal, ProgressBar, Spinner, StatCard } from "../components/ui";
 import { MonthBreakdownModal } from "../components/MonthBreakdownModal";
 import { legendLabel, useChartColors } from "../lib/chartColors";
@@ -201,6 +201,13 @@ export default function Dashboard() {
   if (!s) return null;
 
   const scoreTone = s.healthScore >= 70 ? "good" : s.healthScore >= 45 ? "default" : "bad";
+  // A month that hasn't finished is a running total, not a result. Mid-month
+  // it can hold one paycheck against most of the month's spending, and showing
+  // "-21%" in red with nothing to say so presents that as how the month went.
+  // Label it, and hold off colouring the savings rate until the month is over —
+  // the same reason the Conscious Spending Plan doesn't judge its buckets yet.
+  // A future month is not "to date" either; it just hasn't started.
+  const monthToDate = mode === "month" && !s.complete && s.month <= monthInputValue();
 
   return (
     <div className="space-y-4">
@@ -246,11 +253,21 @@ export default function Dashboard() {
 
           Budget status and health score used to sit here too, duplicating the
           budget list and the health breakdown further down the page. */}
+      {monthToDate && (
+        <p className="-mb-2 text-[12px] font-medium text-slate-500 dark:text-slate-400">
+          {fmtMonthLong(s.month)}, month to date — totals so far, not the whole month.
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         <StatCard label="Income" value={fmtMoney(s.income)} tone="good" />
         <StatCard label="Spending" value={fmtMoney(s.spending)} />
         <StatCard label="Net Savings" value={fmtSignedCompact(s.netSavings)} tone={s.netSavings >= 0 ? "good" : "bad"} />
-        <StatCard label="Savings Rate" value={pct(s.savingsRate * 100)} tone={s.savingsRate >= 0.15 ? "good" : s.savingsRate < 0 ? "bad" : "default"} />
+        <StatCard
+          label="Savings Rate"
+          value={pct(s.savingsRate * 100)}
+          tone={monthToDate ? "default" : s.savingsRate >= 0.15 ? "good" : s.savingsRate < 0 ? "bad" : "default"}
+          sub={monthToDate ? "month to date" : undefined}
+        />
         {hasNetWorth && (
           // A button, not a div with onClick — it navigates, so it should be
           // reachable by keyboard and announced as the link it is.
@@ -272,7 +289,7 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Cash flow */}
-        <Card title={`Cash Flow — ${mode === "ytd" ? `${s.month.slice(0, 4)} year to date` : fmtMonth(s.month)}`}>
+        <Card title={`Cash Flow — ${mode === "ytd" ? `${s.month.slice(0, 4)} year to date` : monthToDate ? `${fmtMonthLong(s.month)} to date` : fmtMonth(s.month)}`}>
           {s.cashFlow.length === 0 ? (
             <div className="p-6 text-center text-sm text-slate-500">No activity this month.</div>
           ) : (
