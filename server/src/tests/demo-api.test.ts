@@ -12,7 +12,7 @@
  * the app's own accounting invariants, and the operations that genuinely can't
  * work in a web page say so instead of pretending.
  */
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { DemoHttpError, handle, ready } from "../../../client/src/demo/index.js";
 
 const get = (url: string) => handle("GET", url, undefined);
@@ -65,11 +65,56 @@ describe("the generated world", () => {
     // netSavings must be exactly income - spending, or the dashboard is
     // internally inconsistent.
     expect(summary.netSavings).toBeCloseTo(summary.income - summary.spending, 2);
-    // A demo where you spend more than you earn every month sells nothing, and
-    // one saving 90% is not believable.
-    expect(summary.savingsRate).toBeGreaterThan(0);
-    expect(summary.savingsRate).toBeLessThan(0.75);
+    // No bound on savingsRate here: the default view can be a month in
+    // progress, and a month in progress has no business being judged on it.
+    // See the next test.
   });
+
+  // This assertion used to sit in the test above, against whatever month the
+  // dashboard opened on, and it failed from the 15th to the end of every month.
+  // The persona is paid on the 15th and the last day; once the first paycheck
+  // lands, the current month counts as active, opens by default, and holds one
+  // salary against two-thirds of the month's spending: a savings rate of -1% to
+  // -57%, depending on the day. It only passed in CI because nobody happened to
+  // push in the second half of a month.
+  //
+  // The property worth pinning is about the persona, not the calendar: in a
+  // finished month they spend less than they earn, but not implausibly less.
+  // So check the last complete month, and fake the clock across a whole year
+  // so the result can't depend on the day the suite runs.
+  it("saves a believable share of income in every finished month, whatever the date", async () => {
+    const failures: string[] = [];
+    try {
+      for (let m = 0; m < 12; m++) {
+        for (const day of [1, 20]) {
+          // Noon, so no timezone can move the date into a neighbouring day.
+          const now = new Date(2026, m, day, 12);
+          vi.useFakeTimers({ toFake: ["Date"] });
+          vi.setSystemTime(now);
+          // The demo generates its world once per module load, anchored to
+          // "now", so each date needs a fresh copy.
+          vi.resetModules();
+          const demo = await import("../../../client/src/demo/index.js");
+          await demo.ready();
+
+          const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+          const month = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
+          const s = (await demo.handle("GET", `/api/analytics/summary?month=${month}`, undefined)) as {
+            income: number; spending: number; savingsRate: number;
+          };
+          // A demo where you spend more than you earn sells nothing, and one
+          // saving 90% is not believable.
+          if (!(s.income > 0 && s.savingsRate > 0 && s.savingsRate < 0.75)) {
+            failures.push(`on ${now.toDateString()}, ${month}: income ${s.income}, spending ${s.spending}, rate ${s.savingsRate}`);
+          }
+          vi.useRealTimers();
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(failures).toEqual([]);
+  }, 60_000);
 
   it("regenerates identically — the same demo for every visitor", async () => {
     const first = (await get("/api/analytics/monthly?months=6")) as unknown[];
