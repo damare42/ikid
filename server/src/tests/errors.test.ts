@@ -5,7 +5,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
-import { ApiError, errorHandler } from "../lib/errors.js";
+import { z } from "zod";
+import { ApiError, errorHandler, parse, patchSchema } from "../lib/errors.js";
 
 /** Minimal Response double capturing status + json payload. */
 function mockRes() {
@@ -69,5 +70,32 @@ describe("errorHandler", () => {
     expect(out.status).toBe(500);
     expect(out.body.error).toBe("Internal server error");
     expect(JSON.stringify(out.body)).not.toMatch(/secret-token/);
+  });
+});
+
+// Zod 4 changed what an optional field with a default does when its key is
+// missing: it now fills the default in. `schema.partial()` on a create schema
+// with defaults therefore turned every PATCH into "set these fields, and reset
+// the rest to their defaults" — renaming a goal set its saved amount to 0.
+describe("patchSchema", () => {
+  const goal = z.object({
+    name: z.string().min(1),
+    icon: z.string().default("🎯"),
+    currentSaved: z.number().min(0).default(0),
+  });
+
+  it("leaves out every field the request left out, defaults included", () => {
+    expect(parse(patchSchema(goal), { name: "Trip" })).toEqual({ name: "Trip" });
+    expect(parse(patchSchema(goal), {})).toEqual({});
+  });
+
+  it("still validates the fields that are sent", () => {
+    expect(parse(patchSchema(goal), { currentSaved: 250 })).toEqual({ currentSaved: 250 });
+    expect(() => parse(patchSchema(goal), { currentSaved: -1 })).toThrow(ApiError);
+    expect(() => parse(patchSchema(goal), { name: "" })).toThrow(ApiError);
+  });
+
+  it("does not change the create schema it was built from", () => {
+    expect(goal.parse({ name: "Trip" })).toEqual({ name: "Trip", icon: "🎯", currentSaved: 0 });
   });
 });

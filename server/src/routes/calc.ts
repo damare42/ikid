@@ -41,7 +41,7 @@ calcRouter.post("/saved", asyncHandler(async (req, res) => {
     z.object({
       kind: z.enum(CALC_KINDS),
       name: z.string().min(1).max(80),
-      inputs: z.record(z.number()),
+      inputs: z.record(z.string(), z.number()),
     }),
     req.body,
   );

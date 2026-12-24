@@ -111,7 +111,7 @@ const assetSchema = z.object({
 const savedCalcSchema = z.object({
   kind: z.string(),
   name: z.string(),
-  inputs: z.record(z.number()),
+  inputs: z.record(z.string(), z.number()),
 });
 
 const conversationSchema = z.object({
@@ -125,7 +125,7 @@ export const exportDocumentSchema = z.object({
   exportedAt: z.string(),
   appVersion: z.string().optional(),
   profile: z.string().optional(),
-  counts: z.record(z.number()).optional(),
+  counts: z.record(z.string(), z.number()).optional(),
   data: z.object({
     accounts: z.array(accountSchema).default([]),
     categories: z.array(categorySchema).default([]),
@@ -137,7 +137,7 @@ export const exportDocumentSchema = z.object({
     budgets: z.array(budgetSchema).default([]),
     goals: z.array(goalSchema).default([]),
     assets: z.array(assetSchema).default([]),
-    settings: z.record(z.string()).default({}),
+    settings: z.record(z.string(), z.string()).default({}),
     savedCalculations: z.array(savedCalcSchema).default([]),
     conversations: z.array(conversationSchema).default([]),
   }),
@@ -292,7 +292,7 @@ export class ImportFormatError extends Error {}
 export function parseExportDocument(input: unknown): ExportDocument {
   const result = exportDocumentSchema.safeParse(input);
   if (!result.success) {
-    const first = result.error.errors[0];
+    const first = result.error.issues[0];
     const where = first?.path.join(".") || "the file";
     throw new ImportFormatError(
       `This doesn't look like an ikid export (${where}: ${first?.message ?? "invalid"}).`,
