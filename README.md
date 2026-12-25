@@ -175,12 +175,13 @@ MIT — see [LICENSE](LICENSE). Contributions welcome: see [CONTRIBUTING.md](CON
 
 Shipped since the first release: merchant normalization with a merge UI, net
 worth with dated snapshots, loan/compound/FIRE/debt-payoff calculators, the
-retirement planner, investment tracking with manual prices, and lossless JSON
-export. What's still open:
+retirement planner (including the early-access routes to money before 59½),
+investment tracking with manual prices, lossless JSON export, statement
+reconciliation, bills projected 30/60/90 days ahead, the per-account status
+page, sign-in accounts with an admin page, demo mode, and installing the app
+on a phone's home screen. What's still open:
 
 - Import profiles: remember per-bank column mappings after the first import
-- Reconciliation: a `cleared` flag and a "match my statement balance" screen
-- Bills & renewals: project detected recurring payments forward 30 days
 - Rules engine v2: amount ranges, account scoping, regex matches
 - Multi-currency: conversion between currencies inside one profile
 - Optional encrypted backups (SQLCipher or age-encrypted copies)
