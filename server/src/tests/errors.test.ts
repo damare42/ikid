@@ -5,6 +5,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
+import multer from "multer";
 import { z } from "zod";
 import { ApiError, errorHandler, parse, patchSchema } from "../lib/errors.js";
 
@@ -61,6 +62,20 @@ describe("errorHandler", () => {
     errorHandler(err, req, res, next);
     expect(out.status).toBe(503);
     expect(out.body.error).toMatch(/out of date|restart/i);
+  });
+
+  it("reports an oversized upload as the file's problem (413), not the server's", () => {
+    const { res, out } = mockRes();
+    errorHandler(new multer.MulterError("LIMIT_FILE_SIZE", "file"), req, res, next);
+    expect(out.status).toBe(413);
+    expect(out.body.error).toMatch(/too large/);
+  });
+
+  it("names the field when an upload arrives under the wrong one", () => {
+    const { res, out } = mockRes();
+    errorHandler(new multer.MulterError("LIMIT_UNEXPECTED_FILE", "other"), req, res, next);
+    expect(out.status).toBe(400);
+    expect(out.body.error).toMatch(/"other".*expected: file/);
   });
 
   it("still hides genuinely unexpected errors behind a generic 500", () => {
