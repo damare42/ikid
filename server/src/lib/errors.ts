@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from "express";
-import { ZodError, type ZodTypeAny, type z } from "zod";
+import { z, ZodError, type ZodTypeAny } from "zod";
 import { logger } from "./logger.js";
 
 export class ApiError extends Error {
@@ -26,11 +26,33 @@ export function parse<S extends ZodTypeAny>(schema: S, data: unknown): z.output<
     return schema.parse(data);
   } catch (e) {
     if (e instanceof ZodError) {
-      const detail = e.errors.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
+      const detail = e.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
       throw new ApiError(400, `Validation failed — ${detail}`);
     }
     throw e;
   }
+}
+
+/**
+ * The schema for a partial update (PATCH) built from a create schema: every
+ * field optional, and no field's default applied.
+ *
+ * Use this, never `schema.partial()`, when the create schema has defaults.
+ * Since zod 4, an optional field with a default fills the default in when the
+ * key is missing, so `goalSchema.partial()` turned `{ name: "Trip" }` into
+ * `{ name: "Trip", currentSaved: 0, monthlyContribution: 0, icon: "🎯" }`, and
+ * renaming a goal wiped what had been saved towards it. A field left out of a
+ * PATCH means "leave it alone", so the defaults have to go.
+ */
+export function patchSchema<Shape extends z.ZodRawShape>(schema: z.ZodObject<Shape>) {
+  const shape: Record<string, z.ZodType> = {};
+  for (const [key, field] of Object.entries(schema.shape as unknown as Record<string, z.ZodType>)) {
+    const inner = field instanceof z.ZodDefault ? (field.unwrap() as z.ZodType) : field;
+    shape[key] = inner.optional();
+  }
+  return z.object(shape) as unknown as z.ZodObject<{
+    [K in keyof Shape]: z.ZodOptional<Shape[K] extends z.ZodDefault<infer T extends z.ZodType> ? T : Shape[K]>;
+  }>;
 }
 
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {

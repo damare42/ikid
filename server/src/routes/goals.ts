@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { asyncHandler, parse } from "../lib/errors.js";
+import { asyncHandler, parse, patchSchema } from "../lib/errors.js";
 import { goalRepo } from "../repositories/index.js";
 import { computeGoal } from "../services/goalMath.js";
 import type { GoalDTO } from "../../../shared/types.js";
@@ -58,7 +58,7 @@ goalsRouter.post(
 goalsRouter.patch(
   "/:id",
   asyncHandler(async (req, res) => {
-    const body = parse(goalSchema.partial(), req.body);
+    const body = parse(patchSchema(goalSchema), req.body);
     const goal = await goalRepo.update(Number(req.params.id), {
       ...body,
       deadline: body.deadline === undefined ? undefined : body.deadline ? new Date(body.deadline) : null,

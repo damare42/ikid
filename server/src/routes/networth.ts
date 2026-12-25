@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
-import { asyncHandler, parse } from "../lib/errors.js";
+import { asyncHandler, parse, patchSchema } from "../lib/errors.js";
 import {
   addSnapshot, assetHistory, createAsset, deleteAsset, history, summary, updateAsset,
 } from "../services/netWorthService.js";
@@ -32,7 +32,7 @@ netWorthRouter.post("/assets", asyncHandler(async (req, res) => {
 }));
 
 netWorthRouter.patch("/assets/:id", asyncHandler(async (req, res) => {
-  const body = parse(assetSchema.omit({ value: true }).partial(), req.body);
+  const body = parse(patchSchema(assetSchema.omit({ value: true })), req.body);
   res.json(await updateAsset(Number(req.params.id), body));
 }));
 
