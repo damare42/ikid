@@ -611,6 +611,50 @@ cash leaving your account on the same day.
   dark mode, and that the money pair is carried almost entirely by lightness —
   `in` moved to emerald-500 to widen that gap
 
+**Bills: what's leaving your account in the next 30, 60 or 90 days**
+
+A new Bills page (`/bills`) projects detected recurring payments forward and
+sets the total against your average monthly surplus, so the number means
+something. It flags subscription price changes ("$15.49 → $17.99 in March"),
+and tells a subscription that stopped apart from one that is merely late, and
+says so where it can't tell. It doesn't reuse the analytics page's recurring
+list: that returns an average, and spotting a price change needs the
+individual dated charges.
+
+**Reconciliation: does what's on file agree with the bank?**
+
+A new Reconcile page (`/reconcile`): enter a statement's closing balance and
+date, and the difference is broken down rather than just displayed. It splits
+into transactions not yet marked cleared, transactions dated after the
+statement, and the **residual** neither explains. The residual is the one that
+means a transaction is genuinely missing or duplicated. The three buckets
+partition the rows, so the residual always equals statement minus cleared
+balance, and the tests check it both ways. Mark cleared one at a time or in
+bulk, with one-click undo.
+
+- Transfers count here, unconditionally. `isTransfer` keeps internal moves out
+  of income and spending, but a card payment really does leave the checking
+  account and print on the statement. Leaving it out would put every
+  reconciliation off by exactly the transfers, and send you hunting for
+  something that was never lost
+- New `Transaction.cleared` column, default false. Existing rows start as "not
+  yet reconciled", which is the honest starting state, and every profile's
+  database picks it up on first launch
+- The Transactions filter for "unassigned" read `"false"` as true
+  (`z.coerce.boolean()` is truthiness of a string), so the filter did the
+  opposite of what the URL said. Fixed, and the new "cleared" filter uses a
+  literal enum so it can't repeat the bug
+
+**Demo mode**
+
+Settings can fill a profile with two years of invented transactions (fake
+banks, fake merchants, fake salary) so every screen has something to show
+before you import anything real, with a banner on every screen saying none of
+it is real. It's generated from a fixed seed, so it's identical every time.
+The guards matter more than the data: loading refuses any profile that already
+holds real transactions, and reset refuses to touch anything demo mode didn't
+create.
+
 ## 0.6.0 — redesign & accessibility
 
 Visual overhaul to the "Modernist" design system, plus a measured accessibility
