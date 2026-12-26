@@ -362,7 +362,7 @@ describe("keyboard, screen reader and the page's rules", () => {
     for (const src of [lock, fields, card]) {
       const buttons = [...src.matchAll(/<button[\s\S]*?>/g)].map((m) => m[0]);
       expect(buttons.length).toBeGreaterThan(0);
-      for (const b of buttons) expect(b).toMatch(/tap-size|className=\{linkCls\}/);
+      for (const b of buttons) expect(b).toMatch(/tap-size|\{linkCls\}|\$\{linkCls\}/);
       if (src.includes("{linkCls}")) expect(src).toMatch(/const linkCls =\s*"tap-size /);
       expect(src).not.toMatch(/style=/);
     }

@@ -39,3 +39,5 @@ export const confirmLock = wrongBuild as (lastFour: string) => Promise<unknown>;
 export const cancelPreparedLock = wrongBuild as () => void;
 export const disableLock = wrongBuild as (secret: unknown) => Promise<unknown>;
 export const changeLockPhrase = wrongBuild as (secret: unknown, phrase: string) => Promise<unknown>;
+export const startOver = wrongBuild as (typed: string) => Promise<unknown>;
+export const restoreOverLocked = wrongBuild as (input: unknown) => Promise<unknown>;

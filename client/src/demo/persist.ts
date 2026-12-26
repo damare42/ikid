@@ -82,6 +82,18 @@ export type SaveOutcome = { ok: true } | { ok: false; storedGeneration: number |
 /** What one stored record can be: a snapshot, or (with App lock on) an envelope holding one. */
 export type StoredRecord = Snapshot | LockedEnvelope;
 
+/**
+ * The record kept aside before "Start over" or a restore replaced locked
+ * data (phase3-spec §3 J5), exactly as it was stored. No screen opens it in
+ * this version; it is kept so a later one can, if the phrase turns up.
+ * Wrapped, so it has no `generation` of its own: it is never mistaken for
+ * the current record, nor counted by the generation index.
+ */
+export interface KeptAside {
+  keptAt: string;
+  record: StoredRecord;
+}
+
 export interface PersistBackend {
   load(): Promise<StoredRecord | null>;
   /**
@@ -98,6 +110,13 @@ export interface PersistBackend {
   /** The generation stored now, or `null` if nothing is. Cheap: never reads the store itself. */
   generation(): Promise<number | null>;
   clear(): Promise<void>;
+  /**
+   * The second record: put `record` aside, under its own key, replacing
+   * whatever was kept aside before. The current record is untouched.
+   */
+  keepAside(record: StoredRecord): Promise<void>;
+  /** What was last kept aside, or `null`. */
+  keptAside(): Promise<KeptAside | null>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -301,6 +320,14 @@ export interface EncryptedBackend extends PersistBackend {
   /** Drop the key. What's stored stays locked; saves are refused until unlocked. */
   lock(): void;
   /**
+   * Give up on what's stored being locked: drop the key and stop refusing
+   * plain saves, so the next save can replace the locked record (still
+   * through the compare-and-set). Only for "Start over" and a restore over
+   * locked data, once the locked record is safely kept aside. A read that
+   * finds it still locked turns the lock back on.
+   */
+  forget(): void;
+  /**
    * Lock a snapshot with the key held, without saving it: what a page that
    * is locking keeps of a change it couldn't save, to try again later.
    */
@@ -423,6 +450,10 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     lock() {
       key = null;
     },
+    forget() {
+      key = null;
+      lockOn = false;
+    },
     async unlock(secret) {
       const raw = await inner.load();
       // No longer a usable locked record (turned off or cleared in another
@@ -501,7 +532,14 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
       return out.ok && isObject(out.payload) ? { ...out.payload, generation: envelope.generation } : null;
     },
     generation: () => inner.generation(),
-    clear: () => inner.clear(),
+    // Nothing stored: nothing locked, and no key for it.
+    async clear() {
+      await inner.clear();
+      key = null;
+      lockOn = false;
+    },
+    keepAside: (record) => inner.keepAside(record),
+    keptAside: () => inner.keptAside(),
   };
 }
 
@@ -516,6 +554,8 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
 const DB_NAME = STORAGE.database;
 const OBJECT_STORE = "snapshots";
 const KEY = "current";
+/** The second record: what "Start over" or a restore kept aside (see `KeptAside`). */
+const ASIDE_KEY = "keptAside";
 /**
  * Index on the snapshot's `generation`, so the cheap check before a change —
  * and the check inside a save — reads one number rather than structured-
@@ -586,6 +626,7 @@ function readGeneration(s: IDBObjectStore, done: (g: number | null) => void): vo
       return;
     }
     // Not in the index: nothing stored, or a record from before generations.
+    // (The record kept aside is never in it: it has no generation of its own.)
     const count = s.count(KEY);
     count.onsuccess = () => done(count.result > 0 ? 0 : null);
   };
@@ -624,6 +665,15 @@ export const indexedDbBackend: PersistBackend = {
     ),
   generation: () => tx<number | null>("readonly", readGeneration),
   clear: () => tx<void>("readwrite", (s) => void s.delete(KEY)),
+  keepAside: (record) =>
+    withWriteLock(() =>
+      tx<void>("readwrite", (s) => void s.put({ keptAt: new Date().toISOString(), record } satisfies KeptAside, ASIDE_KEY)),
+    ),
+  keptAside: () =>
+    tx<KeptAside | null>("readonly", (s, done) => {
+      const req = s.get(ASIDE_KEY);
+      req.onsuccess = () => done((req.result as KeptAside | undefined) ?? null);
+    }),
 };
 
 /**
@@ -643,6 +693,7 @@ export function memoryBackend(): Omit<PersistBackend, "load"> & {
   load(): Promise<Snapshot | null>;
 } {
   let saved: StoredRecord | null = null;
+  let aside: KeptAside | null = null;
   return {
     saves: 0,
     async load() {
@@ -663,6 +714,12 @@ export function memoryBackend(): Omit<PersistBackend, "load"> & {
     },
     async clear() {
       saved = null;
+    },
+    async keepAside(record) {
+      aside = structuredClone({ keptAt: new Date().toISOString(), record });
+    },
+    async keptAside() {
+      return aside ? structuredClone(aside) : null;
     },
   };
 }

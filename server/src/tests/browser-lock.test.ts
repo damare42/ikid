@@ -203,6 +203,8 @@ describe("Lock now", () => {
       },
       generation: () => inner.generation(),
       clear: () => inner.clear(),
+      keepAside: (r) => inner.keepAside(r),
+      keptAside: () => inner.keptAside(),
     };
   }
 
@@ -406,6 +408,8 @@ describe("unlocking after another tab changed what's stored", () => {
       save: (r, g) => inner.save(r, g),
       generation: () => inner.generation(),
       clear: () => inner.clear(),
+      keepAside: (r) => inner.keepAside(r),
+      keptAside: () => inner.keptAside(),
     };
     setPersistBackend(racing);
     await status();

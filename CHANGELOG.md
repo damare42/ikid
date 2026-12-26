@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+**App lock: forgot the phrase**
+
+- **Forgot it?** → **Use my recovery code** opens Ikid and asks for a new
+  unlock phrase straight away. The recovery code stays the same.
+- **Restore from a backup file** and **Start over on this device** work from
+  the lock screen. Start over asks you to type `erase` first. Before either
+  replaces the locked data, Ikid keeps an exact copy of it aside in this
+  browser, so a later version can open it if the phrase turns up. There's no
+  screen for that copy yet.
+
 **App lock, on screen**
 
 - Settings has an **App lock** card. **Turn on App lock** explains what it

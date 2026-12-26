@@ -41,6 +41,8 @@ function hookedBackend(onSave: (r: StoredRecord, g: number | null) => Promise<St
     save: async (r, g) => inner.save((await onSave(r, g)) ?? r, g),
     generation: () => inner.generation(),
     clear: () => inner.clear(),
+    keepAside: (r) => inner.keepAside(r),
+    keptAside: () => inner.keptAside(),
   };
 }
 

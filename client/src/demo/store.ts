@@ -39,12 +39,13 @@ import { DEFAULT_CATEGORIES, DEFAULT_RULES } from "@engine/defaults.js";
 import { loadDemoInto, type DemoDb } from "@engine/demoData.js";
 import { IS_HOSTED_DEMO, STORAGE } from "../lib/build.js";
 import { announceLocked } from "../lib/appEvents.js";
+import { confirmsErase } from "../lib/lockCopy.js";
 import {
-  changePhrase, createLock, phraseProblem, recoveryCodeEndsWith, secretOpens,
+  changePhrase, createLock, isLockedEnvelope, phraseProblem, recoveryCodeEndsWith, secretOpens, toTaggedJson,
   type LockedEnvelope, type LockKey, type LockSecret,
 } from "@engine/lockCore.js";
 import {
-  CURRENT_SCHEMA, defaultBackend, encryptedBackend, readSnapshot,
+  CURRENT_SCHEMA, defaultBackend, encryptedBackend, generationOf, readSnapshot,
   type ChangeLockOutcome, type EncryptedBackend, type LockState, type PersistBackend, type Snapshot, type SnapshotSchema,
 } from "./persist.js";
 
@@ -1225,16 +1226,118 @@ export async function startEmpty(): Promise<void> {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
   await writing;
-  seeded = (async () => {
-    store = EMPTY();
-    nextId = 0;
-    seedCategoriesAndRules();
-  })();
+  seeded = (async () => fillEmpty())();
   await seeded;
   // Cleared even with no storage (a private window), or the welcome screen
   // would come back forever.
   firstRun = false;
   await commitReplacement();
+}
+
+/** The default categories and rules and nothing else: an empty Ikid of one's own. */
+function fillEmpty(): void {
+  store = EMPTY();
+  nextId = 0;
+  seedCategoriesAndRules();
+}
+
+// ---------------------------------------------------------------------------
+// Forgot the phrase and the code (phase3-spec §3 J5)
+// ---------------------------------------------------------------------------
+
+export type ReplaceLockedResult =
+  | { ok: true }
+  /** "Start over" without `erase` typed: nothing done. */
+  | { ok: false; reason: "notConfirmed" }
+  /** The page isn't locked (unlocked, off, or read-only): use the usual ways. */
+  | { ok: false; reason: "notLocked" }
+  /** What's stored changed in another tab first: nothing replaced; the page shows what's there now. */
+  | { ok: false; reason: "otherTab" }
+  /** Keeping the old record aside, or saving the new data, failed: the locked data is still in place. */
+  | { ok: false; reason: "failed"; error: string };
+
+/**
+ * Replace locked data this page can't open — "Start over" or a restore from
+ * a backup file — keeping the locked record aside first.
+ *
+ *  1. Any change kept from locking is saved first, so what's kept aside is
+ *     the latest.
+ *  2. The locked record, exactly as stored, goes to the second record key,
+ *     and is read back and compared. If that fails, nothing else happens.
+ *  3. The page lets go of the lock (`forget`): no key, nothing locked held.
+ *     `fill` builds the new store in memory.
+ *  4. It is saved through the compare-and-set over the locked record's
+ *     generation: if another tab wrote meanwhile, nothing is replaced and
+ *     the page goes back to what's stored. If the save fails, likewise —
+ *     the locked record is still the current one, and the page is locked.
+ *
+ * This is the one way to write over locked data, and why `startEmpty`
+ * still refuses while locked: it is the same fresh start, but only here
+ * does it come with the record kept aside.
+ */
+export async function replaceLockedData(fill: () => void): Promise<ReplaceLockedResult> {
+  await ready();
+  await flush();
+  return serially(async (): Promise<ReplaceLockedResult> => {
+    if (!locked || !backend) return { ok: false, reason: "notLocked" };
+    await retryLockedSave();
+    let raw: unknown;
+    try {
+      raw = await backend.inner.load();
+    } catch (e) {
+      return { ok: false, reason: "failed", error: (e as Error)?.message || "Couldn't read browser storage." };
+    }
+    if (!isLockedEnvelope(raw)) {
+      // Turned off, cleared or replaced in another tab: show that instead.
+      await holdWhatsStored();
+      return { ok: false, reason: "otherTab" };
+    }
+    try {
+      await backend.keepAside(raw as LockedEnvelope);
+      const kept = await backend.keptAside();
+      if (!kept || toTaggedJson(kept.record) !== toTaggedJson(raw)) throw new Error("The copy kept aside didn't match.");
+    } catch (e) {
+      return { ok: false, reason: "failed", error: (e as Error)?.message || "Couldn't keep the locked data aside." };
+    }
+
+    backend.forget();
+    locked = false;
+    readOnly = null;
+    pendingLockedSave = null;
+    otherTab = null;
+    saveError = null;
+    loadedGeneration = generationOf(raw);
+    store = EMPTY();
+    nextId = 0;
+    try {
+      fill();
+    } catch (e) {
+      await holdWhatsStored();
+      return { ok: false, reason: "failed", error: (e as Error)?.message || "Couldn't make the new data." };
+    }
+    firstRun = false;
+    unsavedChanges = 1;
+    const written = await writeNow();
+    if (written === "saved") {
+      announceDataChanged();
+      return { ok: true };
+    }
+    const error = saveError ?? "Couldn't save to browser storage.";
+    // Back to what's stored — the locked record, unless another tab wrote.
+    unsavedChanges = 0;
+    await holdWhatsStored();
+    return written === "conflict" ? { ok: false, reason: "otherTab" } : { ok: false, reason: "failed", error };
+  });
+}
+
+/**
+ * "Start over on this device": only with `erase` typed. Keeps the locked
+ * record aside, then starts empty with the default categories and rules —
+ * what `startEmpty` gives, from the locked state.
+ */
+export async function startOver(typed: string): Promise<ReplaceLockedResult> {
+  if (!confirmsErase(typed)) return { ok: false, reason: "notConfirmed" };
+  return replaceLockedData(fillEmpty);
 }
 
 /** Throw the world away and rebuild it — what the "Reset demo" button does. */

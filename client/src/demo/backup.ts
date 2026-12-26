@@ -20,7 +20,8 @@ import { mayHoldLegacyHashes, restoreHasher } from "@engine/hashRecovery.js";
 import { aliasKey } from "@engine/merchantCore.js";
 import { DemoHttpError, route } from "./router.js";
 import {
-  LAST_EXPORT_KEY, db, endFirstRun, insert, refuseIfReadOnly, saveReplacementNow, type DemoStore, type Row,
+  LAST_EXPORT_KEY, db, endFirstRun, insert, refuseIfReadOnly, replaceLockedData, saveReplacementNow,
+  type DemoStore, type ReplaceLockedResult, type Row,
 } from "./store.js";
 import { asDate } from "./data.js";
 import { isDemoData } from "./imports.js";
@@ -362,6 +363,33 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
   if (mode === "replace") setSetting(LAST_EXPORT_KEY, restoredAt.toISOString());
 
   return summary;
+}
+
+/**
+ * "Forgot it?" → Restore from a backup file, while locked (phase3-spec §3
+ * J5). Every request is refused while locked, so this isn't one: the lock
+ * screen calls it directly. The file is checked before anything happens;
+ * then the locked record is kept aside and the file's data replaces it,
+ * exactly as Settings' replace restore would (see `replaceLockedData`).
+ *
+ * Takes plain backup files. A locked backup file needs its phrase or code
+ * first (build item 6).
+ */
+export async function restoreOverLocked(
+  input: unknown,
+): Promise<{ ok: true; summary: ImportSummary } | { ok: false; reason: "notBackup"; message: string } | Exclude<ReplaceLockedResult, { ok: true }>> {
+  if (IS_HOSTED_DEMO) return { ok: false, reason: "notBackup", message: DEMO_KEEPS_NOTHING };
+  try {
+    parseExportDocument(input);
+  } catch (e) {
+    if (e instanceof ImportFormatError) return { ok: false, reason: "notBackup", message: e.message };
+    throw e;
+  }
+  let summary: ImportSummary | null = null;
+  const out = await replaceLockedData(() => {
+    summary = restore(input, "replace");
+  });
+  return out.ok ? { ok: true, summary: summary! } : out;
 }
 
 route("POST /api/settings/import.json", async ({ body, query }) => {

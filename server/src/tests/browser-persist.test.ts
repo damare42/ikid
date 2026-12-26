@@ -113,6 +113,8 @@ describe("browser persistence", () => {
       },
       generation: async () => null,
       clear: async () => {},
+      keepAside: async () => {},
+      keptAside: async () => null,
     };
     setPersistBackend(failing);
     await startEmpty();
@@ -251,6 +253,8 @@ describe("saved data this page can't use is never written over", () => {
         return b.generation();
       },
       clear: async () => { writes++; await b.clear(); },
+      keepAside: async (r) => { writes++; await b.keepAside(r); },
+      keptAside: () => b.keptAside(),
     };
 
     setPersistBackend(flaky);
