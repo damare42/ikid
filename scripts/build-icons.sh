@@ -8,8 +8,7 @@
 # ImageMagick install in CI.
 #
 # The mark is the one in site/index.html and client/index.html: two dots and a
-# dashed curve, in the brand red. Note that client/public/brand/*.svg are an
-# older green palette and are referenced by nothing — do not use them here.
+# dashed curve, in the brand red.
 #
 # Three sizes, for three different jobs:
 #

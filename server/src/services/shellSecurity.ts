@@ -99,11 +99,11 @@ export interface EmittedFile {
 }
 
 /**
- * Not precached: the worker itself (the browser fetches that on its own terms),
- * source maps, and the unused brand artwork in public/brand.
+ * Not precached: the worker itself (the browser fetches that on its own terms)
+ * and source maps.
  */
 function precached(file: string): boolean {
-  return file !== "sw.js" && !file.endsWith(".map") && !file.startsWith("brand/");
+  return file !== "sw.js" && !file.endsWith(".map");
 }
 
 /** FNV-1a, 32 bits, from a given seed. Enough for a cache version; not a security hash. */
