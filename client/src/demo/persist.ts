@@ -49,7 +49,7 @@
  */
 
 import {
-  inspectEnvelope, isLockedEnvelope, openWithKey, seal, unlock as unlockEnvelope,
+  inspectEnvelope, isLockedEnvelope, openWithKey, seal, toTaggedJson, unlock as unlockEnvelope,
   type LockedEnvelope, type LockKey, type LockSecret, type UnlockOutcome,
 } from "@engine/lockCore.js";
 import { STORAGE } from "../lib/build.js";
@@ -272,6 +272,23 @@ export class LockedDataDamagedError extends Error {}
  */
 export type LockState = "off" | "locked" | "unlocked";
 
+/**
+ * Of turning the lock on or off, or re-keying it (`turnOn`, `turnOff`,
+ * `rekey`):
+ *
+ *  - `ok`        written, read back and checked; `generation` is stored now.
+ *  - `conflict`  another tab saved first: nothing was written.
+ *  - `failed`    something went wrong, and what was stored before is
+ *                stored again. `generation` is the one holding this page's
+ *                data now (the one it had, or the restored copy's), `null`
+ *                when that can't be said (another tab wrote meanwhile, or
+ *                the restore failed too).
+ */
+export type ChangeLockOutcome =
+  | { ok: true; generation: number }
+  | { ok: false; reason: "conflict"; storedGeneration: number | null }
+  | { ok: false; reason: "failed"; error: string; generation: number | null };
+
 export interface EncryptedBackend extends PersistBackend {
   readonly inner: PersistBackend;
   lockState(): LockState;
@@ -290,6 +307,25 @@ export interface EncryptedBackend extends PersistBackend {
   sealHeld(snapshot: Snapshot): Promise<LockedEnvelope>;
   /** Open a locked envelope with the key held: the snapshot inside, or `null`. */
   openHeld(envelope: LockedEnvelope): Promise<Snapshot | null>;
+  /** The key held, for checking a secret or re-wrapping it; `null` unless unlocked. */
+  heldKey(): LockKey | null;
+  /**
+   * The three changes of lock, each the spec's verified migration (§5.4):
+   * `snapshot` is sealed (or not) one generation on, checked in memory,
+   * written through the compare-and-set over `expectedGeneration`, then read
+   * back and checked again. If anything after the write fails, the previous
+   * form — plain, or locked with the previous key — is written back from
+   * `snapshot` in memory, one generation further on. Only on `ok` does the
+   * key held change.
+   *
+   *  - `turnOn(key)`  plain → locked with `key`. Only while `off`.
+   *  - `rekey(key)`   locked → locked with `key` (a changed phrase: new slots,
+   *                   the payload sealed again). Only while `unlocked`.
+   *  - `turnOff()`    locked → plain. Only while `unlocked`.
+   */
+  turnOn(key: LockKey, snapshot: Snapshot, expectedGeneration: number | null): Promise<ChangeLockOutcome>;
+  rekey(key: LockKey, snapshot: Snapshot, expectedGeneration: number | null): Promise<ChangeLockOutcome>;
+  turnOff(snapshot: Snapshot, expectedGeneration: number | null): Promise<ChangeLockOutcome>;
 }
 
 /**
@@ -314,6 +350,72 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
   let key: LockKey | null = null;
   /** The stored record is locked (as of the last read or the last unlock). */
   let lockOn = false;
+
+  /** `snapshot` at generation `g`, as stored with `k` (plain when `null`). */
+  const recordFor = async (k: LockKey | null, snapshot: Snapshot, g: number): Promise<StoredRecord> =>
+    k ? seal(k, { ...snapshot, generation: g }, g) : { ...snapshot, generation: g };
+
+  /** Whether `raw` is `snapshot` at generation `g`, stored with `k` — opened with it when locked. */
+  async function holds(raw: unknown, k: LockKey | null, snapshot: Snapshot, g: number): Promise<boolean> {
+    if (generationOf(raw) !== g) return false;
+    let inside: unknown = raw;
+    if (k) {
+      if (!isLockedEnvelope(raw)) return false;
+      const out = await openWithKey(k, raw);
+      if (!out.ok) return false;
+      inside = out.payload;
+    } else if (raw == null || isLockedEnvelope(raw)) {
+      return false;
+    }
+    return toTaggedJson(inside) === toTaggedJson({ ...snapshot, generation: g });
+  }
+
+  const message = (e: unknown, fallback: string): string => (e as Error)?.message || fallback;
+
+  /** The verified migration behind `turnOn`, `rekey` and `turnOff`: from the key held to `to`. */
+  async function changeLock(to: LockKey | null, snapshot: Snapshot, expected: number | null): Promise<ChangeLockOutcome> {
+    const from = key;
+    const g = (expected ?? 0) + 1;
+    let record: StoredRecord;
+    try {
+      record = await recordFor(to, snapshot, g);
+      // Round trip in memory before anything is written.
+      if (!(await holds(structuredClone(record), to, snapshot, g))) throw new Error("The locked copy didn't match.");
+    } catch (e) {
+      return { ok: false, reason: "failed", error: message(e, "Couldn't prepare the change."), generation: expected };
+    }
+    let error = "The saved copy didn't match.";
+    try {
+      const out = await inner.save(record, expected);
+      if (!out.ok) return { ok: false, reason: "conflict", storedGeneration: out.storedGeneration };
+      if (await holds(await inner.load(), to, snapshot, g)) {
+        key = to;
+        lockOn = to != null;
+        return { ok: true, generation: g };
+      }
+    } catch (e) {
+      error = message(e, "Couldn't save to browser storage.");
+    }
+    // Put back what was there, from memory: plain, or locked with the old key.
+    let stored: number | null;
+    try {
+      stored = await inner.generation();
+    } catch {
+      return { ok: false, reason: "failed", error, generation: null };
+    }
+    if (stored === expected) return { ok: false, reason: "failed", error, generation: expected };
+    if (stored !== g) return { ok: false, reason: "failed", error, generation: null };
+    try {
+      const back = await recordFor(from, snapshot, g + 1);
+      const out = await inner.save(back, g);
+      if (out.ok && (await holds(await inner.load(), from, snapshot, g + 1))) {
+        return { ok: false, reason: "failed", error, generation: g + 1 };
+      }
+    } catch {
+      // Fall through: what's stored now can't be vouched for.
+    }
+    return { ok: false, reason: "failed", error, generation: null };
+  }
 
   return {
     inner,
@@ -379,6 +481,19 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     async sealHeld(snapshot) {
       if (!key) throw new LockedSaveError("Ikid is locked, so nothing was saved.");
       return seal(key, snapshot, generationOf(snapshot) ?? 0);
+    },
+    heldKey: () => key,
+    async turnOn(next, snapshot, expected) {
+      if (key || lockOn) throw new Error("App lock is already on.");
+      return changeLock(next, snapshot, expected);
+    },
+    async rekey(next, snapshot, expected) {
+      if (!key) throw new LockedSaveError("Ikid is locked, so nothing was saved.");
+      return changeLock(next, snapshot, expected);
+    },
+    async turnOff(snapshot, expected) {
+      if (!key) throw new LockedSaveError("Ikid is locked, so nothing was saved.");
+      return changeLock(null, snapshot, expected);
     },
     async openHeld(envelope) {
       if (!key) return null;

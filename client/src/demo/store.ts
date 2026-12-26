@@ -38,10 +38,13 @@
 import { DEFAULT_CATEGORIES, DEFAULT_RULES } from "@engine/defaults.js";
 import { loadDemoInto, type DemoDb } from "@engine/demoData.js";
 import { IS_HOSTED_DEMO, STORAGE } from "../lib/build.js";
-import type { LockedEnvelope, LockSecret } from "@engine/lockCore.js";
+import {
+  changePhrase, createLock, phraseProblem, recoveryCodeEndsWith, secretOpens,
+  type LockedEnvelope, type LockKey, type LockSecret,
+} from "@engine/lockCore.js";
 import {
   CURRENT_SCHEMA, defaultBackend, encryptedBackend, readSnapshot,
-  type EncryptedBackend, type LockState, type PersistBackend, type Snapshot, type SnapshotSchema,
+  type ChangeLockOutcome, type EncryptedBackend, type LockState, type PersistBackend, type Snapshot, type SnapshotSchema,
 } from "./persist.js";
 
 export interface Row {
@@ -235,6 +238,13 @@ let staleFromOtherTab = false;
  */
 let pendingLockedSave: { envelope: LockedEnvelope; expected: number | null } | null = null;
 
+/**
+ * A lock made by `prepareLock` and not yet turned on: the key, and the
+ * recovery code the person is shown and must confirm (spec §3 J1). Memory
+ * only; nothing is written until `confirmLock`.
+ */
+let preparedLock: { key: LockKey; recoveryCode: string } | null = null;
+
 const SAVE_DELAY_MS = 250;
 // Named per build: the demo and the app share an origin, and a channel is per
 // origin. Nothing to announce in the demo, which never saves.
@@ -366,6 +376,7 @@ export function setPersistBackend(b: PersistBackend | null): void {
   staleFromOtherTab = false;
   otherTab = null;
   pendingLockedSave = null;
+  preparedLock = null;
 }
 
 /** Tests only: pretend this build is at another snapshot version. */
@@ -910,6 +921,188 @@ export async function lockNow(): Promise<LockNowResult> {
     }
     announceDataChanged();
     return kept ? ({ ok: true, pendingSave: true } as const) : ({ ok: true } as const);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Turning App lock on and off, and changing the phrase
+// ---------------------------------------------------------------------------
+
+/** Why the lock can't be turned on (or changed) from this page right now. */
+export type LockUnavailable =
+  /** Nothing is kept here (no browser storage, or the hosted demo). */
+  | "noStorage"
+  /** Saved data this page can't use: nothing is written. */
+  | "readOnly"
+  /** Nothing stored yet: the lock is offered once there is data. */
+  | "firstRun"
+  /** This page is locked. */
+  | "locked";
+
+export type PrepareLockResult =
+  | { ok: true; recoveryCode: string }
+  | { ok: false; reason: "phrase"; message: string }
+  | { ok: false; reason: LockUnavailable | "alreadyOn" };
+
+export type ChangeLockResult =
+  | { ok: true }
+  /** Another tab saved first; this tab now shows its data. Nothing was changed: try again. */
+  | { ok: false; reason: "otherTab" }
+  /** Writing or checking failed; what was stored before is stored again. */
+  | { ok: false; reason: "failed"; error: string };
+
+export type ConfirmLockResult =
+  | ChangeLockResult
+  /** No lock prepared (or it was cancelled, or this page reloaded). */
+  | { ok: false; reason: "notPrepared" }
+  /** Not the end of the code shown: §4 "That's not the end of your code." */
+  | { ok: false; reason: "codeMismatch" }
+  | { ok: false; reason: LockUnavailable | "alreadyOn" };
+
+export type DisableLockResult =
+  | ChangeLockResult
+  | { ok: false; reason: "wrongSecret" | "notOn" | "readOnly" };
+
+export type ChangePhraseResult =
+  | DisableLockResult
+  | { ok: false; reason: "phrase"; message: string };
+
+function lockUnavailable(): LockUnavailable | null {
+  if (!backend) return "noStorage";
+  if (locked) return "locked";
+  if (readOnly) return "readOnly";
+  if (firstRun) return "firstRun";
+  return null;
+}
+
+/**
+ * Step one of turning the lock on: make the key and the recovery code, and
+ * hold them in memory. Nothing is written — the lock turns on only once the
+ * person has saved the code and typed its end back (`confirmLock`). Calling
+ * it again replaces the prepared lock (and its code).
+ */
+export async function prepareLock(phrase: string): Promise<PrepareLockResult> {
+  await ready();
+  const unavailable = lockUnavailable();
+  if (unavailable) return { ok: false, reason: unavailable };
+  if (lockState() === "unlocked") return { ok: false, reason: "alreadyOn" };
+  const problem = phraseProblem(phrase);
+  if (problem) return { ok: false, reason: "phrase", message: problem };
+  const { key, recoveryCode } = await createLock(phrase);
+  preparedLock = { key, recoveryCode };
+  return { ok: true, recoveryCode };
+}
+
+/** "Not now": forget the prepared lock and its code. */
+export function cancelPreparedLock(): void {
+  preparedLock = null;
+}
+
+/**
+ * Write what this tab holds in another lock form (see `ChangeLockOutcome`),
+ * after catching up with any other tab. Inside `serially`, with no save
+ * waiting: the change writes the whole store, unsaved changes included.
+ */
+async function changeLockForm(
+  run: (snapshot: Snapshot<DemoStore>, expected: number | null) => Promise<ChangeLockOutcome>,
+): Promise<ChangeLockResult> {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  if (writing) await writing;
+  const carrying = unsavedChanges;
+  const snapshot = currentSnapshot();
+  const out = await run(snapshot, loadedGeneration);
+  if (!out.ok && out.reason === "conflict") {
+    // Another tab saved first: nothing was written; show its data.
+    await reloadFromStorage();
+    return { ok: false, reason: "otherTab" };
+  }
+  // Where this tab's data is stored now: the new form, the old one written
+  // back, or (null) can't be said — the next change's check then reloads.
+  const at = out.generation;
+  if (at != null && at !== loadedGeneration) {
+    loadedGeneration = at;
+    unsavedChanges -= carrying;
+    lastSavedAt = snapshot.savedAt;
+    channel?.postMessage({ type: "saved", from: TAB_ID, generation: at });
+  }
+  if (at != null && unsavedChanges > 0) scheduleSave();
+  announceDataChanged();
+  if (!out.ok) return { ok: false, reason: "failed", error: out.error };
+  saveError = null;
+  return { ok: true };
+}
+
+/**
+ * Step two: the person typed the last four characters of the code (and, in
+ * the UI, ticked that it's saved elsewhere). Locks what this tab holds —
+ * sealed and checked in memory, written through the compare-and-set, read
+ * back and checked — or, if any step fails, leaves it as it was. If another
+ * tab saved first, nothing is written, this tab shows that data, and the
+ * same prepared lock (and code) can be confirmed again.
+ */
+export async function confirmLock(lastFour: string): Promise<ConfirmLockResult> {
+  await ready();
+  // Outside `serially`: a refused save queues its reload there.
+  await flush();
+  return serially(async (): Promise<ConfirmLockResult> => {
+    const prepared = preparedLock;
+    if (!prepared) return { ok: false, reason: "notPrepared" };
+    if (!recoveryCodeEndsWith(prepared.recoveryCode, lastFour)) return { ok: false, reason: "codeMismatch" };
+    await syncWithStorage();
+    const unavailable = lockUnavailable();
+    if (unavailable || lockState() === "unlocked") {
+      // Locked, or turned on, from another tab meanwhile: this prepared lock is moot.
+      if (locked || lockState() === "unlocked") preparedLock = null;
+      return { ok: false, reason: unavailable ?? "alreadyOn" };
+    }
+    const out = await changeLockForm((snap, expected) => backend!.turnOn(prepared.key, snap, expected));
+    if (out.ok) preparedLock = null;
+    return out;
+  });
+}
+
+/** Checks shared by turning the lock off and changing the phrase. Inside `serially`. */
+async function whileUnlocked(): Promise<{ ok: false; reason: "notOn" | "readOnly" } | null> {
+  await syncWithStorage();
+  if (readOnly) return { ok: false, reason: "readOnly" };
+  if (lockState() !== "unlocked") return { ok: false, reason: "notOn" };
+  return null;
+}
+
+/**
+ * Turn App lock off: asks for the phrase (or the recovery code). Writes the
+ * data unlocked again through the same verified migration, or leaves it
+ * locked if anything fails. Locked backups saved earlier stay locked.
+ */
+export async function disableLock(secret: LockSecret): Promise<DisableLockResult> {
+  await ready();
+  await flush();
+  return serially(async (): Promise<DisableLockResult> => {
+    const refused = await whileUnlocked();
+    if (refused) return refused;
+    if (!(await secretOpens(backend!.heldKey()!, secret))) return { ok: false, reason: "wrongSecret" };
+    return changeLockForm((snap, expected) => backend!.turnOff(snap, expected));
+  });
+}
+
+/**
+ * A new unlock phrase, given the current phrase (or the recovery code). Only
+ * the phrase slot changes, so the recovery code keeps working and locked
+ * backups saved earlier open with the old phrase or the code. The data is
+ * sealed again with the new slots, through the verified migration.
+ */
+export async function changeLockPhrase(currentSecret: LockSecret, newPhrase: string): Promise<ChangePhraseResult> {
+  const problem = phraseProblem(newPhrase);
+  if (problem) return { ok: false, reason: "phrase", message: problem };
+  await ready();
+  await flush();
+  return serially(async (): Promise<ChangePhraseResult> => {
+    const refused = await whileUnlocked();
+    if (refused) return refused;
+    const next = await changePhrase(backend!.heldKey()!, currentSecret, newPhrase);
+    if (!next) return { ok: false, reason: "wrongSecret" };
+    return changeLockForm((snap, expected) => backend!.rekey(next, snap, expected));
   });
 }
 

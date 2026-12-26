@@ -4,6 +4,14 @@
 
 **App lock, underneath (nothing on screen yet)**
 
+- App lock can now be turned on, off, and given a new unlock phrase (the
+  screens come next). It turns on only after the end of the recovery code is
+  typed back. Each change is checked before and after it's saved, and if
+  anything fails, the data is put back as it was. Another tab saving at the
+  same moment stops the change, and nothing is lost.
+- Turning it off asks for the phrase or the code. A new phrase keeps the
+  recovery code working, and locked copies made earlier still open with the
+  old phrase. While Ikid is open, the key it holds can't be copied out.
 - Locked data can't be written over by a tab that's behind: every save must
   move the record's number on, so a stale tab's unlocked save can never land
   on locked data. A wrong phrase after another tab turned the lock off, or

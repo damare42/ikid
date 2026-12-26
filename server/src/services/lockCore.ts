@@ -11,6 +11,9 @@
  *  - One random 256-bit **data key** (AES-GCM) scrambles the stored snapshot.
  *    It never changes while the lock is on, so locked backups made at any
  *    point keep opening.
+ *  - In memory the data key is non-extractable: it can seal and open, and
+ *    nothing else. A phrase change unwraps a temporary extractable copy from
+ *    a slot (which needs a secret) only to wrap it again.
  *  - The data key is stored twice, each copy wrapped (AES-KW) by a key derived
  *    with PBKDF2-SHA256 from a secret: one **slot** for the unlock phrase and
  *    one for the recovery code. Changing the phrase re-wraps the phrase slot
@@ -373,12 +376,16 @@ export function newRecoveryCode(): string {
  * What was typed, as the 24 characters the code is: case, spaces, dashes and
  * dots ignored; O read as 0, I and L as 1. `null` if it can't be a code.
  */
-export function normalizeRecoveryCode(input: string): string | null {
-  const s = input
+/** Typed code characters as the code's own: upper case, separators gone, look-alikes mapped. */
+const codeChars = (input: string): string =>
+  input
     .toUpperCase()
     .replace(/[\s\-_.\u2010-\u2015\u2212]/g, "")
     .replace(/O/g, "0")
     .replace(/[IL]/g, "1");
+
+export function normalizeRecoveryCode(input: string): string | null {
+  const s = codeChars(input);
   if (s.length !== CODE_CHARS) return null;
   for (const c of s) if (!CODE_ALPHABET.includes(c)) return null;
   return s;
@@ -409,25 +416,32 @@ async function deriveWrappingKey(secret: string, salt: Uint8Array<ArrayBuffer>, 
   ) as Promise<CryptoKeyT>;
 }
 
-async function makeSlot(dataKey: CryptoKeyT, secret: string): Promise<KeySlot> {
+/** Wrap an (extractable) data key for a secret. Also returns the wrapping key, for `createLock`. */
+async function makeSlot(dataKey: CryptoKeyT, secret: string): Promise<{ slot: KeySlot; kek: CryptoKeyT }> {
   const salt = randomBytes(SALT_BYTES);
   const iterations = newSlotIterations();
   const kek = await deriveWrappingKey(secret, salt, iterations);
   const wrapped = new Uint8Array(await subtle().wrapKey("raw", dataKey, kek, "AES-KW"));
-  return { kdf: "PBKDF2-SHA256", iterations, salt: toBase64(salt), wrap: "AES-KW", wrappedKey: toBase64(wrapped) };
+  return { slot: { kdf: "PBKDF2-SHA256", iterations, salt: toBase64(salt), wrap: "AES-KW", wrappedKey: toBase64(wrapped) }, kek };
 }
 
-/** The data key from a slot, or `null` when the secret doesn't open it. */
-async function openSlot(slot: KeySlot, secret: string): Promise<CryptoKeyT | null> {
+function unwrapDataKey(wrapped: Uint8Array<ArrayBuffer>, kek: CryptoKeyT, extractable: boolean): Promise<CryptoKeyT> {
+  return subtle().unwrapKey(
+    "raw", wrapped, kek, "AES-KW", { name: "AES-GCM", length: DATA_KEY_BITS }, extractable, ["encrypt", "decrypt"],
+  ) as Promise<CryptoKeyT>;
+}
+
+/**
+ * The data key from a slot, or `null` when the secret doesn't open it.
+ * Non-extractable unless `extractable` — only a phrase change asks, to wrap
+ * it again, and drops that copy straight after.
+ */
+async function openSlot(slot: KeySlot, secret: string, extractable = false): Promise<CryptoKeyT | null> {
   const salt = fromBase64(slot.salt)!;
   const wrapped = fromBase64(slot.wrappedKey)!;
   const kek = await deriveWrappingKey(secret, salt, slot.iterations);
   try {
-    return (await subtle().unwrapKey(
-      "raw", wrapped, kek, "AES-KW", { name: "AES-GCM", length: DATA_KEY_BITS },
-      // Extractable so a phrase change can wrap it again; it never leaves memory otherwise.
-      true, ["encrypt", "decrypt"],
-    )) as CryptoKeyT;
+    return await unwrapDataKey(wrapped, kek, extractable);
   } catch {
     // AES-KW's integrity check failed: this secret didn't wrap this key.
     return null;
@@ -447,16 +461,19 @@ function secretFor(secret: LockSecret): { slot: "phrase" | "recovery"; value: st
 export async function createLock(phrase: string): Promise<{ key: LockKey; recoveryCode: string }> {
   const problem = phraseProblem(phrase);
   if (problem) throw new Error(problem);
-  const dataKey = (await subtle().generateKey(
+  // Extractable only long enough to be wrapped into its two slots; the key
+  // kept is unwrapped from the phrase slot, non-extractable. No exportKey.
+  const fresh = (await subtle().generateKey(
     { name: "AES-GCM", length: DATA_KEY_BITS }, true, ["encrypt", "decrypt"],
   )) as CryptoKeyT;
   const recoveryCode = newRecoveryCode();
   const [phraseSlot, recoverySlot] = await Promise.all([
-    makeSlot(dataKey, normalizePhrase(phrase)),
-    makeSlot(dataKey, normalizeRecoveryCode(recoveryCode)!),
+    makeSlot(fresh, normalizePhrase(phrase)),
+    makeSlot(fresh, normalizeRecoveryCode(recoveryCode)!),
   ]);
+  const dataKey = await unwrapDataKey(fromBase64(phraseSlot.slot.wrappedKey)!, phraseSlot.kek, false);
   return {
-    key: { dataKey, keyId: toBase64(randomBytes(KEY_ID_BYTES)), slots: { phrase: phraseSlot, recovery: recoverySlot } },
+    key: { dataKey, keyId: toBase64(randomBytes(KEY_ID_BYTES)), slots: { phrase: phraseSlot.slot, recovery: recoverySlot.slot } },
     recoveryCode,
   };
 }
@@ -465,12 +482,34 @@ export async function createLock(phrase: string): Promise<{ key: LockKey; recove
  * A new unlock phrase for the same data key: only the phrase slot changes.
  * The recovery code keeps working, and so do locked backups made earlier
  * (with the phrase they were made under, or the code).
+ *
+ * Needs the current phrase or the recovery code: the held key can't be
+ * wrapped (it is non-extractable), so a temporary extractable copy is
+ * unwrapped from that secret's slot, wrapped for the new phrase, and
+ * dropped. `null` when the secret doesn't open its slot. Throws if the new
+ * phrase is too short. Re-seal the payload with the key returned: the slots
+ * are part of what each save authenticates.
  */
-export async function changePhrase(key: LockKey, newPhrase: string): Promise<LockKey> {
+export async function changePhrase(key: LockKey, currentSecret: LockSecret, newPhrase: string): Promise<LockKey | null> {
   const problem = phraseProblem(newPhrase);
   if (problem) throw new Error(problem);
-  const phrase = await makeSlot(key.dataKey, normalizePhrase(newPhrase));
+  const s = secretFor(currentSecret);
+  if (!s) return null;
+  const copy = await openSlot(key.slots[s.slot], s.value, true);
+  if (!copy) return null;
+  const { slot: phrase } = await makeSlot(copy, normalizePhrase(newPhrase));
   return { ...key, slots: { ...key.slots, phrase } };
+}
+
+/**
+ * Whether `typed` is the last four characters of `code`, read as leniently
+ * as a whole code is (case, spaces, dashes and look-alikes ignored) — the
+ * "type the last 4 characters" check before the lock turns on.
+ */
+export function recoveryCodeEndsWith(code: string, typed: string): boolean {
+  const full = normalizeRecoveryCode(code);
+  const end = codeChars(typed);
+  return full != null && end.length === CODE_GROUP && full.endsWith(end);
 }
 
 /** Whether a secret opens this key's slot — for "type your current phrase" checks. */

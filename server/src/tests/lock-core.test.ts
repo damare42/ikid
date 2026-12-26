@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   changePhrase, createLock, ENVELOPE_VERSION, formatRecoveryCode, fromTaggedJson, inspectEnvelope,
   isLockedEnvelope, LOCKED_RECORD_VERSION, MIN_READ_ITERATIONS, newRecoveryCode, normalizeRecoveryCode,
-  MAX_READ_ITERATIONS, openWithKey, PBKDF2_ITERATIONS, phraseProblem, seal, secretOpens, setIterationsForTests, toTaggedJson,
+  MAX_READ_ITERATIONS, openWithKey, PBKDF2_ITERATIONS, phraseProblem, recoveryCodeEndsWith, seal, secretOpens,
+  setIterationsForTests, toTaggedJson,
   unlock, type LockedEnvelope,
 } from "../services/lockCore.js";
 import { slow } from "./timeouts.js";
@@ -125,7 +126,7 @@ describe("lockCore: locking and unlocking", () => {
   it("after a phrase change: the new phrase and the code open it, and an older envelope still opens with the old phrase", async () => {
     const { key, recoveryCode } = await createLock(PHRASE);
     const before = await seal(key, sample(), 1);
-    const changed = await changePhrase(key, "a brand new phrase");
+    const changed = (await changePhrase(key, { phrase: PHRASE }, "a brand new phrase"))!;
     expect(changed.dataKey).toBe(key.dataKey);
     expect(changed.slots.recovery).toEqual(key.slots.recovery);
     const after = await seal(changed, sample(), 2);
@@ -140,13 +141,43 @@ describe("lockCore: locking and unlocking", () => {
 
   it("a key held in one tab picks up a phrase changed in another, instead of undoing it", async () => {
     const { key } = await createLock(PHRASE);
-    const changed = await changePhrase(key, "a brand new phrase");
+    const changed = (await changePhrase(key, { phrase: PHRASE }, "a brand new phrase"))!;
     const stored = await seal(changed, sample(), 2);
     const out = await openWithKey(key, stored);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     const resaved = await seal(out.key, sample(), 3);
     expect((await unlock(resaved, { phrase: "a brand new phrase" })).ok).toBe(true);
+  });
+
+  it("the data key held in memory can't be exported", async () => {
+    const { key } = await createLock(PHRASE);
+    expect(key.dataKey.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey("raw", key.dataKey)).rejects.toThrow();
+    const env = await seal(key, sample(), 1);
+    const out = await unlock(env, { phrase: PHRASE });
+    expect(out.ok && out.key.dataKey.extractable).toBe(false);
+    const changed = (await changePhrase(key, { phrase: PHRASE }, "a brand new phrase"))!;
+    expect(changed.dataKey.extractable).toBe(false);
+  });
+
+  it("a phrase change needs the current phrase or the code, and the code can make it", async () => {
+    const { key, recoveryCode } = await createLock(PHRASE);
+    expect(await changePhrase(key, { phrase: "not the phrase" }, "a brand new phrase")).toBeNull();
+    expect(await changePhrase(key, { recoveryCode: "nope" }, "a brand new phrase")).toBeNull();
+    const viaCode = (await changePhrase(key, { recoveryCode }, "a brand new phrase"))!;
+    const env = await seal(viaCode, sample(), 2);
+    expect((await unlock(env, { phrase: "a brand new phrase" })).ok).toBe(true);
+    expect((await unlock(env, { recoveryCode })).ok).toBe(true);
+  });
+
+  it("checks the last four characters of a code as leniently as the whole code", () => {
+    const code = "7K3M-9QXA-0B1C-DEFG-HJKM-NP0R";
+    expect(recoveryCodeEndsWith(code, "NP0R")).toBe(true);
+    expect(recoveryCodeEndsWith(code, "np-or")).toBe(true);
+    expect(recoveryCodeEndsWith(code, "NP0")).toBe(false);
+    expect(recoveryCodeEndsWith(code, "HJKM")).toBe(false);
+    expect(recoveryCodeEndsWith(code, "MNP0R")).toBe(false);
   });
 
   it("checks a secret against the held key", async () => {
@@ -161,7 +192,7 @@ describe("lockCore: locking and unlocking", () => {
     expect(phraseProblem("12345678")).toBeNull();
     await expect(createLock("short")).rejects.toThrow("At least 8");
     const { key } = await createLock(PHRASE);
-    await expect(changePhrase(key, "short")).rejects.toThrow("At least 8");
+    await expect(changePhrase(key, { phrase: PHRASE }, "short")).rejects.toThrow("At least 8");
   });
 
   it("treats the same phrase in another Unicode form as the same phrase", async () => {
