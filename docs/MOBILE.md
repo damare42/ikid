@@ -113,6 +113,4 @@ wrapping rather than rewriting.
 | `scripts/build-icons.sh` | Regenerates the icons from the brand mark. Outputs are committed. |
 | `server/src/tests/installable.test.ts` | Pins the relative paths, the icon sizes, the brand colour, and the `/api` bypass. |
 
-The icons come from the mark in `client/index.html`, not from
-`client/public/brand/*.svg` — those are an older green palette that nothing
-references.
+The icons come from the mark in `client/index.html`.
