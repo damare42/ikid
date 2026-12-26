@@ -1,5 +1,32 @@
 # Changelog
 
+## Unreleased
+
+- **The dashboard says "month to date" while a month is in progress.** From
+  the 15th to the end of a month it opens on a month holding one paycheck
+  against most of its spending, and showed e.g. a red −21% savings rate with
+  nothing to say the month wasn't over. The summary now carries `complete`;
+  while it's false the dashboard labels the month, the Savings Rate card reads
+  "month to date" and isn't coloured good/bad yet, and the Cash Flow title
+  reads "<Month Year> to date" (#18)
+- **Production dependency advisories cleared** (#19): proxy-addr (critical),
+  body-parser, papaparse, react-router, qs, and zod 3 → 4. Under zod 4 an
+  optional field with a default fills the default in when its key is missing,
+  so every PATCH built with `.partial()` would have reset the fields it left
+  out — renaming a goal would have zeroed its saved amount. PATCH routes now
+  use `patchSchema()`, which drops defaults first
+- **multer 1.x → 2.x** (#20). A rejected upload is now a 413 ("That file is
+  too large to upload.") or a 400 naming the wrong field, instead of
+  "Internal server error"
+- The demo test that judged the savings rate on whatever month the dashboard
+  opened on failed in the second half of every month; it now checks finished
+  months, with the clock faked across a year (#17)
+- README roadmap brought up to date (#21); the last old app names (Menged,
+  Eked) replaced with Ikid outside the rename migration
+- This changelog: bills, reconciliation and demo mode added to 0.7.0, where
+  they shipped; and the "Unreleased" list that had been left below 0.6.0
+  sorted into the releases it actually went out in (0.6.0 and 0.7.0)
+
 ## 0.7.0 — early-access routes, a real address, installable on a phone
 
 Desktop installers build from the `v0.7.0` tag as usual. There is no mobile app
@@ -655,67 +682,7 @@ The guards matter more than the data: loading refuses any profile that already
 holds real transactions, and reset refuses to touch anything demo mode didn't
 create.
 
-## 0.6.0 — redesign & accessibility
-
-Visual overhaul to the "Modernist" design system, plus a measured accessibility
-pass. No feature was removed — every screen keeps its full functionality.
-
-**Redesign**
-
-- New design language: brick-red accent, warm neutral palette, Archivo
-  typography, square structure with 9px only on interactive chrome
-- Sidebar rail rebuilt at 222px with three collapsible groups — **Money**
-  (Dashboard, Transactions, Accounts, Budgets, Goals), **Plan** (Net Worth,
-  Planner, Calculators, Retirement), **Insight** (Analytics, Reports); open
-  state persists
-- Settings, Admin, Sign out, and profile switching moved into a header avatar
-  menu; 64px header with a section kicker and centred search
-- Transactions gained a header kicker, a pulsing table loading skeleton
-  (`aria-busy`), and a filter-aware empty state
-- Charts recoloured to semantic tokens; logo recoloured to the accent
-
-**Accessibility (measured, not assumed)**
-
-- Fixed four palettes whose text failed WCAG AA: stock `emerald-600` (3.77:1),
-  `rose-500` (3.67:1), `amber-500` (2.15:1) and the app's own `slate-500`
-  (2.89:1) — all now clear 4.5:1. For reference the previous brand green was
-  2.68:1 on white
-- "Money out" is no longer the brand colour: negatives use a distinct crimson,
-  so a primary button and a loss never read the same
-- Active nav is no longer signalled by colour alone (accent text **plus** a 2px
-  left rule and heavier weight), per WCAG 1.4.1
-- Small-caps kicker labels raised from 10px to 12px
-- **25 contrast regression tests** pin every text token in light and dark, so a
-  future palette tweak can't silently reintroduce unreadable text
-
-**Robustness**
-
-- Setup failures now return actionable 503s instead of a bare
-  "Internal server error": ungenerated database client, an engine binary that
-  won't load on this machine, and an unreachable data folder each explain the
-  fix. Unexpected errors still return a generic 500 and never leak internals
-- Covered by error-handler tests, including a check that error payloads can't
-  leak stack traces or credentials
-
-**Security**
-
-- Password hashing strengthened from Node's scrypt defaults (N=16384) to
-  **N=65536, r=8, p=2** — 4× the memory hardness, and slightly *faster* thanks
-  to `p=2`. Cost parameters are now stored with each hash, so existing
-  passwords keep working and are transparently upgraded at the next login.
-  Nobody is locked out and nobody needs to reset anything
-- `SECURITY.md` with a private reporting path, an explicit threat model, and a
-  table mapping each stated guarantee to the test that enforces it
-- Dependabot, CodeQL scanning, least-privilege CI tokens, plus CI gates that
-  fail on high-severity production advisories or any committed user data
-- Patched 6 dependency advisories (13 → 7; every remaining one is dev tooling)
-- Audited the rest of the policy's claims against the code: account isolation,
-  analytics containing no financial data, no path traversal from upload
-  filenames, and no XSS sinks — all verified, now documented
-
-Test suite: **155 passing** (was 116).
-
-## Unreleased
+**Also in this release**
 
 - **Rate limiting on the API** (`server/src/lib/rateLimit.ts`). Running on
   localhost this never fires — the ceiling is 300 requests/minute and a
@@ -829,22 +796,78 @@ Test suite: **155 passing** (was 116).
   real 1,211-transaction database against CashFlux's "money is never a float"
   principle. See `docs/COMPETITIVE-NOTES.md`
 
+## 0.6.0 — redesign & accessibility
+
+Visual overhaul to the "Modernist" design system, plus a measured accessibility
+pass. No feature was removed — every screen keeps its full functionality.
+
+**Redesign**
+
+- New design language: brick-red accent, warm neutral palette, Archivo
+  typography, square structure with 9px only on interactive chrome
+- Sidebar rail rebuilt at 222px with three collapsible groups — **Money**
+  (Dashboard, Transactions, Accounts, Budgets, Goals), **Plan** (Net Worth,
+  Planner, Calculators, Retirement), **Insight** (Analytics, Reports); open
+  state persists
+- Settings, Admin, Sign out, and profile switching moved into a header avatar
+  menu; 64px header with a section kicker and centred search
+- Transactions gained a header kicker, a pulsing table loading skeleton
+  (`aria-busy`), and a filter-aware empty state
+- Charts recoloured to semantic tokens; logo recoloured to the accent
+
+**Accessibility (measured, not assumed)**
+
+- Fixed four palettes whose text failed WCAG AA: stock `emerald-600` (3.77:1),
+  `rose-500` (3.67:1), `amber-500` (2.15:1) and the app's own `slate-500`
+  (2.89:1) — all now clear 4.5:1. For reference the previous brand green was
+  2.68:1 on white
+- "Money out" is no longer the brand colour: negatives use a distinct crimson,
+  so a primary button and a loss never read the same
+- Active nav is no longer signalled by colour alone (accent text **plus** a 2px
+  left rule and heavier weight), per WCAG 1.4.1
+- Small-caps kicker labels raised from 10px to 12px
+- **25 contrast regression tests** pin every text token in light and dark, so a
+  future palette tweak can't silently reintroduce unreadable text
+
+**Robustness**
+
+- Setup failures now return actionable 503s instead of a bare
+  "Internal server error": ungenerated database client, an engine binary that
+  won't load on this machine, and an unreachable data folder each explain the
+  fix. Unexpected errors still return a generic 500 and never leak internals
+- Covered by error-handler tests, including a check that error payloads can't
+  leak stack traces or credentials
+
+**Security**
+
+- Password hashing strengthened from Node's scrypt defaults (N=16384) to
+  **N=65536, r=8, p=2** — 4× the memory hardness, and slightly *faster* thanks
+  to `p=2`. Cost parameters are now stored with each hash, so existing
+  passwords keep working and are transparently upgraded at the next login.
+  Nobody is locked out and nobody needs to reset anything
+- `SECURITY.md` with a private reporting path, an explicit threat model, and a
+  table mapping each stated guarantee to the test that enforces it
+- Dependabot, CodeQL scanning, least-privilege CI tokens, plus CI gates that
+  fail on high-severity production advisories or any committed user data
+- Patched 6 dependency advisories (13 → 7; every remaining one is dev tooling)
+- Audited the rest of the policy's claims against the code: account isolation,
+  analytics containing no financial data, no path traversal from upload
+  filenames, and no XSS sinks — all verified, now documented
+
+**Also in this release**
+
 - Import History → assign accounts from the filename: each row now has an Account column that auto-suggests the account matching the filename (e.g. "chase-oct.csv" → Chase, "capital-one…" → Capital One), with an Assign button that links all that import's transactions in one click. A header "✨ Auto-assign by filename" button does every unmatched import at once (`POST /api/imports/:id/assign-account`). Account balances update immediately
-
 - Settings → Import History: the file label is now editable — click the filename (✎) to rename an import (e.g. "chase-oct.csv" → "Chase — October"); Enter saves, Escape cancels. Cosmetic only; transactions are untouched (`PATCH /api/imports/:id`)
-
 - Assign accounts to existing transactions: the Transactions page now has an Account filter (including "Unassigned"), an Account column, checkboxes to select rows, and a bulk bar to assign the selection — or all matching the current filter — to any account in one click (or unassign). Individual transactions also gained an Account picker in the edit dialog (`PATCH /api/transactions/:id` now accepts `accountId`; new `POST /api/transactions/assign-account` for bulk)
-
 - Import duplicate detection tightened: a row is a duplicate only when its **date, amount, description, and merchant all match exactly** (per account). Reference numbers are no longer part of the key — banks fill them inconsistently, which caused both missed and false duplicates. Existing transactions are re-hashed to the new format once, automatically, on the next start (collisions preserved, nothing lost)
 - Import review: duplicate-flagged rows can now be kept — tick a row's status to import it anyway, or use "Import all anyway" — so a wrong duplicate label is no longer a dead end (identical look-alikes are stored side by side)
-
 - Hosting (Phase 1 self-host beta): run ikid online behind HTTPS with sign-in required and no principle compromises. Server now honors `IKID_TRUST_PROXY` (X-Forwarded-* behind a reverse proxy) and `IKID_ORIGIN` (CORS lock-down), logs its data dir / profiles / auth mode on startup, and prints a clear message instead of crashing when the port is already in use. New `deploy/` artifacts (Caddy auto-HTTPS reverse proxy, production compose, backup script) and `docs/DEPLOY-ONLINE.md` walk through a VPS+Caddy or Fly.io deploy, invite-only setup, and backups. See `docs/ONLINE-PLAN.md` for the full A→B→(C) roadmap
-
 - Retirement: **penalty-free bridge plan** — back-solves how much penalty-free money you need at retirement (5 years of spending + conversion taxes with a ladder, or the full gap without one), compares it to what you're on track to have, and computes the extra monthly investment (compound growth at your real return) or lump-sum-today needed to close any shortfall, with guidance on which accounts to fill
 - Retirement: **Medicare IRMAA awareness** — flags years from age 63 whose income would push MAGI over the first surcharge tier (2026: $109k single / $218k joint), raising Part B/D premiums two years later, and reassures when conversions stay under it; plus an explicit tax-optimal withdrawal-order tip. Strategy explanations moved to hover tooltips so they no longer stretch the page
-
 - Accounts page (🏦): per card/account, shows the latest transaction on file, a freshness badge (today / N days ago / never), transaction count, net on file, and the last import — so you know exactly where each account left off and what to upload next. Accounts needing attention (stale or never imported) sort to the top
 - Import dialog now shows the selected account's latest-transaction date and last import inline, with an explicit "upload transactions after \<date\>" resume hint; pages can open the importer preselected to a specific account (`GET /api/accounts/status`, unit-tested assembler)
+
+Test suite: **155 passing** (was 116).
 
 ## 0.5.0 — accounts, admin & usage analytics
 
