@@ -28,13 +28,20 @@
  * Nor is another tab's save. Each save checks that what's stored is what this
  * tab last loaded or wrote; if not, this tab reloads the newer data and says
  * so (see `runChange` and `OtherTabNotice`).
+ *
+ * With App lock on, what's stored is locked (see persist.ts,
+ * `encryptedBackend`). Until it is unlocked the page is `locked`: stored data,
+ * so never a first run and never sample data; nothing is shown, every read
+ * and change is refused, and nothing is written (see `lockState`, `unlock`,
+ * `lockNow`).
  */
 import { DEFAULT_CATEGORIES, DEFAULT_RULES } from "@engine/defaults.js";
 import { loadDemoInto, type DemoDb } from "@engine/demoData.js";
 import { IS_HOSTED_DEMO, STORAGE } from "../lib/build.js";
+import type { LockSecret } from "@engine/lockCore.js";
 import {
-  CURRENT_SCHEMA, defaultBackend, readSnapshot,
-  type PersistBackend, type Snapshot, type SnapshotSchema,
+  CURRENT_SCHEMA, defaultBackend, encryptedBackend, readSnapshot,
+  type EncryptedBackend, type LockState, type PersistBackend, type Snapshot, type SnapshotSchema,
 } from "./persist.js";
 
 export interface Row {
@@ -197,7 +204,9 @@ function seedCategoriesAndRules(): void {
  */
 const EPHEMERAL = IS_HOSTED_DEMO;
 
-let backend: PersistBackend | null = EPHEMERAL ? null : defaultBackend();
+const wrap = (b: PersistBackend | null): EncryptedBackend | null => (b ? encryptedBackend(b) : null);
+
+let backend: EncryptedBackend | null = wrap(EPHEMERAL ? null : defaultBackend());
 let lastSavedAt: string | null = null;
 /** Why the last save failed, if it did — surfaced in the UI rather than lost. */
 let saveError: string | null = null;
@@ -266,7 +275,7 @@ let askOnFirstVisit = ASK_ON_FIRST_VISIT;
 /** Tests only: try the other first-visit behaviour. Takes effect on the next start. */
 export function setAskOnFirstVisit(ask: boolean = ASK_ON_FIRST_VISIT): void {
   askOnFirstVisit = ask;
-  setPersistBackend(backend);
+  setPersistBackend(backend?.inner ?? null);
 }
 
 /**
@@ -282,6 +291,28 @@ export function endFirstRun(): void {
 }
 
 export const readOnlyState = (): ReadOnlyState | null => readOnly;
+
+/**
+ * Stored data is locked and this page has no key. Nothing is held in memory,
+ * nothing is shown and nothing is written. Never set with `firstRun` or
+ * `readOnly`.
+ */
+let locked = false;
+
+/** Whether App lock is off, on and locked, or on and unlocked in this tab. */
+export function lockState(): LockState {
+  if (locked) return "locked";
+  return backend?.lockState() === "unlocked" ? "unlocked" : "off";
+}
+
+export const LOCKED_MESSAGE = "Ikid is locked. Unlock it to see or change your data.";
+
+/** Thrown by any read or change while the page is locked. */
+export class LockedError extends Error {
+  constructor(message: string = LOCKED_MESSAGE) {
+    super(message);
+  }
+}
 
 /**
  * Set when this tab dropped what it held for newer data another tab saved.
@@ -305,12 +336,16 @@ const CONFLICT_REFUSED_MESSAGE =
   "Nothing was changed: Ikid is open in another tab, which saved changes just now. " +
   "This tab now shows the latest data — try again.";
 
-/** Swap the storage backend. Tests use this; `null` turns persistence off. */
+/**
+ * Swap the storage backend. Tests use this; `null` turns persistence off.
+ * Like a fresh page, it holds no App lock key.
+ */
 export function setPersistBackend(b: PersistBackend | null): void {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
   writing = null;
-  backend = b;
+  backend = wrap(b);
+  locked = false;
   seeded = null;
   lastSavedAt = null;
   saveError = null;
@@ -325,7 +360,7 @@ export function setPersistBackend(b: PersistBackend | null): void {
 /** Tests only: pretend this build is at another snapshot version. */
 export function setSnapshotSchema(s: SnapshotSchema = CURRENT_SCHEMA): void {
   schema = s;
-  setPersistBackend(backend);
+  setPersistBackend(backend?.inner ?? null);
 }
 
 /** Tests only: what an announcement from another tab's save would do. */
@@ -346,6 +381,8 @@ export interface PersistStatus {
   firstRun: boolean;
   /** Transactions added since the last backup file, or all of them if there's none. */
   newSinceBackup: number;
+  /** App lock: off, locked (nothing loaded), or unlocked in this tab. */
+  lock: LockState;
 }
 
 /**
@@ -385,6 +422,7 @@ export const persistStatus = (): PersistStatus => {
     otherTab,
     firstRun,
     newSinceBackup: countNewSinceBackup(store.transaction, lastExportAt),
+    lock: lockState(),
   };
 };
 
@@ -394,7 +432,8 @@ async function writeOnce(): Promise<WriteResult> {
   // Read-only means the record on disk is something this page can't use;
   // writing anything would replace it. This is the guarantee, not the router.
   // Before the first choice nothing is saved, by design (see `firstRun`).
-  if (!backend || readOnly || firstRun) return "skipped";
+  // Locked, nothing is held to save; the backend would refuse anyway.
+  if (!backend || readOnly || firstRun || locked) return "skipped";
   const carrying = unsavedChanges;
   const snapshot: Snapshot<DemoStore> = {
     version: schema.version,
@@ -456,7 +495,7 @@ function startSave(): Promise<void> {
  * changes (a bulk edit, a merge) collapses into one write.
  */
 export function scheduleSave(): void {
-  if (!backend || readOnly || firstRun) return;
+  if (!backend || readOnly || firstRun || locked) return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -502,7 +541,8 @@ function serially<T>(run: () => Promise<T>): Promise<T> {
  */
 async function syncWithStorage(): Promise<void> {
   staleFromOtherTab = false;
-  if (!backend || readOnly) return;
+  // Locked: nothing is held to go stale; unlocking reads what's stored then.
+  if (!backend || readOnly || locked) return;
   // A write under way settles first: it either moves this tab's generation
   // on, or finds the conflict this would.
   if (writing) await writing;
@@ -531,11 +571,14 @@ async function reloadFromStorage(): Promise<void> {
     return;
   }
   applyLoaded(loaded);
-  otherTab = {
-    at: new Date().toISOString(),
-    lostChange,
-    message: lostChange ? OTHER_TAB_LOST_MESSAGE : OTHER_TAB_MESSAGE,
-  };
+  // Locked afresh in another tab: there's nothing here to say changed.
+  if (!locked) {
+    otherTab = {
+      at: new Date().toISOString(),
+      lostChange,
+      message: lostChange ? OTHER_TAB_LOST_MESSAGE : OTHER_TAB_MESSAGE,
+    };
+  }
   // Lets the banner (and anything else listening) fetch the new state.
   if (typeof window !== "undefined") window.dispatchEvent(new Event("ikid:data-changed"));
 }
@@ -593,6 +636,10 @@ if (typeof window !== "undefined") {
 
 const NEWER_MESSAGE =
   "This data was saved by a newer version of Ikid. Reload the page to get the update — nothing has been changed.";
+/** The §4 wording: the key opened, so the phrase was right; the data inside isn't. */
+const DAMAGED_MESSAGE =
+  "Your phrase is right, but the saved data is damaged. Ikid hasn't changed it. " +
+  "Restore a backup file, or try again after reloading.";
 const UNREADABLE_MESSAGE =
   "Ikid couldn't read the data saved in this browser, so it hasn't touched it. Reload the page to try again. " +
   "If this keeps happening, open Ikid in the browser where you last used it, or restore a backup there.";
@@ -600,7 +647,8 @@ const UNREADABLE_MESSAGE =
 type Loaded =
   | { kind: "absent" }
   | { kind: "ok"; snapshot: Snapshot<DemoStore>; migrated: boolean }
-  | { kind: "readOnly"; state: ReadOnlyState };
+  | { kind: "readOnly"; state: ReadOnlyState }
+  | { kind: "locked" };
 
 /**
  * What to start from. `absent` and `ok` are safe to use and save over; the
@@ -622,7 +670,12 @@ async function loadSnapshot(): Promise<Loaded> {
     case "newer":
       return { kind: "readOnly", state: { reason: "newer", message: NEWER_MESSAGE, detail: null } };
     case "unreadable":
-      return { kind: "readOnly", state: { reason: "unreadable", message: UNREADABLE_MESSAGE, detail: result.error } };
+      return {
+        kind: "readOnly",
+        state: { reason: "unreadable", message: result.lockDamaged ? DAMAGED_MESSAGE : UNREADABLE_MESSAGE, detail: result.error },
+      };
+    case "locked":
+      return result;
   }
 }
 
@@ -632,6 +685,11 @@ function applyLoaded(loaded: Exclude<Loaded, { kind: "absent" }>): void {
   // Something is stored — this one's, or another tab's choice — so this is
   // no longer a first visit.
   firstRun = false;
+  locked = false;
+  if (loaded.kind === "locked") {
+    holdNothingLocked();
+    return;
+  }
   if (loaded.kind === "ok") {
     store = loaded.snapshot.store;
     nextId = loaded.snapshot.nextId;
@@ -648,9 +706,123 @@ function applyLoaded(loaded: Exclude<Loaded, { kind: "absent" }>): void {
   readOnly = loaded.state;
 }
 
+/**
+ * Locked: drop the key and everything held in memory. Called only once any
+ * change has been saved (see `lockNow`) or when what's stored is locked.
+ */
+function holdNothingLocked(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = null;
+  backend?.lock();
+  locked = true;
+  readOnly = null;
+  firstRun = false;
+  store = EMPTY();
+  nextId = 0;
+  unsavedChanges = 0;
+  lastSavedAt = null;
+  saveError = null;
+  otherTab = null;
+}
+
+// ---------------------------------------------------------------------------
+// App lock
+// ---------------------------------------------------------------------------
+
+export type UnlockResult =
+  | { ok: true }
+  /** The phrase or code didn't open it: say so, keep the field. */
+  | { ok: false; reason: "wrongSecret" }
+  /** The secret was right but the data is damaged, or it's from a newer build: now read-only. */
+  | { ok: false; reason: "damaged" | "newer" }
+  /** Nothing to unlock: the page isn't locked. */
+  | { ok: false; reason: "notLocked" };
+
+/**
+ * Unlock with the phrase or the recovery code. On success the stored
+ * snapshot loads exactly as an unlocked one would — migrated forward if it
+ * is older — and from then on every save is locked with the same key.
+ */
+export async function unlock(secret: LockSecret): Promise<UnlockResult> {
+  await ready();
+  return serially(async () => {
+    if (!locked || !backend) return { ok: false, reason: "notLocked" } as const;
+    const out = await backend.unlock(secret);
+    if (!out.ok && out.reason === "wrongSecret") return { ok: false, reason: "wrongSecret" } as const;
+    if (!out.ok) {
+      applyLoaded({
+        kind: "readOnly",
+        state: out.reason === "newer"
+          ? { reason: "newer", message: NEWER_MESSAGE, detail: null }
+          : { reason: "unreadable", message: DAMAGED_MESSAGE, detail: out.error },
+      });
+      return { ok: false, reason: out.reason } as const;
+    }
+    const loaded = await loadSnapshot();
+    if (loaded.kind === "absent") {
+      // Cleared in another tab while this one was locked: a first visit now.
+      locked = false;
+      await startFirstVisit();
+      return { ok: true } as const;
+    }
+    applyLoaded(loaded);
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("ikid:data-changed"));
+    return lockState() === "unlocked" ? ({ ok: true } as const) : ({ ok: false, reason: "damaged" } as const);
+  });
+}
+
+export type LockNowResult =
+  | { ok: true }
+  /** The last change couldn't be saved (see `persistStatus().error`); still unlocked unless forced. */
+  | { ok: false; reason: "unsaved"; error: string | null }
+  /** App lock is off, or this page is already locked. */
+  | { ok: false; reason: "off" | "alreadyLocked" };
+
+/**
+ * Lock this tab: save any change waiting to be saved — locked, with the key
+ * still held — then drop the key and everything in memory. If that save
+ * failed, the change would go with the key, so it stays unlocked and says so
+ * unless `force` (an auto-lock may decide privacy wins).
+ */
+export async function lockNow(opts: { force?: boolean } = {}): Promise<LockNowResult> {
+  await ready();
+  // Outside `serially`: a refused save queues its reload there.
+  await flush();
+  return serially(async () => {
+    if (locked) return { ok: false, reason: "alreadyLocked" } as const;
+    // A change that finished while the flush was running.
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      if ((await writeNow()) === "conflict") await syncWithStorage();
+    }
+    if (writing) await writing;
+    if (lockState() !== "unlocked") return { ok: false, reason: locked ? "alreadyLocked" : "off" } as const;
+    if (unsavedChanges > 0 && !opts.force) return { ok: false, reason: "unsaved", error: saveError } as const;
+    holdNothingLocked();
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("ikid:data-changed"));
+    return { ok: true } as const;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Startup
 // ---------------------------------------------------------------------------
+
+/** Nothing stored: hold the defaults and ask (or generate, where nothing asks). */
+async function startFirstVisit(): Promise<void> {
+  readOnly = null;
+  loadedGeneration = null;
+  if (askOnFirstVisit) {
+    store = EMPTY();
+    nextId = 0;
+    seedCategoriesAndRules();
+    firstRun = true;
+    return;
+  }
+  await generate();
+  scheduleSave();
+}
 
 let seeded: Promise<void> | null = null;
 
@@ -688,17 +860,7 @@ export function ready(): Promise<void> {
         applyLoaded(loaded);
         return;
       }
-      readOnly = null;
-      loadedGeneration = null;
-      if (askOnFirstVisit) {
-        store = EMPTY();
-        nextId = 0;
-        seedCategoriesAndRules();
-        firstRun = true;
-        return;
-      }
-      await generate();
-      scheduleSave();
+      await startFirstVisit();
     })();
   }
   return seeded;
@@ -708,6 +870,7 @@ export function ready(): Promise<void> {
 export class ReadOnlyError extends Error {}
 
 export function refuseIfReadOnly(): void {
+  if (locked) throw new LockedError();
   if (readOnly) throw new ReadOnlyError(readOnly.message);
 }
 

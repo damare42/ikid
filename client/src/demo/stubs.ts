@@ -9,7 +9,7 @@
 import { DemoHttpError, route } from "./router.js";
 import { DEMO_GENERATED_AT_KEY, DEMO_SEED } from "@shared/demo";
 import { isDemoData } from "./imports.js";
-import { db, persistStatus, readOnlyState, reset, startEmpty } from "./store.js";
+import { db, LOCKED_MESSAGE, lockState, persistStatus, readOnlyState, reset, startEmpty } from "./store.js";
 import { allTxns } from "./data.js";
 import { IS_HOSTED_DEMO } from "../lib/build.js";
 import { DEMO_KEEPS_NOTHING } from "../lib/sampleDataCopy.js";
@@ -60,7 +60,7 @@ route("GET /api/admin/config", () => ({ allowSignups: false }));
 // which is the correct behaviour rather than a stub.
 // Fired on every page view. Without `saves: false` it counted as a write and
 // re-saved the whole store every few seconds while someone just browsed.
-route("POST /api/track", () => ({ ok: true }), { saves: false });
+route("POST /api/track", () => ({ ok: true }), { saves: false, whileLocked: true });
 
 // ---------- database file operations ----------
 
@@ -79,10 +79,14 @@ const holdsOwnData = (): boolean => {
     (d.transaction.length + d.account.length + d.budget.length + d.goal.length + d.asset.length + d.import.length) > 0;
 };
 
+// Answers while App lock is locked (nothing is loaded then, so it says only
+// that), for the screen that asks for the phrase.
 route("GET /api/demo/status", async () => {
   const demo = isDemoData();
   const ownData = holdsOwnData();
-  const locked = readOnlyState();
+  const locked = lockState() === "locked"
+    ? { message: LOCKED_MESSAGE }
+    : readOnlyState();
   const d = db();
   return {
     isDemo: demo,
@@ -107,7 +111,7 @@ route("GET /api/demo/status", async () => {
     // Only reads the browser's answer; asking is left to a click.
     browserStorage: { ...persistStatus(), persisted: await storagePersisted() },
   };
-});
+}, { whileLocked: true });
 
 route("POST /api/demo/reset", async () => {
   // Reset regenerates the demo. Pointed at someone's own data it would replace

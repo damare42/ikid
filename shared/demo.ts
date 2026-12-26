@@ -108,6 +108,12 @@ export interface BrowserStorageStatus {
    */
   newSinceBackup?: number;
   /**
+   * App lock: `off`; `locked` — stored data this page can't open without
+   * the phrase, so nothing is loaded, shown or saved (never `firstRun`); or
+   * `unlocked` in this tab.
+   */
+  lock?: "off" | "locked" | "unlocked";
+  /**
    * The browser's last answer to "will you keep this site's data?"
    * (`navigator.storage.persisted()`), or null where it can't say.
    */

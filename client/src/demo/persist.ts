@@ -36,11 +36,22 @@
  *  - **Injectable.** The backend is an interface so tests (which run in Node,
  *    with no IndexedDB) can use an in-memory one with the same semantics.
  *
+ *  - **Lockable.** With App lock on, `encryptedBackend` stores the snapshot
+ *    as a locked envelope (see @engine/lockCore) instead: still one record,
+ *    still with a plain `generation` for the compare-and-set, and a plain
+ *    `version` above any snapshot version, so a build from before the lock
+ *    sees "newer" and leaves it alone. Without the key it reads as `locked`:
+ *    stored data that can't be shown, and must never be written over.
+ *
  * Nothing here makes a network request. The data stays in this browser's
  * storage for this site, which is also its limit: clearing site data deletes
  * it, so export is the backup.
  */
 
+import {
+  inspectEnvelope, isLockedEnvelope, openWithKey, seal, unlock as unlockEnvelope,
+  type LockedEnvelope, type LockKey, type LockSecret, type UnlockOutcome,
+} from "@engine/lockCore.js";
 import { STORAGE } from "../lib/build.js";
 import { rehashTransactions } from "./rehash.js";
 import { resetDefaultRulePriority } from "./rulePriority.js";
@@ -68,14 +79,17 @@ export interface Snapshot<S = unknown> {
 /** Of a save: written, or refused because the stored generation had moved on. */
 export type SaveOutcome = { ok: true } | { ok: false; storedGeneration: number | null };
 
+/** What one stored record can be: a snapshot, or (with App lock on) an envelope holding one. */
+export type StoredRecord = Snapshot | LockedEnvelope;
+
 export interface PersistBackend {
-  load(): Promise<Snapshot | null>;
+  load(): Promise<StoredRecord | null>;
   /**
-   * Compare-and-set. Writes `snapshot` only if the generation stored right
+   * Compare-and-set. Writes `record` only if the generation stored right
    * now is `expectedGeneration` (`null`: nothing stored), checked and written
    * atomically. Otherwise writes nothing and reports what is stored.
    */
-  save(snapshot: Snapshot, expectedGeneration: number | null): Promise<SaveOutcome>;
+  save(record: StoredRecord, expectedGeneration: number | null): Promise<SaveOutcome>;
   /** The generation stored now, or `null` if nothing is. Cheap: never reads the store itself. */
   generation(): Promise<number | null>;
   clear(): Promise<void>;
@@ -125,18 +139,27 @@ export const CURRENT_SCHEMA: SnapshotSchema = { version: SNAPSHOT_VERSION, migra
 /**
  * What the backend holds, as far as it's safe to act on.
  *
+ * `classifySnapshot` knows nothing of App lock, on purpose: it is what a
+ * build from before the lock runs, and a locked envelope's `version` makes
+ * it `newer` there. `readSnapshot` looks for an envelope first.
+ *
  *  - `absent`     nothing stored: a first visit.
  *  - `ok`         current version; `migratedFrom` is set when it was older
  *                 and has been brought forward (it still needs saving).
  *  - `newer`      written by a newer build. Not loaded, never written over.
  *  - `unreadable` the read failed, the record is malformed, or a migration
- *                 failed. Not loaded, never written over.
+ *                 failed. Not loaded, never written over. `lockDamaged`:
+ *                 the key opened, but the locked data didn't decrypt.
+ *  - `locked`     a locked envelope and no key for it. Stored data — never
+ *                 a first visit — that can't be read or written until
+ *                 unlocked.
  */
 export type LoadResult<S> =
   | { kind: "absent" }
   | { kind: "ok"; snapshot: Snapshot<S>; migratedFrom?: number }
   | { kind: "newer"; version: number }
-  | { kind: "unreadable"; error: string };
+  | { kind: "unreadable"; error: string; lockDamaged?: boolean }
+  | { kind: "locked" };
 
 /**
  * Decide what a stored value is, migrating an older one forward. Pure apart
@@ -182,7 +205,14 @@ export function classifySnapshot(
   return version < schema.version ? { kind: "ok", snapshot, migratedFrom: version } : { kind: "ok", snapshot };
 }
 
-/** Read and classify. A backend that throws is `unreadable`, not `absent`. */
+/**
+ * Read and classify. A backend that throws is `unreadable`, not `absent`.
+ * A locked envelope is judged before any snapshot rule: a newer layout is
+ * `newer` and a malformed one `unreadable`, both before a secret is asked
+ * for; otherwise it is `locked`. (Through `encryptedBackend` holding the
+ * key, `load` has already decrypted it, and the snapshot inside is
+ * classified — and migrated — like any other.)
+ */
 export async function readSnapshot(
   backend: PersistBackend,
   schema: SnapshotSchema = CURRENT_SCHEMA,
@@ -191,9 +221,134 @@ export async function readSnapshot(
   try {
     raw = await backend.load();
   } catch (e) {
-    return { kind: "unreadable", error: (e as Error)?.message || "Couldn't read browser storage." };
+    return {
+      kind: "unreadable",
+      error: (e as Error)?.message || "Couldn't read browser storage.",
+      ...(e instanceof LockedDataDamagedError ? { lockDamaged: true } : {}),
+    };
   }
-  return classifySnapshot(raw, schema);
+  const check = inspectEnvelope(raw);
+  switch (check.kind) {
+    case "locked":
+      return { kind: "locked" };
+    case "newer":
+      return { kind: "newer", version: check.envVersion };
+    case "damaged":
+      return { kind: "unreadable", error: check.error };
+    case "notLocked":
+      return classifySnapshot(raw, schema);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// App lock: the encrypting wrapper
+// ---------------------------------------------------------------------------
+
+/** Thrown by a save while locked: there's no key, and plaintext is never written instead. */
+export class LockedSaveError extends Error {}
+
+/** Thrown by `load` when the held key opens nothing but damage. */
+export class LockedDataDamagedError extends Error {}
+
+/**
+ *  - `off`       what's stored is a plain snapshot (or nothing).
+ *  - `locked`    what's stored is locked, and this page has no key.
+ *  - `unlocked`  this page holds the key; every save is locked with it.
+ */
+export type LockState = "off" | "locked" | "unlocked";
+
+export interface EncryptedBackend extends PersistBackend {
+  readonly inner: PersistBackend;
+  lockState(): LockState;
+  /**
+   * Open what's stored with a phrase or the recovery code, and keep the key.
+   * The payload isn't returned: the caller reads it through `load`, so it is
+   * classified and migrated like any snapshot.
+   */
+  unlock(secret: LockSecret): Promise<Exclude<UnlockOutcome, { ok: true }> | { ok: true }>;
+  /** Drop the key. What's stored stays locked; saves are refused until unlocked. */
+  lock(): void;
+}
+
+/**
+ * The backend, with App lock in front of it. When the stored record is a
+ * plain snapshot, everything passes straight through. When it is locked:
+ *
+ *  - `load` with the key decrypts it and returns the snapshot inside (with
+ *    the envelope's generation); without one — or with a key from before
+ *    another tab locked afresh — it returns the envelope as it is, which
+ *    `readSnapshot` calls `locked`.
+ *  - `save` locks the snapshot with the key and passes the envelope to the
+ *    inner backend's compare-and-set (and its Web Lock). Without the key it
+ *    refuses: it never writes plaintext over a locked record, nor an
+ *    envelope it can't make.
+ *  - `generation` reads the envelope's plain generation, so another tab's
+ *    save is caught exactly as before.
+ *
+ * Which mode it is in follows what it last read: a locked record turns it
+ * on, a plain snapshot (another tab turned the lock off) turns it off.
+ */
+export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
+  let key: LockKey | null = null;
+  /** The stored record is locked (as of the last read or the last unlock). */
+  let lockOn = false;
+
+  return {
+    inner,
+    lockState: () => (key ? "unlocked" : lockOn ? "locked" : "off"),
+    lock() {
+      key = null;
+    },
+    async unlock(secret) {
+      const raw = await inner.load();
+      const out = await unlockEnvelope(raw, secret);
+      if (!out.ok) return out;
+      key = out.key;
+      lockOn = true;
+      return { ok: true };
+    },
+    async load() {
+      const raw = await inner.load();
+      if (raw == null) return null;
+      if (!isLockedEnvelope(raw)) {
+        // A plain snapshot: the lock is off (turned off in another tab, if
+        // this one had a key), and the key has nothing left to open.
+        lockOn = false;
+        key = null;
+        return raw;
+      }
+      lockOn = true;
+      const check = inspectEnvelope(raw);
+      if (check.kind !== "locked" || !key) return raw;
+      if (check.envelope.keyId !== key.keyId) {
+        // Locked afresh elsewhere (off and on again: a new data key). Ask
+        // again rather than call it damaged.
+        key = null;
+        return raw;
+      }
+      const out = await openWithKey<Snapshot>(key, check.envelope);
+      if (out.ok) {
+        // Carries the envelope's slots, so a phrase changed in another tab
+        // isn't undone by this tab's next save.
+        key = out.key;
+        return isObject(out.payload) ? { ...out.payload, generation: check.envelope.generation } : out.payload;
+      }
+      if (out.reason === "newer") return raw;
+      throw new LockedDataDamagedError("error" in out ? out.error : "The locked data is damaged.");
+    },
+    async save(record, expectedGeneration) {
+      if (isLockedEnvelope(record)) return inner.save(record, expectedGeneration);
+      if (!key) {
+        if (lockOn) throw new LockedSaveError("Ikid is locked, so nothing was saved.");
+        return inner.save(record, expectedGeneration);
+      }
+      const snapshot = record as Snapshot;
+      const envelope = await seal(key, snapshot, generationOf(snapshot) ?? 0);
+      return inner.save(envelope, expectedGeneration);
+    },
+    generation: () => inner.generation(),
+    clear: () => inner.clear(),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -294,9 +449,9 @@ function withWriteLock<T>(run: () => Promise<T>): Promise<T> {
 
 export const indexedDbBackend: PersistBackend = {
   load: () =>
-    tx<Snapshot | null>("readonly", (s, done) => {
+    tx<StoredRecord | null>("readonly", (s, done) => {
       const req = s.get(KEY);
-      req.onsuccess = () => done((req.result as Snapshot | undefined) ?? null);
+      req.onsuccess = () => done((req.result as StoredRecord | undefined) ?? null);
     }),
   save: (snapshot, expectedGeneration) =>
     withWriteLock(() =>
@@ -324,12 +479,20 @@ export const indexedDbBackend: PersistBackend = {
  * save. `put` writes unconditionally, the way another tab or an older build
  * would; tests use it to change what's stored behind a page's back.
  */
-export function memoryBackend(): PersistBackend & { saves: number; put(snapshot: Snapshot): Promise<void> } {
-  let saved: Snapshot | null = null;
+export function memoryBackend(): Omit<PersistBackend, "load"> & {
+  saves: number;
+  put(record: StoredRecord): Promise<void>;
+  /**
+   * Typed as a snapshot for the many tests that read one back; a test that
+   * stores a locked envelope reads it with `as unknown as LockedEnvelope`.
+   */
+  load(): Promise<Snapshot | null>;
+} {
+  let saved: StoredRecord | null = null;
   return {
     saves: 0,
     async load() {
-      return saved ? structuredClone(saved) : null;
+      return saved ? (structuredClone(saved) as Snapshot) : null;
     },
     async save(snapshot, expectedGeneration) {
       const stored = generationOf(saved);
@@ -341,8 +504,8 @@ export function memoryBackend(): PersistBackend & { saves: number; put(snapshot:
     async generation() {
       return generationOf(saved);
     },
-    async put(snapshot) {
-      saved = structuredClone(snapshot);
+    async put(record) {
+      saved = structuredClone(record);
     },
     async clear() {
       saved = null;

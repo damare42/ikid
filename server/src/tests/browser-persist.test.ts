@@ -161,7 +161,7 @@ describe("saved data this page can't use is never written over", () => {
     await startEmpty();
     await handle("POST", "/api/goals", { name: "MY REAL GOAL", targetAmount: 5000 });
     await flush();
-    return (await b.load())!;
+    return (await b.load()) as Snapshot;
   }
 
   const goalNames = (snap: Snapshot | null) =>
