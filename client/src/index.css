@@ -179,4 +179,27 @@
   h3 {
     break-after: avoid;
   }
+
+  /* App lock's Print: the recovery code and its one line, nothing else on the
+     page (components/AppLockCard.tsx adds the class for the print only). */
+  html.printing-code body * {
+    visibility: hidden;
+  }
+  html.printing-code .recovery-print,
+  html.printing-code .recovery-print * {
+    visibility: visible;
+  }
+  html.printing-code .recovery-print {
+    position: absolute;
+    inset: 0 0 auto 0;
+    border: 0;
+  }
+  .print-only {
+    display: block !important;
+  }
+}
+
+/* Words only paper needs (the recovery code's label when printed). */
+.print-only {
+  display: none;
 }

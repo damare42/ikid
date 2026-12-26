@@ -38,6 +38,7 @@
 import { DEFAULT_CATEGORIES, DEFAULT_RULES } from "@engine/defaults.js";
 import { loadDemoInto, type DemoDb } from "@engine/demoData.js";
 import { IS_HOSTED_DEMO, STORAGE } from "../lib/build.js";
+import { announceLocked } from "../lib/appEvents.js";
 import {
   changePhrase, createLock, phraseProblem, recoveryCodeEndsWith, secretOpens,
   type LockedEnvelope, type LockKey, type LockSecret,
@@ -246,6 +247,8 @@ let pendingLockedSave: { envelope: LockedEnvelope; expected: number | null } | n
 let preparedLock: { key: LockKey; recoveryCode: string } | null = null;
 
 const SAVE_DELAY_MS = 250;
+/** Sent by Lock now to every other tab of this build: lock too. Nothing else is in it. */
+export const LOCK_MESSAGE = "lock";
 // Named per build: the demo and the app share an origin, and a channel is per
 // origin. Nothing to announce in the demo, which never saves.
 const channel: BroadcastChannel | null =
@@ -646,9 +649,14 @@ export class OtherTabConflictError extends Error {}
 if (channel) {
   channel.onmessage = (ev: MessageEvent) => {
     const msg = ev.data as { type?: string; from?: string; generation?: unknown } | null;
-    if (msg?.type === "saved" && msg.from !== TAB_ID && msg.generation !== loadedGeneration) {
+    if (msg?.from === TAB_ID) return;
+    if (msg?.type === "saved" && msg.generation !== loadedGeneration) {
       staleFromOtherTab = true;
     }
+    // Lock now in another tab locks this one too (spec §3 J8). The message
+    // carries no secret, only that it happened; each tab saves its own last
+    // change first, exactly as its own Lock now would, and says nothing back.
+    if (msg?.type === LOCK_MESSAGE && lockState() === "unlocked") void lockNow({ thisTabOnly: true });
   };
 }
 
@@ -758,6 +766,8 @@ function holdNothingLocked(): void {
   lastSavedAt = null;
   saveError = null;
   otherTab = null;
+  // The screens drop what they fetched and the lock screen takes over.
+  announceLocked();
 }
 
 // ---------------------------------------------------------------------------
@@ -888,8 +898,12 @@ export type LockNowResult =
  * failed, the change is locked with the key before it is dropped and kept,
  * to be saved on the next flush or unlock: locking never drops a change, so
  * auto-lock can call this as it is.
+ *
+ * Then every other tab is told to lock too (`LOCK_MESSAGE`), unless
+ * `thisTabOnly`: what auto-lock asks for, since one tab sitting idle says
+ * nothing about a tab someone is using.
  */
-export async function lockNow(): Promise<LockNowResult> {
+export async function lockNow(opts: { thisTabOnly?: boolean } = {}): Promise<LockNowResult> {
   await ready();
   // Outside `serially`: a refused save queues its reload there.
   await flush();
@@ -919,6 +933,7 @@ export async function lockNow(): Promise<LockNowResult> {
       pendingLockedSave = kept;
       saveError = error;
     }
+    if (!opts.thisTabOnly) channel?.postMessage({ type: LOCK_MESSAGE, from: TAB_ID });
     announceDataChanged();
     return kept ? ({ ok: true, pendingSave: true } as const) : ({ ok: true } as const);
   });

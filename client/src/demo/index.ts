@@ -18,9 +18,10 @@ export {
 } from "./store.js";
 export { classifySnapshot, memoryBackend, MIGRATIONS, SNAPSHOT_VERSION } from "./persist.js";
 export { setAskOnFirstVisit, startEmpty } from "./store.js";
-// App lock (Phase 3). The screens come later; this is what they call.
+// App lock (Phase 3): what the screens call, through lib/appLock.ts.
 export {
   cancelPreparedLock, changeLockPhrase, confirmLock, disableLock, lockNow, lockState, prepareLock, unlock, LockedError,
+  LOCK_MESSAGE,
 } from "./store.js";
 export { pdfTextWith, setPdfTextExtractor } from "./imports.js";
 export { restore, rawSnapshot, LAST_EXPORT_KEY } from "./backup.js";

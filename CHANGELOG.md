@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+**App lock, on screen**
+
+- Settings has an **App lock** card. **Turn on App lock** explains what it
+  does, asks for an unlock phrase twice (at least 8 characters), shows the
+  recovery code with **Download as a file**, **Print** and **Copy**, and
+  turns on only once the last 4 characters are typed back and you've ticked
+  that the code is kept somewhere else. The done screen says backups saved
+  before today aren't locked.
+- With the lock on, opening Ikid shows **Ikid is locked**, never the welcome
+  screen. The phrase field has focus; a wrong phrase says so and keeps what
+  you typed. **Forgot it?** lets you unlock with the recovery code.
+- **Lock now** is in the menu and on the card. It saves your last change
+  first, then locks every open Ikid tab. Ikid also locks itself after 5, 15
+  (the default) or 60 minutes away, checked by the clock when you come back
+  as well as by a timer, because phones pause timers in the background.
+- When Ikid locks, every screen and everything it fetched is dropped from the
+  page at once. **Change unlock phrase** and **Turn off App lock** ask for the
+  phrase or the recovery code. The "Keep it safe" step after a first import
+  mentions the lock in one line.
+
 **App lock, underneath (nothing on screen yet)**
 
 - App lock can now be turned on, off, and given a new unlock phrase (the

@@ -14,6 +14,7 @@ import type { BrowserStorageStatus } from "@shared/demo";
 import { saveBackupFile } from "../lib/browserBackup";
 import { dismissNudgeUntilChange, backupReadyLine, sinceLastBackupLine } from "../lib/backupNudge";
 import { ErrorNote } from "./ui";
+import { KEEP_IT_SAFE_LOCK_LINE } from "../lib/lockCopy";
 
 /**
  * Whether the done step offers a backup at all: always on a first import (no
@@ -88,6 +89,8 @@ export function KeepItSafe({ hadBackup, storage, onSettled }: {
         Ikid keeps your data only in this browser on this device. If the browser's data is cleared, or this
         device is lost, it's gone, unless you have a backup file.
       </p>
+      {/* The lock is offered here, once there's data, and in Settings — never before (spec §2). */}
+      {storage.lock === "off" && <p className="text-slate-600 dark:text-slate-400">{KEEP_IT_SAFE_LOCK_LINE}</p>}
       {error && <ErrorNote message={error} />}
       <div className="flex flex-wrap justify-end gap-2">
         <button className="btn-ghost" onClick={() => { dismissNudgeUntilChange(); setState("dismissed"); onSettled?.(); }} disabled={busy}>Not now</button>

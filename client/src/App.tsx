@@ -31,6 +31,12 @@ import Bills from "./pages/Bills";
 import Reconcile from "./pages/Reconcile";
 import DemoBanner from "./components/DemoBanner";
 import UpdateNotice from "./components/UpdateNotice";
+import LockScreen from "./components/LockScreen";
+import { appGate } from "./lib/appGate";
+import { LOCK_CHANGED_EVENT, LOCKED_EVENT } from "./lib/appEvents";
+import { lockApi } from "./lib/appLock";
+import { LOCK_NOW, LOCK_NOW_UNSAVED } from "./lib/lockCopy";
+import { useAutoLock } from "./hooks/useAutoLock";
 
 interface ProfilesInfo {
   active: string;
@@ -230,8 +236,17 @@ const ROUTE_LABELS: Record<string, string> = {
   "/admin": "Admin",
 };
 
-/** 34px avatar → dropdown: profile switcher (open mode), Settings, Admin, Sign out. */
-function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
+/**
+ * App lock's Lock now: this tab and every other one. Saves the last change
+ * first; the lock screen takes over when the store says it has locked.
+ */
+async function lockEverywhere(): Promise<void> {
+  const out = await (await lockApi()).lockNow();
+  if (!out.ok && out.reason === "unsaved") alert(LOCK_NOW_UNSAVED);
+}
+
+/** 34px avatar → dropdown: profile switcher (open mode), Settings, Admin, Lock now, Sign out. */
+function AvatarMenu({ auth, lockOn }: { auth: AuthStatus | null; lockOn: boolean }) {
   const [open, setOpen] = useState(false);
   const [info, setInfo] = useState<ProfilesInfo | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -345,6 +360,11 @@ function AvatarMenu({ auth }: { auth: AuthStatus | null }) {
             <button className={itemCls} onClick={() => go("/settings")}><span>⚙️</span> Settings</button>
             {auth?.isAdmin && <button className={itemCls} onClick={() => go("/admin")}><span>🛡️</span> Admin</button>}
             <a className={itemCls} href="#/welcome" onClick={() => setOpen(false)}><span>ℹ️</span> About Ikid</a>
+            {lockOn && (
+              <button className={itemCls} onClick={() => { setOpen(false); void lockEverywhere(); }}>
+                <span aria-hidden="true">🔒</span> {LOCK_NOW}
+              </button>
+            )}
             {auth?.enabled && (
               <button className={`${itemCls} hover:!text-brand-700`} onClick={signOut}><span>🚪</span> Sign out</button>
             )}
@@ -362,7 +382,7 @@ function applyTheme(theme: string) {
   document.documentElement.classList.toggle("dark", dark);
 }
 
-function Shell({ auth }: { auth: AuthStatus | null }) {
+function Shell({ auth, lockOn }: { auth: AuthStatus | null; lockOn: boolean }) {
   const [importOpen, setImportOpen] = useState(false);
   const [importAccount, setImportAccount] = useState<number | null>(null);
   const [theme, setTheme] = useState<string>(localStorage.getItem(STORAGE.key("theme")) ?? "system");
@@ -555,7 +575,7 @@ function Shell({ auth }: { auth: AuthStatus | null }) {
             <button className="btn-ghost tap-size !px-2" onClick={toggleTheme} title="Toggle dark mode">
               {document.documentElement.classList.contains("dark") ? "☀️" : "🌙"}
             </button>
-            <AvatarMenu auth={auth} />
+            <AvatarMenu auth={auth} lockOn={lockOn} />
           </div>
         </header>
 
@@ -612,14 +632,34 @@ export default function App() {
       .catch(() => setAuth(null))
       .finally(() => setChecked(true));
 
+  const checkStorage = () =>
+    api
+      .get<DemoStatusDTO>("/api/demo/status")
+      .then((s) => setStorage(s.browserStorage ?? null))
+      .catch(() => setStorage(null))
+      .finally(() => setStorageChecked(true));
+
   useEffect(() => {
     if (IS_DEMO) {
-      api
-        .get<DemoStatusDTO>("/api/demo/status")
-        .then((s) => setStorage(s.browserStorage ?? null))
-        .catch(() => setStorage(null))
-        .finally(() => setStorageChecked(true));
+      void checkStorage();
+      // App lock. Locked: every screen goes at once, and with them all they
+      // fetched — before the status even comes back. Turned on, off or
+      // unlocked: ask again what to show.
+      const onLocked = () => {
+        setStorage((s) => (s ? { ...s, lock: "locked" } : { enabled: true, lastSavedAt: null, error: null, lastExportAt: null, lock: "locked" }));
+        void checkStorage();
+      };
+      const onLockChanged = () => void checkStorage();
+      window.addEventListener(LOCKED_EVENT, onLocked);
+      window.addEventListener(LOCK_CHANGED_EVENT, onLockChanged);
+      return () => {
+        window.removeEventListener(LOCKED_EVENT, onLocked);
+        window.removeEventListener(LOCK_CHANGED_EVENT, onLockChanged);
+      };
     }
+  }, []);
+
+  useEffect(() => {
     checkAuth();
     // Session expired mid-use → bounce to the login screen.
     const onUnauthorized = () => checkAuth();
@@ -627,10 +667,28 @@ export default function App() {
     return () => window.removeEventListener("ikid:unauthorized", onUnauthorized);
   }, []);
 
-  if (!checked || !storageChecked) return null;
+  const gate = appGate({ isDemo: IS_DEMO, checked: checked && storageChecked, storage });
+  const lockOn = IS_DEMO && storage?.lock === "unlocked";
+  useAutoLock(gate === "app" && lockOn);
+
+  if (gate === "wait") return null;
+  // Locked: the lock screen, whatever the address. Never the welcome screen
+  // (the data is there, just locked) and never the app's screens, which would
+  // only be refused.
+  if (gate === "lock") {
+    return (
+      <>
+        <UpdateNotice />
+        <LockScreen
+          notice={storage?.otherTab?.lostChange ? storage.otherTab.message : null}
+          onOpened={() => void checkStorage()}
+        />
+      </>
+    );
+  }
   // Read-only data is never a first visit (the store makes sure), so the
   // read-only notice is shown rather than the welcome screen.
-  const firstRun = IS_DEMO && storage?.firstRun === true;
+  const firstRun = gate === "start";
   return (
     <>
       {/* Outside the routes, so a new version is offered on every screen. */}
@@ -669,7 +727,7 @@ export default function App() {
               ) : auth?.enabled && !auth.signedIn ? (
                 <LoginScreen status={auth} onSignedIn={() => location.reload()} />
               ) : (
-                <Shell auth={auth} />
+                <Shell auth={auth} lockOn={lockOn} />
               )
             }
           />

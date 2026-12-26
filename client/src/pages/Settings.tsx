@@ -17,6 +17,8 @@ import { setCurrency } from "../lib/format";
 import { Badge, Card, ConfirmDialog, ErrorNote, Spinner, SuccessNote } from "../components/ui";
 import { PasswordInput } from "../components/PasswordInput";
 import { DemoModeCard, SampleDataCard, useDemoStatus } from "../components/DemoBanner";
+import AppLockCard from "../components/AppLockCard";
+import { LOCK_TITLE } from "../lib/lockCopy";
 
 /** Which card a message belongs to: it's shown inside that card, not at the top of the page. */
 type CardKey = "merchants" | "rules" | "imports" | "profile" | "security" | "data" | "db";
@@ -284,6 +286,9 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
           <Card title="Where is my data?">
             <WhereIsMyData />
           </Card>
+          <Card title={LOCK_TITLE}>
+            <AppLockSettings />
+          </Card>
           {everyday}
           <SampleDataCard />
         </>
@@ -519,6 +524,12 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
       )}
     </div>
   );
+}
+
+/** Browser build: App lock, from the same status the other cards read. */
+function AppLockSettings() {
+  const { data: status } = useDemoStatus();
+  return <AppLockCard storage={status?.browserStorage} />;
 }
 
 /**

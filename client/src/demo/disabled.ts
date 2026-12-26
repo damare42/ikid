@@ -31,3 +31,11 @@ export const handle = wrongBuild as (method: string, url: string, body: unknown)
 export const ready = wrongBuild as () => Promise<void>;
 export const reset = wrongBuild as () => Promise<void>;
 export const flush = wrongBuild as () => Promise<void>;
+// App lock (lib/appLock.ts): never reached in this build either.
+export const lockNow = wrongBuild as () => Promise<unknown>;
+export const unlock = wrongBuild as (secret: unknown) => Promise<unknown>;
+export const prepareLock = wrongBuild as (phrase: string) => Promise<unknown>;
+export const confirmLock = wrongBuild as (lastFour: string) => Promise<unknown>;
+export const cancelPreparedLock = wrongBuild as () => void;
+export const disableLock = wrongBuild as (secret: unknown) => Promise<unknown>;
+export const changeLockPhrase = wrongBuild as (secret: unknown, phrase: string) => Promise<unknown>;
