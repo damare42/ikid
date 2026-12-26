@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   changePhrase, createLock, ENVELOPE_VERSION, formatRecoveryCode, fromTaggedJson, inspectEnvelope,
   isLockedEnvelope, LOCKED_RECORD_VERSION, MIN_READ_ITERATIONS, newRecoveryCode, normalizeRecoveryCode,
-  openWithKey, PBKDF2_ITERATIONS, phraseProblem, seal, secretOpens, setIterationsForTests, toTaggedJson,
+  MAX_READ_ITERATIONS, openWithKey, PBKDF2_ITERATIONS, phraseProblem, seal, secretOpens, setIterationsForTests, toTaggedJson,
   unlock, type LockedEnvelope,
 } from "../services/lockCore.js";
 import { slow } from "./timeouts.js";
@@ -197,10 +197,29 @@ describe("lockCore: iterations", () => {
     expect(() => setIterationsForTests(MIN_READ_ITERATIONS - 1)).toThrow();
   });
 
+  it("outside the test runner, won't go below the production count at all", () => {
+    const env = process.env;
+    const saved = { VITEST: env.VITEST, NODE_ENV: env.NODE_ENV };
+    delete env.VITEST;
+    env.NODE_ENV = "production";
+    try {
+      expect(() => setIterationsForTests(TEST_ITERATIONS)).toThrow();
+      expect(() => setIterationsForTests(PBKDF2_ITERATIONS - 1)).toThrow();
+      expect(() => setIterationsForTests(PBKDF2_ITERATIONS)).not.toThrow();
+      expect(() => setIterationsForTests(null)).not.toThrow();
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete env[k];
+        else env[k] = v;
+      }
+    }
+  });
+
   it("an impossible stored count is damaged, before any secret is tried", async () => {
     const { key } = await createLock(PHRASE);
     const env = await seal(key, sample(), 1);
-    for (const iterations of [1, 1e12, 1.5]) {
+    expect(MAX_READ_ITERATIONS).toBeLessThanOrEqual(10_000_000);
+    for (const iterations of [1, MAX_READ_ITERATIONS + 1, 1e12, 1.5]) {
       const bad = { ...env, slots: { ...env.slots, phrase: { ...env.slots.phrase, iterations } } };
       expect(inspectEnvelope(bad).kind).toBe("damaged");
       expect(await unlock(bad, { phrase: PHRASE })).toMatchObject({ ok: false, reason: "damaged" });
@@ -283,6 +302,33 @@ describe("lockCore: tagged JSON", () => {
     expect(back.tricky).toEqual({ $: "date", v: "not a real tag" });
     expect(back.nested[0].inner).toBeInstanceOf(Date);
     expect(back.nested[0].$).toBe("x");
+  });
+
+  it("keeps an own __proto__ key as a key, without touching the prototype", () => {
+    const value = JSON.parse('{"__proto__": {"polluted": true}, "a": 1}') as Record<string, unknown>;
+    expect(Object.prototype.hasOwnProperty.call(value, "__proto__")).toBe(true);
+    const back = fromTaggedJson(toTaggedJson({ row: value })) as { row: Record<string, unknown> };
+    expect(Object.getPrototypeOf(back.row)).toBe(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(back.row, "__proto__")).toBe(true);
+    expect(Object.getOwnPropertyDescriptor(back.row, "__proto__")!.value).toEqual({ polluted: true });
+    expect((back.row as { polluted?: unknown }).polluted).toBeUndefined();
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined();
+  });
+
+  it("keeps array holes as holes and -0 as -0, as structured clone does", () => {
+    const sparse = [1, , 3];
+    const back = fromTaggedJson(toTaggedJson({ sparse, z: -0, list: [-0, 0] })) as { sparse: unknown[]; z: number; list: number[] };
+    expect(back.sparse).toHaveLength(3);
+    expect(1 in back.sparse).toBe(false);
+    expect(back.sparse[2]).toBe(3);
+    expect(Object.is(back.z, -0)).toBe(true);
+    expect(Object.is(back.list[0], -0)).toBe(true);
+    expect(Object.is(back.list[1], 0)).toBe(true);
+    // An explicit undefined element is not a hole.
+    const withUndef = fromTaggedJson(toTaggedJson([undefined])) as unknown[];
+    expect(0 in withUndef).toBe(true);
+    // And a real { $: "hole" } object is just an object.
+    expect(fromTaggedJson(toTaggedJson([{ $: "hole" }]))).toEqual([{ $: "hole" }]);
   });
 
   it("refuses values it couldn't bring back the same", () => {

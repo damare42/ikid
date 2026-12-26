@@ -88,6 +88,11 @@ export interface PersistBackend {
    * Compare-and-set. Writes `record` only if the generation stored right
    * now is `expectedGeneration` (`null`: nothing stored), checked and written
    * atomically. Otherwise writes nothing and reports what is stored.
+   *
+   * Also refused, the same way: a record whose own generation isn't above
+   * the stored one. Generations only go up, so a record can never land at
+   * the generation of the one it replaces — which is what keeps a stale
+   * tab's plain save off a locked record written at the same generation.
    */
   save(record: StoredRecord, expectedGeneration: number | null): Promise<SaveOutcome>;
   /** The generation stored now, or `null` if nothing is. Cheap: never reads the store itself. */
@@ -106,6 +111,16 @@ export function generationOf(raw: unknown): number | null {
   if (raw == null) return null;
   const g = isObject(raw) ? raw.generation : undefined;
   return typeof g === "number" && Number.isInteger(g) && g >= 0 ? g : 0;
+}
+
+/**
+ * The compare-and-set both backends make, in one place: `record` may replace
+ * what's stored (generation `stored`) only if that is what the caller expects
+ * and the record's own generation is above it.
+ */
+export function mayReplace(stored: number | null, expectedGeneration: number | null, record: unknown): boolean {
+  if (stored !== expectedGeneration) return false;
+  return stored == null || (generationOf(record) ?? 0) > stored;
 }
 
 // ---------------------------------------------------------------------------
@@ -265,9 +280,16 @@ export interface EncryptedBackend extends PersistBackend {
    * The payload isn't returned: the caller reads it through `load`, so it is
    * classified and migrated like any snapshot.
    */
-  unlock(secret: LockSecret): Promise<Exclude<UnlockOutcome, { ok: true }> | { ok: true }>;
+  unlock(secret: LockSecret): Promise<Exclude<UnlockOutcome, { ok: true }> | { ok: true } | { ok: false; reason: "changed" }>;
   /** Drop the key. What's stored stays locked; saves are refused until unlocked. */
   lock(): void;
+  /**
+   * Lock a snapshot with the key held, without saving it: what a page that
+   * is locking keeps of a change it couldn't save, to try again later.
+   */
+  sealHeld(snapshot: Snapshot): Promise<LockedEnvelope>;
+  /** Open a locked envelope with the key held: the snapshot inside, or `null`. */
+  openHeld(envelope: LockedEnvelope): Promise<Snapshot | null>;
 }
 
 /**
@@ -301,6 +323,14 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     },
     async unlock(secret) {
       const raw = await inner.load();
+      // No longer a usable locked record (turned off or cleared in another
+      // tab, or changed into something this build can't open): say it
+      // changed, never "damaged" — no secret was proved — so the caller
+      // reads what's stored now.
+      if (inspectEnvelope(raw).kind !== "locked") {
+        if (!isLockedEnvelope(raw)) lockOn = false;
+        return { ok: false, reason: "changed" };
+      }
       const out = await unlockEnvelope(raw, secret);
       if (!out.ok) return out;
       key = out.key;
@@ -345,6 +375,15 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
       const snapshot = record as Snapshot;
       const envelope = await seal(key, snapshot, generationOf(snapshot) ?? 0);
       return inner.save(envelope, expectedGeneration);
+    },
+    async sealHeld(snapshot) {
+      if (!key) throw new LockedSaveError("Ikid is locked, so nothing was saved.");
+      return seal(key, snapshot, generationOf(snapshot) ?? 0);
+    },
+    async openHeld(envelope) {
+      if (!key) return null;
+      const out = await openWithKey<Snapshot>(key, envelope);
+      return out.ok && isObject(out.payload) ? { ...out.payload, generation: envelope.generation } : null;
     },
     generation: () => inner.generation(),
     clear: () => inner.clear(),
@@ -459,7 +498,7 @@ export const indexedDbBackend: PersistBackend = {
         // Check and write in the same readwrite transaction: no other tab's
         // write can land between the two.
         readGeneration(s, (stored) => {
-          if (stored !== expectedGeneration) {
+          if (!mayReplace(stored, expectedGeneration, snapshot)) {
             done({ ok: false, storedGeneration: stored });
             return;
           }
@@ -496,7 +535,7 @@ export function memoryBackend(): Omit<PersistBackend, "load"> & {
     },
     async save(snapshot, expectedGeneration) {
       const stored = generationOf(saved);
-      if (stored !== expectedGeneration) return { ok: false, storedGeneration: stored };
+      if (!mayReplace(stored, expectedGeneration, snapshot)) return { ok: false, storedGeneration: stored };
       saved = structuredClone(snapshot);
       this.saves++;
       return { ok: true };

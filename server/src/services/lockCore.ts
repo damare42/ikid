@@ -61,7 +61,8 @@ export const PBKDF2_ITERATIONS = 600_000;
  * out; the ceiling keeps a tampered one from hanging the page.
  */
 export const MIN_READ_ITERATIONS = 1_000;
-export const MAX_READ_ITERATIONS = 50_000_000;
+/** About 15 s of PBKDF2 on a slow phone: a tampered count can't hang the page for minutes. */
+export const MAX_READ_ITERATIONS = 10_000_000;
 
 export const MIN_PHRASE_LENGTH = 8;
 
@@ -158,13 +159,27 @@ export type EnvelopeCheck =
 let testIterations: number | null = null;
 
 /**
+ * Whether this is the test runner. Read through `globalThis` so no bundler
+ * substitutes it: in a browser there is no `process`, so a page can never
+ * lower the count for the slots it writes.
+ */
+const inTestRunner = (): boolean => {
+  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+  return Boolean(env?.VITEST) || env?.NODE_ENV === "test";
+};
+
+/**
  * Tests only: write new slots with fewer iterations, so a suite of unlocks
  * runs in milliseconds. `null` restores the production count. Reading always
- * uses whatever the envelope stores.
+ * uses whatever the envelope stores. Outside the test runner, nothing below
+ * the production count is accepted.
  */
 export function setIterationsForTests(n: number | null): void {
-  if (n != null && (!Number.isInteger(n) || n < MIN_READ_ITERATIONS)) {
-    throw new Error(`Test iterations must be an integer ≥ ${MIN_READ_ITERATIONS}.`);
+  if (n != null && (!Number.isInteger(n) || n < MIN_READ_ITERATIONS || n > MAX_READ_ITERATIONS)) {
+    throw new Error(`Test iterations must be an integer from ${MIN_READ_ITERATIONS} to ${MAX_READ_ITERATIONS}.`);
+  }
+  if (n != null && n < PBKDF2_ITERATIONS && !inTestRunner()) {
+    throw new Error(`Fewer than ${PBKDF2_ITERATIONS} iterations are only for tests.`);
   }
   testIterations = n;
 }
@@ -223,8 +238,12 @@ const utf8 = (s: string): Uint8Array<ArrayBuffer> => new TextEncoder().encode(s)
  *
  *   Date              → { "$": "date", "v": ISO string, or null if invalid }
  *   undefined         → { "$": "undefined" }   (kept as an own property)
- *   NaN, ±Infinity    → { "$": "number", "v": "NaN" | "Infinity" | "-Infinity" }
+ *   NaN, ±Infinity, -0 → { "$": "number", "v": "NaN" | "Infinity" | "-Infinity" | "-0" }
+ *   an array hole     → { "$": "hole" }        (kept a hole, not `null`)
  *   an object with an own "$" key → { "$": "object", "v": { …its entries } }
+ *
+ * Objects are rebuilt with `defineProperty`, so an own `__proto__` key comes
+ * back as a key rather than setting the prototype.
  *
  * Anything else that isn't plain JSON (a Map, a function, a typed array…) is
  * refused rather than saved in a shape that comes back different.
@@ -241,6 +260,7 @@ function encodeTagged(v: unknown, seen: Set<object>): unknown {
   if (v === undefined) return { $: "undefined" };
   if (v === null || typeof v === "string" || typeof v === "boolean") return v;
   if (typeof v === "number") {
+    if (Object.is(v, -0)) return { $: "number", v: "-0" };
     return Number.isFinite(v) ? v : { $: "number", v: Number.isNaN(v) ? "NaN" : v > 0 ? "Infinity" : "-Infinity" };
   }
   if (v instanceof Date) {
@@ -251,21 +271,38 @@ function encodeTagged(v: unknown, seen: Set<object>): unknown {
   if (seen.has(v)) throw new TypeError("Can't save a value that refers to itself.");
   seen.add(v);
   try {
-    if (Array.isArray(v)) return v.map((x) => encodeTagged(x, seen));
+    if (Array.isArray(v)) {
+      const out: unknown[] = [];
+      for (let i = 0; i < v.length; i++) out.push(i in v ? encodeTagged(v[i], seen) : { $: "hole" });
+      return out;
+    }
     const proto = Object.getPrototypeOf(v);
     if (proto !== Object.prototype && proto !== null) {
       throw new TypeError(`Can't save a ${(v as object).constructor?.name ?? "non-plain"} object.`);
     }
     const out: Record<string, unknown> = {};
-    for (const [k, x] of Object.entries(v)) out[k] = encodeTagged(x, seen);
+    for (const [k, x] of Object.entries(v)) defineEntry(out, k, encodeTagged(x, seen));
     return Object.prototype.hasOwnProperty.call(v, "$") ? { $: "object", v: out } : out;
   } finally {
     seen.delete(v);
   }
 }
 
+/** Set an own, ordinary property — `__proto__` included, which `out[k] = x` would not. */
+function defineEntry(out: Record<string, unknown>, k: string, x: unknown): void {
+  Object.defineProperty(out, k, { value: x, enumerable: true, writable: true, configurable: true });
+}
+
+const isHole = (x: unknown): boolean =>
+  typeof x === "object" && x !== null && !Array.isArray(x) && (x as Record<string, unknown>).$ === "hole" &&
+  Object.keys(x).length === 1;
+
 function decodeTagged(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(decodeTagged);
+  if (Array.isArray(v)) {
+    const out: unknown[] = new Array(v.length);
+    for (let i = 0; i < v.length; i++) if (!isHole(v[i])) out[i] = decodeTagged(v[i]);
+    return out;
+  }
   if (v === null || typeof v !== "object") return v;
   const o = v as Record<string, unknown>;
   if (!Object.prototype.hasOwnProperty.call(o, "$")) return decodeEntries(o);
@@ -276,10 +313,14 @@ function decodeTagged(v: unknown): unknown {
       return new Date(o.v);
     case "undefined":
       return undefined;
+    case "hole":
+      // Only meaningful as an array element (handled above).
+      throw new TypeError("A saved array hole is out of place.");
     case "number":
       if (o.v === "NaN") return NaN;
       if (o.v === "Infinity") return Infinity;
       if (o.v === "-Infinity") return -Infinity;
+      if (o.v === "-0") return -0;
       throw new TypeError("A saved number is malformed.");
     case "object":
       if (o.v === null || typeof o.v !== "object" || Array.isArray(o.v)) {
@@ -293,7 +334,7 @@ function decodeTagged(v: unknown): unknown {
 
 function decodeEntries(o: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(o)) out[k] = decodeTagged(x);
+  for (const [k, x] of Object.entries(o)) defineEntry(out, k, decodeTagged(x));
   return out;
 }
 

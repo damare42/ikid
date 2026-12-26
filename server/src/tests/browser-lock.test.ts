@@ -48,9 +48,9 @@ async function namesInEnvelope(raw: unknown, phrase = PHRASE): Promise<string[]>
 }
 
 /**
- * Someone's own data with one goal, saved, then locked the way item 3 will:
- * the same snapshot sealed and stored over the plain one. Leaves a fresh,
- * locked page.
+ * Someone's own data with one goal, saved, then locked: the same snapshot
+ * sealed one generation on and saved over the plain one through the
+ * compare-and-set. Leaves a fresh, locked page.
  */
 async function lockedOwnData(phrase = PHRASE): Promise<{ key: LockKey; recoveryCode: string; envelope: LockedEnvelope }> {
   setPersistBackend(backend);
@@ -59,8 +59,9 @@ async function lockedOwnData(phrase = PHRASE): Promise<{ key: LockKey; recoveryC
   await flush();
   const plain = (await backend.load())!;
   const { key, recoveryCode } = await createLock(phrase);
-  const envelope = await seal(key, plain, plain.generation ?? 0);
-  await backend.put(envelope);
+  const generation = (plain.generation ?? 0) + 1;
+  const envelope = await seal(key, { ...plain, generation }, generation);
+  expect(await backend.save(envelope, plain.generation ?? 0)).toEqual({ ok: true });
   reload();
   return { key, recoveryCode, envelope };
 }
@@ -160,8 +161,9 @@ describe("a locked page", () => {
     const plain = (await backend.load())!;
     const { key } = await createLock(PHRASE);
     // A version-2 store: its built-in rules carry the old priority.
-    const old = { ...plain, version: 2 };
-    await backend.put(await seal(key, old, plain.generation ?? 0));
+    const generation = (plain.generation ?? 0) + 1;
+    const old = { ...plain, version: 2, generation };
+    await backend.put(await seal(key, old, generation));
     reload();
     expect(await unlock({ phrase: PHRASE })).toEqual({ ok: true });
     await flush();
@@ -191,29 +193,76 @@ describe("Lock now", () => {
     expect(await goalNames()).toContain("Made just before locking");
   }, slow(30_000));
 
-  it("won't drop a change it couldn't save, unless forced", async () => {
-    let failSaves = false;
-    const inner = memoryBackend();
-    const flaky: PersistBackend = {
+  /** The memory backend, with saves that fail while `fail.on`. */
+  function flakyBackend(inner: ReturnType<typeof memoryBackend>, fail: { on: boolean }): PersistBackend {
+    return {
       load: () => inner.load(),
       save: async (r, g) => {
-        if (failSaves) throw new Error("QuotaExceededError");
+        if (fail.on) throw new Error("QuotaExceededError");
         return inner.save(r, g);
       },
       generation: () => inner.generation(),
       clear: () => inner.clear(),
     };
+  }
+
+  it("locks even when the last change couldn't be saved, keeping it locked to save later", async () => {
+    const fail = { on: false };
+    const inner = memoryBackend();
     backend = inner;
     await lockedOwnData();
-    setPersistBackend(flaky);
+    setPersistBackend(flakyBackend(inner, fail));
     await unlock({ phrase: PHRASE });
-    failSaves = true;
-    await addGoal("Not saved");
-    expect(await lockNow()).toMatchObject({ ok: false, reason: "unsaved" });
-    expect(lockState()).toBe("unlocked");
-    expect(await goalNames()).toContain("Not saved");
-    expect(await lockNow({ force: true })).toEqual({ ok: true });
+    fail.on = true;
+    await addGoal("Not saved yet");
+    expect(await lockNow()).toEqual({ ok: true, pendingSave: true });
     expect(lockState()).toBe("locked");
+    expect(db().goal).toHaveLength(0);
+    expect(await namesInEnvelope(await stored())).not.toContain("Not saved yet");
+
+    // Storage works again: the next flush saves the kept change, still locked.
+    fail.on = false;
+    await flush();
+    const raw = await stored();
+    expect(JSON.stringify(raw)).not.toContain("Not saved yet");
+    expect(await namesInEnvelope(raw)).toContain("Not saved yet");
+    expect(persistStatus().error).toBeNull();
+  }, slow(30_000));
+
+  it("a kept change still unsaved at unlock is held again, then saved", async () => {
+    const fail = { on: false };
+    const inner = memoryBackend();
+    backend = inner;
+    await lockedOwnData();
+    setPersistBackend(flakyBackend(inner, fail));
+    await unlock({ phrase: PHRASE });
+    fail.on = true;
+    await addGoal("Kept through the lock");
+    await lockNow();
+    expect(await unlock({ phrase: PHRASE })).toEqual({ ok: true });
+    expect(await goalNames()).toContain("Kept through the lock");
+    fail.on = false;
+    await flush();
+    expect(await namesInEnvelope(await stored())).toContain("Kept through the lock");
+  }, slow(30_000));
+
+  it("a kept change another tab saved over is reported on the lock screen, not written", async () => {
+    const fail = { on: false };
+    const inner = memoryBackend();
+    backend = inner;
+    const { key } = await lockedOwnData();
+    setPersistBackend(flakyBackend(inner, fail));
+    await unlock({ phrase: PHRASE });
+    fail.on = true;
+    await addGoal("Lost to the other tab");
+    await lockNow();
+    fail.on = false;
+    await otherTabSaves(key, "From the other tab");
+    await flush();
+    expect(await namesInEnvelope(await stored())).toEqual(["MY REAL GOAL", "From the other tab"]);
+    expect(persistStatus().otherTab?.lostChange).toBe(true);
+    expect((await status() as unknown as { browserStorage: { otherTab: { lostChange: boolean } } })
+      .browserStorage.otherTab.lostChange).toBe(true);
   }, slow(30_000));
 
   it("does nothing with App lock off", async () => {
@@ -224,6 +273,29 @@ describe("Lock now", () => {
 });
 
 describe("the save path never writes without a key", () => {
+  it("an envelope at the same generation is never overwritten by a plaintext save", async () => {
+    setPersistBackend(backend);
+    await startEmpty();
+    await addGoal("MY REAL GOAL");
+    await flush();
+    const plain = (await backend.load())!;
+    const g = plain.generation!;
+    const { key } = await createLock(PHRASE);
+    // Sealed at the generation it would replace: refused, so the stale
+    // plain tab's next save can't land on a locked record.
+    const same = await seal(key, plain, g);
+    expect(await backend.save(same, g)).toEqual({ ok: false, storedGeneration: g });
+    expect(isLockedEnvelope(await stored())).toBe(false);
+    // Nor can a plain record replace one at its own generation, nor go back.
+    expect((await backend.save({ ...plain, generation: g }, g)).ok).toBe(false);
+    expect((await backend.save({ ...plain, generation: g - 1 }, g)).ok).toBe(false);
+    // One on, it lands; then a stale tab's plain save at the old generation is refused.
+    const next = await seal(key, { ...plain, generation: g + 1 }, g + 1);
+    expect(await backend.save(next, g)).toEqual({ ok: true });
+    expect((await backend.save({ ...plain, generation: g + 1 }, g)).ok).toBe(false);
+    expect(await stored()).toEqual(next);
+  }, slow(30_000));
+
   it("refuses a plain save over a locked record", async () => {
     const { envelope } = await lockedOwnData();
     const wrapped = encryptedBackend(backend);
@@ -257,7 +329,7 @@ describe("records this page can't use", () => {
     expect(await unlock({ phrase: PHRASE })).toEqual({ ok: false, reason: "damaged" });
     expect(lockState()).not.toBe("unlocked");
     expect(readOnlyState()).toMatchObject({ reason: "unreadable" });
-    expect(readOnlyState()!.message).toContain("Your phrase is right, but the saved data is damaged");
+    expect(readOnlyState()!.message).toContain("Your unlock phrase or recovery code is right, but the saved data is damaged");
     expect((await status()).browserStorage.firstRun).toBe(false);
     await status409or423(addGoal("over the top"), 409);
     await status409or423(handle("POST", "/api/demo/start-own", undefined), 409);
@@ -295,7 +367,88 @@ describe("records this page can't use", () => {
   }, slow(30_000));
 });
 
+describe("unlocking after another tab changed what's stored", () => {
+  it("lock turned off elsewhere: a wrong phrase isn't 'damaged'; the page shows the data", async () => {
+    await lockedOwnData();
+    expect((await status()).browserStorage.lock).toBe("locked");
+    const generation = (await backend.generation())! + 1;
+    await backend.put({ version: SNAPSHOT_VERSION, savedAt: "", nextId: 5, generation, store: { goal: [{ id: 1, name: "Plain again" }] } });
+    expect(await unlock({ phrase: "not the phrase at all" })).toEqual({ ok: false, reason: "changed" });
+    expect(readOnlyState()).toBeNull();
+    expect(lockState()).toBe("off");
+    expect(await goalNames()).toEqual(["Plain again"]);
+  }, slow(30_000));
+
+  it("storage cleared elsewhere: not 'damaged', and nothing is written", async () => {
+    await lockedOwnData();
+    expect((await status()).browserStorage.lock).toBe("locked");
+    await backend.clear();
+    expect(await unlock({ phrase: "wrong wrong wrong" })).toEqual({ ok: false, reason: "changed" });
+    expect(readOnlyState()).toBeNull();
+    expect(lockState()).toBe("off");
+    expect((await status()).browserStorage.firstRun).toBe(true);
+    expect(await stored()).toBeNull();
+  }, slow(30_000));
+
+  it("turned off between the unlock and the load: 'changed', not 'damaged'", async () => {
+    await lockedOwnData();
+    const inner = backend;
+    let loads = 0;
+    const racing: PersistBackend = {
+      load: async () => {
+        // The first read is the unlock's; before the next, another tab turns the lock off.
+        if (++loads === 2) {
+          const generation = (await inner.generation())! + 1;
+          await inner.put({ version: SNAPSHOT_VERSION, savedAt: "", nextId: 5, generation, store: { goal: [] } });
+        }
+        return inner.load();
+      },
+      save: (r, g) => inner.save(r, g),
+      generation: () => inner.generation(),
+      clear: () => inner.clear(),
+    };
+    setPersistBackend(racing);
+    await status();
+    loads = 0;
+    expect(await unlock({ phrase: PHRASE })).toEqual({ ok: false, reason: "changed" });
+    expect(readOnlyState()).toBeNull();
+    expect(lockState()).toBe("off");
+  }, slow(30_000));
+});
+
+describe("a whole store, locked", () => {
+  it("the fully generated sample store seals and opens back exactly", async () => {
+    await reset();
+    await flush();
+    const plain = (await backend.load())!;
+    expect((plain.store as { transaction: unknown[] }).transaction.length).toBeGreaterThan(100);
+    const { key } = await createLock(PHRASE);
+    const env = await seal(key, plain, (plain.generation ?? 0) + 1);
+    const out = await unlockEnvelope<Snapshot>(env, { phrase: PHRASE });
+    expect(out.ok).toBe(true);
+    if (out.ok) expect(out.payload).toEqual(plain);
+  }, slow(60_000));
+});
+
 describe("two tabs, locked", () => {
+  it("a change waiting here when another tab locks afresh is reported on the lock screen", async () => {
+    await lockedOwnData();
+    await unlock({ phrase: PHRASE });
+    await addGoal("Waiting to be saved");
+    const generation = (await backend.generation())! + 1;
+    const fresh = await createLock("a different phrase");
+    await backend.put(await seal(fresh.key, { version: SNAPSHOT_VERSION, savedAt: "", nextId: 1, generation, store: { goal: [] } }, generation));
+    await flush();
+    expect(lockState()).toBe("locked");
+    expect(persistStatus().otherTab).toMatchObject({ lostChange: true });
+    const s = (await status()) as unknown as { browserStorage: { otherTab: { lostChange: boolean; message: string } } };
+    expect(s.browserStorage.otherTab.lostChange).toBe(true);
+    expect(s.browserStorage.otherTab.message).toContain("couldn't be kept");
+    // And it survives the unlock, for the screen after it.
+    await unlock({ phrase: "a different phrase" });
+    expect(persistStatus().otherTab?.lostChange).toBe(true);
+  }, slow(30_000));
+
   it("a stale unlocked tab picks up another tab's locked save before changing anything", async () => {
     const { key } = await lockedOwnData();
     await unlock({ phrase: PHRASE });

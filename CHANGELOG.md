@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+**App lock, underneath (nothing on screen yet)**
+
+- Locked data can't be written over by a tab that's behind: every save must
+  move the record's number on, so a stale tab's unlocked save can never land
+  on locked data. A wrong phrase after another tab turned the lock off, or
+  cleared the data, now shows what's there instead of calling it damaged.
+- Locking never drops a change. If the last change couldn't be saved, it is
+  kept locked in memory and saved on the next try or at unlock; one lost to
+  another tab is reported on the lock screen.
+- Saved data comes back exactly, `-0`, gaps in lists and a `__proto__` name
+  included. A tampered slow-down setting can no longer stall a phone for
+  more than a few seconds, and the damaged-data message fits the recovery
+  code too.
+
 **Clearer install card, backup and restore after the first phone test**
 
 - On iPhone and iPad the install card is now one line, **Add Ikid to your
