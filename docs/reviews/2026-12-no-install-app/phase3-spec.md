@@ -72,7 +72,7 @@ Use these words: **App lock**, **Unlock phrase**, **Recovery code**, **Lock now*
 | Locked file | **This backup is locked** · "Enter the unlock phrase you had when you saved it, or your recovery code." |
 | Restored into the app | "Restored. Ikid is locked with the same unlock phrase as your backup. You can turn App lock off in Settings." |
 | Auto-lock | "Lock when I've been away for [5 / 15 / 60 minutes]" |
-| Damaged | "Your phrase is right, but the saved data is damaged. Ikid hasn't changed it. Restore a backup file, or try again after reloading." (read-only, as with `unreadable`) |
+| Damaged | "Your unlock phrase or recovery code is right, but the saved data is damaged. Ikid hasn't changed it. Restore a backup file, or try again after reloading." (read-only, as with `unreadable`) |
 | What it doesn't cover | see §5, in Settings under "What App lock doesn't do" |
 
 ## 5. Trust and data-loss risks (ranked)
