@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
-import { ZodError, type ZodTypeAny, type z } from "zod";
+import { z, ZodError, type ZodTypeAny } from "zod";
+import multer from "multer";
 import { logger } from "./logger.js";
 
 export class ApiError extends Error {
@@ -36,9 +37,45 @@ export function parse<S extends ZodTypeAny>(schema: S, data: unknown): z.output<
   }
 }
 
+/**
+ * The schema for a partial update (PATCH) built from a create schema: every
+ * field optional, and no field's default applied.
+ *
+ * Use this, never `schema.partial()`, when the create schema has defaults.
+ * Since zod 4, an optional field with a default fills the default in when the
+ * key is missing, so `goalSchema.partial()` turned `{ name: "Trip" }` into
+ * `{ name: "Trip", currentSaved: 0, monthlyContribution: 0, icon: "🎯" }`, and
+ * renaming a goal wiped what had been saved towards it. A field left out of a
+ * PATCH means "leave it alone", so the defaults have to go.
+ */
+export function patchSchema<Shape extends z.ZodRawShape>(schema: z.ZodObject<Shape>) {
+  const shape: Record<string, z.ZodType> = {};
+  for (const [key, field] of Object.entries(schema.shape as unknown as Record<string, z.ZodType>)) {
+    const inner = field instanceof z.ZodDefault ? (field.unwrap() as z.ZodType) : field;
+    shape[key] = inner.optional();
+  }
+  return z.object(shape) as unknown as z.ZodObject<{
+    [K in keyof Shape]: z.ZodOptional<Shape[K] extends z.ZodDefault<infer T extends z.ZodType> ? T : Shape[K]>;
+  }>;
+}
+
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
   if (err instanceof ApiError) {
     res.status(err.status).json({ error: err.message });
+    return;
+  }
+  // A rejected upload is the user's file, not a server fault. These used to
+  // fall through to the generic 500, so dropping a statement over the size
+  // limit on the import dialog said "Internal server error".
+  if (err instanceof multer.MulterError) {
+    const tooBig = err.code === "LIMIT_FILE_SIZE";
+    res.status(tooBig ? 413 : 400).json({
+      error: tooBig
+        ? "That file is too large to upload."
+        : err.code === "LIMIT_UNEXPECTED_FILE"
+          ? `Unexpected upload field "${err.field ?? ""}" (expected: file).`
+          : `Upload rejected: ${err.message}.`,
+    });
     return;
   }
   const message = (err as Error)?.message ?? "";

@@ -12,7 +12,7 @@
  * the app's own accounting invariants, and the operations that genuinely can't
  * work in a web page say so instead of pretending.
  */
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { slow } from "./timeouts.js";
 import type { AccountDTO, CategoryDTO, TransactionDTO } from "@shared/types";
 import { DemoHttpError, handle, ready } from "../../../client/src/demo/index.js";
@@ -70,34 +70,82 @@ describe("the generated world", () => {
     // netSavings must be exactly income - spending, or the dashboard is
     // internally inconsistent. This holds on any month, finished or not.
     expect(summary.netSavings).toBeCloseTo(summary.income - summary.spending, 2);
+    // No bound on savingsRate here: the default view can be a month in
+    // progress, and a month in progress has no business being judged on it.
+    // See the next test.
   });
 
-  it("generates a plausible year — earning more than you spend, but not absurdly", async () => {
-    // Deliberately measured over *completed* months.
-    //
-    // This assertion used to run on whatever month the dashboard opened on,
-    // which is usually the current, partial one — and the sign of a partial
-    // month depends on what day you look. The demo pays salary on the 15th and
-    // the last day of the month, so between those two dates income is half a
-    // month while spending has accrued for two or three weeks, and the savings
-    // rate is legitimately negative. The test passed early in the month and
-    // failed in the middle of it, which is a property of the calendar rather
-    // than of the data.
-    //
-    // The claim worth protecting is about the generated world: a demo where
-    // you outspend your income every month sells nothing, and one saving 90%
-    // is not believable. That is a statement about finished months.
-    const months = (await get("/api/analytics/monthly?months=13")) as {
-      month: string; income: number; expenses: number; savings: number;
-    }[];
-    const current = new Date().toISOString().slice(0, 7);
-    const complete = months.filter((m) => m.month < current);
-    expect(complete.length).toBeGreaterThan(3);
+  // This assertion used to sit in the test above, against whatever month the
+  // dashboard opened on, and it failed from the 15th to the end of every month.
+  // The persona is paid on the 15th and the last day; once the first paycheck
+  // lands, the current month counts as active, opens by default, and holds one
+  // salary against two-thirds of the month's spending: a savings rate of -1% to
+  // -57%, depending on the day. It only passed in CI because nobody happened to
+  // push in the second half of a month.
+  //
+  // The property worth pinning is about the persona, not the calendar: in a
+  // finished month they spend less than they earn, but not implausibly less.
+  // So check the last complete month, and fake the clock across a whole year
+  // so the result can't depend on the day the suite runs.
+  it("saves a believable share of income in every finished month, whatever the date", async () => {
+    const failures: string[] = [];
+    try {
+      for (let m = 0; m < 12; m++) {
+        for (const day of [1, 20]) {
+          // Noon, so no timezone can move the date into a neighbouring day.
+          const now = new Date(2026, m, day, 12);
+          vi.useFakeTimers({ toFake: ["Date"] });
+          vi.setSystemTime(now);
+          // The demo generates its world once per module load, anchored to
+          // "now", so each date needs a fresh copy.
+          vi.resetModules();
+          const demo = await import("../../../client/src/demo/index.js");
+          await demo.ready();
+          // A first visit holds nothing until the person chooses sample data.
+          await demo.handle("POST", "/api/demo/load", undefined);
 
-    for (const m of complete) {
-      expect(m.savings, `${m.month} spent more than it earned`).toBeGreaterThan(0);
-      const rate = m.savings / m.income;
-      expect(rate, `${m.month} saved an implausible share`).toBeLessThan(0.75);
+          const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+          const month = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
+          const s = (await demo.handle("GET", `/api/analytics/summary?month=${month}`, undefined)) as {
+            income: number; spending: number; savingsRate: number;
+          };
+          // A demo where you spend more than you earn sells nothing, and one
+          // saving 90% is not believable.
+          if (!(s.income > 0 && s.savingsRate > 0 && s.savingsRate < 0.75)) {
+            failures.push(`on ${now.toDateString()}, ${month}: income ${s.income}, spending ${s.spending}, rate ${s.savingsRate}`);
+          }
+          vi.useRealTimers();
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(failures).toEqual([]);
+  }, slow(60_000));
+
+  // The dashboard labels an unfinished month "month to date" off this flag,
+  // rather than presenting one paycheck against most of a month's spending as
+  // how the month went.
+  it("says whether the month it summarises has finished", async () => {
+    try {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 20, 12));
+      vi.resetModules();
+      const demo = await import("../../../client/src/demo/index.js");
+      await demo.ready();
+      // A first visit holds nothing until the person chooses sample data.
+      await demo.handle("POST", "/api/demo/load", undefined);
+      const summary = (month: string) =>
+        demo.handle("GET", `/api/analytics/summary${month}`, undefined) as Promise<{ month: string; complete: boolean }>;
+
+      // On the 20th the paycheck from the 15th has landed, so the dashboard
+      // opens on the current month, which is not over.
+      expect(await summary("")).toMatchObject({ month: "2026-12", complete: false });
+      expect((await summary("?month=2026-11")).complete).toBe(true);
+      // Year to date ends today, so it never counts as finished.
+      expect((await summary("?range=ytd")).complete).toBe(false);
+    } finally {
+      vi.useRealTimers();
     }
   });
 

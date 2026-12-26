@@ -1,7 +1,7 @@
 /** CRUD for categories, merchants, accounts, tags and categorization rules. */
 import { Router } from "express";
 import { z } from "zod";
-import { asyncHandler, parse } from "../lib/errors.js";
+import { asyncHandler, parse, patchSchema } from "../lib/errors.js";
 import { categoryRepo, merchantRepo, accountRepo, tagRepo, ruleRepo } from "../repositories/index.js";
 import { prisma } from "../lib/prisma.js";
 
@@ -19,7 +19,7 @@ metaRouter.post("/categories", asyncHandler(async (req, res) => {
   res.json(await categoryRepo.create(parse(categorySchema, req.body)));
 }));
 metaRouter.patch("/categories/:id", asyncHandler(async (req, res) => {
-  res.json(await categoryRepo.update(Number(req.params.id), parse(categorySchema.partial(), req.body)));
+  res.json(await categoryRepo.update(Number(req.params.id), parse(patchSchema(categorySchema), req.body)));
 }));
 metaRouter.delete("/categories/:id", asyncHandler(async (req, res) => {
   await categoryRepo.delete(Number(req.params.id));
@@ -74,7 +74,7 @@ metaRouter.post("/accounts", asyncHandler(async (req, res) => {
   res.json(await accountRepo.create(parse(accountSchema, req.body)));
 }));
 metaRouter.patch("/accounts/:id", asyncHandler(async (req, res) => {
-  res.json(await accountRepo.update(Number(req.params.id), parse(accountSchema.partial(), req.body)));
+  res.json(await accountRepo.update(Number(req.params.id), parse(patchSchema(accountSchema), req.body)));
 }));
 metaRouter.delete("/accounts/:id", asyncHandler(async (req, res) => {
   await accountRepo.delete(Number(req.params.id));
@@ -103,7 +103,7 @@ metaRouter.post("/rules", asyncHandler(async (req, res) => {
   res.json(await ruleRepo.create({ ...body, keyword: body.keyword.toUpperCase(), source: "user" }));
 }));
 metaRouter.patch("/rules/:id", asyncHandler(async (req, res) => {
-  res.json(await ruleRepo.update(Number(req.params.id), parse(ruleSchema.partial(), req.body)));
+  res.json(await ruleRepo.update(Number(req.params.id), parse(patchSchema(ruleSchema), req.body)));
 }));
 metaRouter.delete("/rules/:id", asyncHandler(async (req, res) => {
   await ruleRepo.delete(Number(req.params.id));
