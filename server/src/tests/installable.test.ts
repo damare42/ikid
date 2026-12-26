@@ -22,6 +22,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { storageFor } from "../services/storageNamespace.js";
 
 const clientPublic = path.resolve(__dirname, "../../../client/public");
 const read = (p: string) => fs.readFileSync(path.join(clientPublic, p), "utf8");
@@ -102,24 +103,85 @@ describe("web app manifest", () => {
   });
 });
 
-/** Runs the real service worker source against a fake worker global. */
-function loadServiceWorker() {
+/**
+ * Runs the real service worker source against a fake worker global, as
+ * registered at `href` (whose `?ns=` names the build), on an origin that
+ * already holds the caches in `existing`. Records what it opens and deletes.
+ */
+function loadServiceWorker(href = "https://example.com/sw.js?ns=ikid-app", existing: string[] = []) {
   const src = read("sw.js");
   const handlers: Record<string, (e: unknown) => void> = {};
+  const opened: string[] = [];
+  const deleted: string[] = [];
   const self = {
     addEventListener: (type: string, fn: (e: unknown) => void) => { handlers[type] = fn; },
-    location: { origin: "https://example.com" },
+    location: { origin: new URL(href).origin, href },
     clients: { claim: () => Promise.resolve() },
   };
   const caches = {
-    open: () => Promise.resolve({ put: () => Promise.resolve(), add: () => Promise.resolve() }),
+    open: (name: string) => {
+      opened.push(name);
+      return Promise.resolve({
+        put: () => Promise.resolve(), add: () => Promise.resolve(), match: () => Promise.resolve(undefined),
+      });
+    },
     match: () => Promise.resolve(undefined),
-    keys: () => Promise.resolve([]),
-    delete: () => Promise.resolve(true),
+    keys: () => Promise.resolve(existing),
+    delete: (name: string) => { deleted.push(name); return Promise.resolve(true); },
   };
   new Function("self", "caches", "fetch", src)(self, caches, () => Promise.resolve(new Response("")));
-  return handlers;
+  return Object.assign(handlers, { opened, deleted });
 }
+
+/** Run a lifecycle event and wait for what it asked the browser to wait for. */
+async function runEvent(handlers: Record<string, (e: unknown) => void>, type: string): Promise<void> {
+  let waited: Promise<unknown> = Promise.resolve();
+  handlers[type]({ waitUntil: (p: Promise<unknown>) => { waited = p; } });
+  await waited;
+}
+
+describe("service worker storage is per build", () => {
+  // The demo and the app share an origin, and Cache Storage is per origin:
+  // one worker's clean-up must never delete the other's shell.
+  const everyone = [
+    storageFor("app").shellCache, storageFor("demo").shellCache, "ikid-app-shell-v0", "ikid-shell-v1", "someone-else",
+  ];
+
+  it("caches under the namespace it was registered with, named as the engine names it", async () => {
+    for (const build of ["app", "demo"] as const) {
+      const sw = loadServiceWorker(`https://example.com/x/${build}/sw.js?ns=${storageFor(build).namespace}`);
+      await runEvent(sw, "install");
+      expect(sw.opened).toEqual([storageFor(build).shellCache]);
+    }
+    // The installed app registers with its own (plain) namespace.
+    const installed = loadServiceWorker("https://localhost:3001/sw.js?ns=ikid");
+    await runEvent(installed, "install");
+    expect(installed.opened).toEqual([storageFor("server").shellCache]);
+  });
+
+  it("on activate deletes only its own older shells", async () => {
+    const app = loadServiceWorker("https://example.com/app/sw.js?ns=ikid-app", everyone);
+    await runEvent(app, "activate");
+    expect(app.deleted).toEqual(["ikid-app-shell-v0"]);
+
+    // The demo also clears the cache it used before namespacing, which on the
+    // hosted site only it ever wrote.
+    const demo = loadServiceWorker("https://example.com/demo/sw.js?ns=ikid-demo", everyone);
+    await runEvent(demo, "activate");
+    expect(demo.deleted).toEqual(["ikid-shell-v1"]);
+  });
+
+  it("ignores a namespace that isn't a plain name", async () => {
+    const sw = loadServiceWorker("https://example.com/sw.js?ns=../../x");
+    await runEvent(sw, "install");
+    expect(sw.opened).toEqual(["ikid-shell-v1"]);
+  });
+
+  it("looks things up only in its own cache, never across the origin", () => {
+    // A bare caches.match() would search the other build's cache too.
+    expect(read("sw.js")).not.toMatch(/caches\.match\(/);
+  });
+});
 
 describe("service worker", () => {
   const handlers = loadServiceWorker();

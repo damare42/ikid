@@ -5,20 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>ikid — local-first personal finance</title>
 <meta name="description" content="Understand your money without handing it to anyone. ikid imports your bank statements, categorises them, and plans your future — entirely on your own machine. Free and open source." />
-<link rel="canonical" href="https://damare42.github.io/ikid/" />
+<link rel="canonical" href="https://www.moneychecked.com/" />
 
 <!-- Social preview. og:image is a file in this repo, not a CDN. -->
 <meta property="og:type" content="website" />
 <meta property="og:site_name" content="ikid" />
 <meta property="og:title" content="ikid — local-first personal finance" />
 <meta property="og:description" content="Your bank statements, categorised and planned — entirely on your own machine. No cloud account, no bank logins, no tracking." />
-<meta property="og:url" content="https://damare42.github.io/ikid/" />
-<meta property="og:image" content="https://damare42.github.io/ikid/og.png" />
+<meta property="og:url" content="https://www.moneychecked.com/" />
+<meta property="og:image" content="https://www.moneychecked.com/og.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta property="og:image:alt" content="ikid — understand your money without handing it to anyone." />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:image" content="https://damare42.github.io/ikid/og.png" />
+<meta name="twitter:image" content="https://www.moneychecked.com/og.png" />
 
 <meta name="theme-color" content="#f3f2f2" media="(prefers-color-scheme: light)" />
 <meta name="theme-color" content="#161514" media="(prefers-color-scheme: dark)" />
@@ -78,6 +78,8 @@
   .nav{display:flex;align-items:center;gap:20px;height:64px}
   .nav a{color:var(--text);text-decoration:none;font-size:13px;font-weight:600}
   .nav a:hover{color:var(--accent-ink)}
+  /* The header's "Use Ikid": .nav a would otherwise win and draw it dark on red. */
+  .nav a.btn-primary,.nav a.btn-primary:hover{color:#fff}
   .nav .hide-sm{display:none}
   @media(min-width:700px){ .nav .hide-sm{display:inline} }
   .brand{display:flex;align-items:center;gap:9px;font-weight:800;font-size:20px;letter-spacing:-.03em;margin-right:auto}
@@ -87,10 +89,10 @@
   .btn-primary:hover{background:var(--accent-ink)}
   .btn-ghost{border-color:var(--line);color:var(--text)}
   .btn-ghost:hover{background:color-mix(in srgb,var(--text) 6%,transparent)}
-  @media (prefers-color-scheme: dark){ .btn-primary{color:#201e1d} }
+  @media (prefers-color-scheme: dark){ .btn-primary,.nav a.btn-primary,.nav a.btn-primary:hover{color:#201e1d} }
 
   /* Hero */
-  .hero{padding:72px 0 56px;display:grid;gap:44px;align-items:center}
+  .hero{padding:72px 24px 56px;display:grid;gap:44px;align-items:center}
   @media(min-width:900px){ .hero{grid-template-columns:1.05fr .95fr} }
   .hero p.lead{font-size:19px;max-width:56ch;margin-top:18px}
   .cta{display:flex;flex-wrap:wrap;gap:12px;margin-top:26px}
@@ -190,8 +192,9 @@
     <a class="hide-sm" href="#features">Features</a>
     <a class="hide-sm" href="#privacy">Privacy</a>
     <a class="hide-sm" href="#start">Install</a>
+    <a class="hide-sm" href="demo/">Demo</a>
     <a class="btn btn-ghost" href="https://github.com/damare42/ikid">GitHub</a>
-    <a class="btn btn-primary" href="demo/">Live demo</a>
+    <a class="btn btn-primary" href="app/">Use Ikid</a>
   </div>
 </header>
 
@@ -206,14 +209,15 @@
         No cloud account. No bank logins. No tracking.
       </p>
       <div class="cta">
-        <a class="btn btn-primary" href="demo/">Try the live demo →</a>
-        <a class="btn btn-ghost" href="#start">Install it</a>
-        <a class="btn btn-ghost" href="https://github.com/damare42/ikid">View source</a>
+        <a class="btn btn-primary" href="app/">Use Ikid →</a>
+        <a class="btn btn-ghost" href="demo/">Try the demo</a>
+        <a class="btn btn-ghost" href="#start">Install the desktop version (advanced)</a>
       </div>
       <p class="note">
-        The demo is the <strong>real app</strong>, running entirely in your browser on two years of
-        invented data — every screen, every filter, every chart. Nothing is uploaded and nothing is
-        installed. Free and open source (MIT).
+        <strong>Use Ikid</strong> runs entirely in your browser and keeps your data there, on your
+        device. Nothing is uploaded and there's no account. You can add it to your home screen like an app.
+        The <strong>demo</strong> is the same app on two years of invented data; it forgets everything
+        when you reload. Free and open source (MIT).
       </p>
       <div class="badges">
         <span class="badge">🔒 Your data never leaves your machine</span>

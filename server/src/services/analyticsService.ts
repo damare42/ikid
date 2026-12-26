@@ -14,6 +14,9 @@ import { budgetStatus } from "./budgetService.js";
 import type { DashboardSummary, MonthlyPoint } from "../../../shared/types.js";
 import { financialHealth } from "./healthCore.js";
 import { monthKeyOfDate, resolveMonth, type MonthActivity } from "./periodCore.js";
+import {
+  addDays, addMonths, daysInMonth, endOfDay, monthEnd, monthStart, today, yearMonthOf, ymdOf,
+} from "./calendar.js";
 import { findRecurring, type RecurringCharge, type RecurringPayment } from "./recurringCore.js";
 // Definitions, not arithmetic — and shared, so the demo can't hold a second copy.
 import { CSP_BUCKETS, isFixedCost } from "./cspCore.js";
@@ -49,12 +52,12 @@ export { isExpense, isIncome, isInvestment, isTransferTxn } from "./analyticsTyp
 const monthKey = monthKeyOf;
 
 export async function monthlySeries(months = 12): Promise<MonthlyPoint[]> {
-  const now = new Date();
-  const from = new Date(now.getFullYear(), now.getMonth() - (months - 1), 1);
+  const now = today();
+  const from = addMonths(now, -(months - 1));
   const txns = await loadSlim(from);
   const map = new Map<string, MonthlyPoint>();
   for (let i = 0; i < months; i++) {
-    const d = new Date(from.getFullYear(), from.getMonth() + i, 1);
+    const d = addMonths(from, i);
     if (d > now) break;
     map.set(monthKey(d), { month: monthKey(d), income: 0, expenses: 0, savings: 0, investments: 0 });
   }
@@ -75,16 +78,12 @@ export async function monthlySeries(months = 12): Promise<MonthlyPoint[]> {
 }
 
 export async function weeklySeries(weeks = 12) {
-  const now = new Date();
-  const from = new Date(now);
-  from.setDate(from.getDate() - weeks * 7);
+  const from = addDays(today(), -weeks * 7);
   const txns = await loadSlim(from);
   const map = new Map<string, { week: string; spending: number }>();
   for (const t of txns) {
     if (!isExpense(t)) continue;
-    const d = new Date(t.date);
-    d.setDate(d.getDate() - d.getDay()); // week starts Sunday
-    const key = d.toISOString().slice(0, 10);
+    const key = ymdOf(addDays(t.date, -t.date.getUTCDay())); // week starts Sunday
     const p = map.get(key) ?? { week: key, spending: 0 };
     p.spending = round2(p.spending + -t.amount);
     map.set(key, p);
@@ -96,7 +95,7 @@ export async function yearlySeries() {
   const txns = await loadSlim();
   const map = new Map<string, MonthlyPoint>();
   for (const t of txns) {
-    const key = String(t.date.getFullYear());
+    const key = String(t.date.getUTCFullYear());
     const p = map.get(key) ?? { month: key, income: 0, expenses: 0, savings: 0, investments: 0 };
     if (isIncome(t)) p.income = round2(p.income + t.amount);
     if (isExpense(t)) p.expenses = round2(p.expenses + -t.amount);
@@ -203,7 +202,7 @@ export async function recurringPayments(): Promise<RecurringPayment[]> {
 }
 
 export async function heatmap(year: number) {
-  const txns = await loadSlim(new Date(year, 0, 1), new Date(year, 11, 31, 23, 59, 59));
+  const txns = await loadSlim(monthStart(year, 1), monthEnd(year, 12));
   const map = new Map<string, number>();
   for (const t of txns) {
     if (!isExpense(t)) continue;
@@ -219,15 +218,15 @@ export async function heatmap(year: number) {
  * Percentages are of take-home income for the period.
  */
 export async function cspBreakdown(month?: string, ytd = false) {
-  const now = new Date();
+  const now = today();
   // Same default as the dashboard, so an API caller who names no month gets a
   // spending plan for the period the summary is describing.
-  const resolved = ytd ? undefined : resolveMonth(month, await monthActivity(), now);
+  const resolved = ytd ? undefined : resolveMonth(month, await monthActivity());
   const [y, m] = resolved
     ? resolved.split("-").map(Number)
-    : [now.getFullYear(), now.getMonth() + 1];
-  const from = ytd ? new Date(y, 0, 1) : new Date(y, m - 1, 1);
-  const to = ytd ? now : new Date(y, m, 0, 23, 59, 59);
+    : yearMonthOf(now);
+  const from = monthStart(y, ytd ? 1 : m);
+  const to = ytd ? endOfDay(now) : monthEnd(y, m);
   const txns = await loadSlim(from, to);
 
   type CatRow = { id: number | null; name: string; color: string; total: number; count: number };
@@ -276,12 +275,10 @@ export async function cspBreakdown(month?: string, ytd = false) {
   }));
   const allocated = round2(buckets.reduce((s, b) => s + b.total, 0));
 
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   return {
     month: ytd ? `${y}-YTD` : `${y}-${String(m).padStart(2, "0")}`,
-    from: localDate(from),
-    to: localDate(to),
+    from: ymdOf(from),
+    to: ymdOf(to),
     income: round2(income),
     allocated,
     unallocated: round2(income - allocated),
@@ -291,16 +288,14 @@ export async function cspBreakdown(month?: string, ytd = false) {
     // against them says nothing — fixed costs land on the 1st and read as
     // 100%, guilt-free spending reads as 0%, and the app draws confident
     // conclusions from an accounting period it has barely started.
-    complete: to.getTime() < Date.now(),
+    complete: to.getTime() < now.getTime(),
   };
 }
 
 /** Income and expense breakdown (by category) for a single month. */
 export async function monthBreakdown(ym: string) {
   const [y, m] = ym.split("-").map(Number);
-  const from = new Date(y, m - 1, 1);
-  const to = new Date(y, m, 0, 23, 59, 59);
-  const txns = await loadSlim(from, to);
+  const txns = await loadSlim(monthStart(y, m), monthEnd(y, m));
 
   type Row = { id: number | null; name: string; color: string; total: number; count: number };
   const income = new Map<string, Row>();
@@ -322,7 +317,7 @@ export async function monthBreakdown(ym: string) {
   return {
     month: ym,
     from: `${y}-${pad(m)}-01`,
-    to: `${y}-${pad(m)}-${pad(new Date(y, m, 0).getDate())}`,
+    to: `${y}-${pad(m)}-${pad(daysInMonth(y, m))}`,
     income: sort(income),
     expenses: sort(expenses),
     investments: sort(investments),
@@ -376,16 +371,16 @@ export async function monthActivity(): Promise<MonthActivity[]> {
 }
 
 export async function dashboardSummary(month?: string, ytd = false): Promise<DashboardSummary> {
-  const now = new Date();
+  const now = today();
   // With no month asked for, open on one that has something in it — see
   // periodCore. Today's month is empty for the first day or two of every month.
-  const resolved = ytd ? undefined : resolveMonth(month, await monthActivity(), now);
+  const resolved = ytd ? undefined : resolveMonth(month, await monthActivity());
   const [y, m] = resolved
     ? resolved.split("-").map(Number)
-    : [now.getFullYear(), now.getMonth() + 1];
+    : yearMonthOf(now);
   // Year-to-date mode: Jan 1 of the selected (or current) year through today.
-  const from = ytd ? new Date(y, 0, 1) : new Date(y, m - 1, 1);
-  const to = ytd ? now : new Date(y, m, 0, 23, 59, 59);
+  const from = monthStart(y, ytd ? 1 : m);
+  const to = ytd ? endOfDay(now) : monthEnd(y, m);
   const txns = await loadSlim(from, to);
 
   let income = 0;
@@ -419,10 +414,7 @@ export async function dashboardSummary(month?: string, ytd = false): Promise<Das
   });
 
   // Budgets are monthly by nature — in YTD mode, show the current month's status.
-  const budgets = await budgetStatus(
-    ytd ? now.getFullYear() : y,
-    ytd ? now.getMonth() + 1 : m,
-  );
+  const budgets = await budgetStatus(...(ytd ? yearMonthOf(now) : [y, m] as [number, number]));
   const netSavings = round2(income - spending);
   const savingsRate = income > 0 ? Math.max(-1, netSavings / income) : 0;
 
@@ -435,14 +427,10 @@ export async function dashboardSummary(month?: string, ytd = false): Promise<Das
     categoryTotals: [...catTotals.values()],
   });
 
-  // Build local-date strings (avoid toISOString timezone shifts).
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const localDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-
   return {
     month: ytd ? `${y}-YTD` : `${y}-${String(m).padStart(2, "0")}`,
-    from: localDate(from),
-    to: localDate(to),
+    from: ymdOf(from),
+    to: ymdOf(to),
     income: round2(income),
     spending: round2(spending),
     netSavings,

@@ -8,14 +8,15 @@
  */
 import { categoryBreakdown, merchantBreakdown, monthlySeries, recurringPayments } from "./analyticsService.js";
 import { buildInsights } from "./insightsCore.js";
+import { monthEnd, monthStart, today, yearMonthOf } from "./calendar.js";
 import type { InsightDTO } from "../../../shared/types.js";
 
 export async function generateInsights(): Promise<InsightDTO[]> {
-  const now = new Date();
-  const curFrom = new Date(now.getFullYear(), now.getMonth() - 1, 1); // last full month
-  const curTo = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
-  const prevFrom = new Date(now.getFullYear(), now.getMonth() - 2, 1);
-  const prevTo = new Date(now.getFullYear(), now.getMonth() - 1, 0, 23, 59, 59);
+  const [y, m] = yearMonthOf(today());
+  const curFrom = monthStart(y, m - 1); // last full month
+  const curTo = monthEnd(y, m - 1);
+  const prevFrom = monthStart(y, m - 2);
+  const prevTo = monthEnd(y, m - 2);
 
   const [currentCategories, previousCategories, currentMerchants, previousMerchants, series, recurring] =
     await Promise.all([

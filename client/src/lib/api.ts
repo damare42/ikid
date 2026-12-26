@@ -1,4 +1,5 @@
 /** Tiny typed fetch wrapper for the Ikid API. */
+import { announceDataChanged, changesData } from "./appEvents";
 
 export class ApiRequestError extends Error {
   constructor(
@@ -39,7 +40,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       try { body = JSON.parse(init.body); } catch { body = init.body; }
     }
     try {
-      return (await handle(method, path, body)) as T;
+      const result = (await handle(method, path, body)) as T;
+      // The backup reminder and the banner refetch on this, so a transaction
+      // added by hand shows up in "N new since your last backup" straight away.
+      if (changesData(method, path)) announceDataChanged();
+      return result;
     } catch (e) {
       if (e instanceof DemoHttpError) throw new ApiRequestError(e.status, e.message);
       throw new ApiRequestError(500, (e as Error).message);
@@ -65,6 +70,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiRequestError(res.status, msg);
   }
   return res.json() as Promise<T>;
+}
+
+/**
+ * Write any change still waiting to be saved in this browser, now. Before an
+ * update reloads the page (lib/shellUpdate.ts). Nothing to do when a server
+ * holds the data.
+ */
+export async function flushSaves(): Promise<void> {
+  if (import.meta.env.VITE_IKID_DEMO === "1") {
+    const { flush } = await import("@demo");
+    await flush();
+  }
 }
 
 export const api = {

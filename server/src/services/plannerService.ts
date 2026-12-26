@@ -7,6 +7,7 @@
 import { prisma } from "../lib/prisma.js";
 import { logger } from "../lib/logger.js";
 import { monthlySeries, categoryBreakdown } from "./analyticsService.js";
+import { addMonths, endOfDay, today } from "./calendar.js";
 import {
   parseStatsIntent, profileAverages, statsFromSeries, type Profile, type ScenarioResult,
 } from "./scenarios.js";
@@ -29,9 +30,8 @@ export async function buildProfile(windowMonths = 12): Promise<Profile> {
   const n = averages.monthsOfData;
 
   // Current housing cost: average Housing/Rent/Mortgage spend over the window
-  const now = new Date();
-  const from = new Date(now.getFullYear(), now.getMonth() - n, 1);
-  const cats = await categoryBreakdown(from, now);
+  const now = today();
+  const cats = await categoryBreakdown(addMonths(now, -n), endOfDay(now));
   const housingTotal = cats
     .filter((c) => ["housing", "rent", "mortgage"].includes(c.name.toLowerCase()))
     .reduce((s, c) => s + c.total, 0);

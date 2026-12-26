@@ -1,0 +1,8 @@
+# Check out text files with LF everywhere, Windows included. Several tests
+# read source files and match on "\n"; with CRLF on a Windows checkout they
+# failed there only.
+* text=auto eol=lf
+*.png binary
+*.pdf binary
+*.ico binary
+*.db binary

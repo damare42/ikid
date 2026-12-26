@@ -9,7 +9,7 @@
  * disagree with the product about the only thing it exists to demonstrate.
  *
  * Kept import-free on purpose — anything imported here gets pulled into the
- * browser bundle too.
+ * browser bundle too. (calendar.ts, re-exported below, is itself dependency-free.)
  */
 
 export interface SlimTxn {
@@ -39,7 +39,7 @@ export const isExpense = (t: SlimTxn): boolean =>
 
 export const isIncome = (t: SlimTxn): boolean => t.amount > 0 && !isTransferTxn(t);
 
-export const monthKeyOf = (d: Date): string =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+/** The month of a stored date — see calendar.ts for why this is UTC. */
+export { monthKeyOf } from "./calendar.js";
 
 export const round2 = (n: number): number => Math.round(n * 100) / 100;

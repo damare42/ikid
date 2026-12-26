@@ -190,6 +190,31 @@ export async function switchProfile(rawName: string): Promise<void> {
 }
 
 /**
+ * Every Prisma model, in an order that deletes children before their parents.
+ * A new profile starts as a copy of the active database, so anything missing
+ * here would leak one person's rows into another's profile; a test checks the
+ * list against schema.prisma.
+ */
+export const PROFILE_WIPE_ORDER = [
+  "transaction",
+  "import",
+  "rule",
+  "budget",
+  "goal",
+  "investmentQuarter",
+  "assetSnapshot",
+  "asset",
+  "tag",
+  "merchantAlias",
+  "merchant",
+  "category",
+  "account",
+  "setting",
+  "conversation",
+  "savedCalculation",
+] as const;
+
+/**
  * Create a new empty profile. The schema is cloned by copying the active
  * profile's database file, then all rows are wiped and defaults re-seeded.
  */
@@ -203,18 +228,12 @@ export async function createProfile(rawName: string): Promise<string> {
 
   fs.copyFileSync(source, target);
   const client = clientFor(name);
-  // FK-safe wipe order
-  await client.transaction.deleteMany();
-  await client.import.deleteMany();
-  await client.rule.deleteMany();
-  await client.budget.deleteMany();
-  await client.goal.deleteMany();
-  await client.tag.deleteMany();
-  await client.merchant.deleteMany();
-  await client.category.deleteMany();
-  await client.account.deleteMany();
-  await client.setting.deleteMany();
-  await client.conversation.deleteMany();
+  // Wipe every row, children before parents, then VACUUM so the copied file
+  // keeps none of the other profile's data in its free pages either.
+  for (const model of PROFILE_WIPE_ORDER) {
+    await (client as unknown as Record<string, { deleteMany(): Promise<unknown> }>)[model].deleteMany();
+  }
+  await client.$executeRawUnsafe("VACUUM");
   const { seedDefaults } = await import("../services/seedDefaults.js");
   await seedDefaults(client);
   getProfileId(name); // assign the permanent account ID at birth

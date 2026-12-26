@@ -13,7 +13,7 @@ const usage = await import("../services/usageService.js");
 
 const FILE = usage._eventsFileForTests();
 beforeEach(() => { try { fs.unlinkSync(FILE); } catch { /* noop */ } });
-afterAll(() => fs.rmSync(TMP, { recursive: true, force: true }));
+afterAll(() => fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 function seed(events: { user: string; event: string; daysAgo: number }[]) {
   const lines = events.map((e) => JSON.stringify({

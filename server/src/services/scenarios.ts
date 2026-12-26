@@ -3,6 +3,7 @@
  * unit-tested); the optional local LLM only handles language, never numbers.
  */
 
+import { addMonths, monthKeyOf, today } from "./calendar.js";
 import { compoundGrowth } from "./finmath.js";
 
 export interface Profile {
@@ -36,9 +37,7 @@ export function loanMonthly(principal: number, annualRatePct: number, years: num
 }
 
 function monthLabel(offset: number): string {
-  const d = new Date();
-  const m = new Date(d.getFullYear(), d.getMonth() + offset, 1);
-  return `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, "0")}`;
+  return monthKeyOf(addMonths(today(), offset));
 }
 
 /** Project liquid savings for 24 months: baseline vs scenario (one-time hit at month `hitMonth`, then new monthly savings). */
@@ -332,7 +331,7 @@ export function parseWindowMonths(text: string): number | null {
     const n = WORD_NUMBERS[m[1]] ?? parseInt(m[1]);
     if (!isNaN(n) && n >= 1) return Math.min(24, n);
   }
-  if (/(year to date|ytd|this year)/.test(t)) return new Date().getMonth() + 1;
+  if (/(year to date|ytd|this year)/.test(t)) return today().getUTCMonth() + 1;
   return null;
 }
 
@@ -350,7 +349,7 @@ export function parseStatsIntent(text: string): { months: number } | null {
   if (/\b(house|home|car|wedding|cover|emergency|stop work|quit|invest|compound)\b/.test(t)) return null;
   const m = t.match(/last\s+(\d+)\s*month/);
   if (m) return { months: Math.min(24, Math.max(1, parseInt(m[1]))) };
-  if (/(year to date|ytd|this year)/.test(t)) return { months: new Date().getMonth() + 1 };
+  if (/(year to date|ytd|this year)/.test(t)) return { months: today().getUTCMonth() + 1 };
   return { months: 6 };
 }
 
@@ -497,15 +496,26 @@ export function statsFromSeries(text: string, series: MonthTotals[]): ScenarioRe
  * Split out for the same reason as `runScenario`: the demo has its own series
  * and must not compute its averages a second, slightly different way.
  */
-export function profileAverages(series: MonthTotals[]): {
+export function profileAverages(
+  series: MonthTotals[],
+  currentMonth: string = new Date().toISOString().slice(0, 7),
+): {
   avgMonthlyIncome: number; avgMonthlyExpenses: number; avgMonthlySavings: number;
   savingsRate: number; monthsOfData: number;
 } {
-  const complete = series.slice(0, -1);
+  // Only the month we're in is unfinished. The server's series ends there, but
+  // the browser's ends at the latest month with data — dropping that one
+  // unconditionally threw away someone's only imported month and planned on $0.
+  const lastIsPartial = series.length > 0 && series[series.length - 1].month === currentMonth;
+  const complete = lastIsPartial ? series.slice(0, -1) : series;
   // Months before the user's data starts have no activity and would drag the
   // averages toward zero.
-  const active = complete.filter((p) => p.income > 0 || p.expenses > 0);
-  const src = active.length > 0 ? active : complete.length > 0 ? complete : series;
+  const isActive = (p: MonthTotals) => p.income > 0 || p.expenses > 0;
+  const active = complete.filter(isActive);
+  // Nothing finished yet (only this month has data): use what there is rather
+  // than an average of empty months.
+  const activeAny = series.filter(isActive);
+  const src = active.length > 0 ? active : activeAny.length > 0 ? activeAny : complete.length > 0 ? complete : series;
   const n = Math.max(1, src.length);
   const avgIncome = src.reduce((s, p) => s + p.income, 0) / n;
   const avgExpenses = src.reduce((s, p) => s + p.expenses, 0) / n;

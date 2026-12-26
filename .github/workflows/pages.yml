@@ -1,9 +1,10 @@
 # Publishes site/ to GitHub Pages on every push to main.
 #
 # The marketing site is a single static HTML file. The hosted demo under
-# site/demo/ is not: it is built here from client/, shared/ and the pure
-# engines in server/src/services/, and site/demo/ is gitignored precisely so
-# that a stale build can't be committed.
+# site/demo/ and the browser app under site/app/ are not: they are built here
+# from client/, shared/ and the pure engines in server/src/services/, and both
+# directories are gitignored precisely so that a stale build can't be
+# committed.
 #
 # There is deliberately no `paths` filter. There used to be — `["site/**"]` —
 # which meant the workflow watched the one directory the demo is *not* built
@@ -72,13 +73,18 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
-      # build:demo ends by running scripts/verify-demo-build.mjs, which checks
-      # what a visitor actually receives: real utility classes in the
-      # stylesheet, the demo dataset present, no server database code, and
-      # asset URLs matching the deploy base. A build can succeed and still be
-      # unusable — that already happened once — so the deploy fails here rather
-      # than shipping it.
-      - run: npm run build:demo
+      # build:site builds both browser builds of the client, side by side on
+      # one origin: the demo into site/demo/ (sample data, keeps nothing, not
+      # installable) and the app into site/app/ (keeps data in the browser,
+      # installable). Each ends by running its verifier —
+      # scripts/verify-demo-build.mjs and scripts/verify-app-build.mjs — which
+      # check what a visitor actually receives: real utility classes in the
+      # stylesheet, no server database code, asset URLs matching the deploy
+      # base, each build's own storage namespace, no IndexedDB in the demo,
+      # and a manifest scoped to the app. A build can succeed and still be
+      # unusable — that already happened once — so the deploy fails here
+      # rather than shipping it.
+      - run: npm run build:site
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

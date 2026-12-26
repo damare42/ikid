@@ -5,6 +5,7 @@
  */
 import { prisma } from "../lib/prisma.js";
 import { loanPayoff } from "./finmath.js";
+import { addMonths, dayOf, endOfDay, monthKeyOf, today } from "./calendar.js";
 import type { AssetDTO, AssetKind, NetWorthPoint, NetWorthSummary } from "../../../shared/types.js";
 
 const LIABILITY_KINDS = new Set(["mortgage", "loan", "credit"]);
@@ -34,6 +35,7 @@ function toDTO(a: any): AssetDTO {
     icon: a.icon,
     units: a.units,
     unitPrice: a.unitPrice,
+    accountType: a.accountType ?? null,
     ratePct: a.ratePct,
     monthlyPayment: a.monthlyPayment,
     notes: a.notes,
@@ -83,17 +85,12 @@ export async function history(months = 24): Promise<NetWorthPoint[]> {
     .reduce<Date | null>((min, s) => (min === null || s.date < min ? s.date : min), null);
   if (!firstSnap) return [];
 
-  const now = new Date();
-  const start = new Date(
-    Math.max(
-      new Date(now.getFullYear(), now.getMonth() - (months - 1), 1).getTime(),
-      new Date(firstSnap.getFullYear(), firstSnap.getMonth(), 1).getTime(),
-    ),
-  );
+  const now = today();
+  const start = new Date(Math.max(addMonths(now, -(months - 1)).getTime(), addMonths(firstSnap, 0).getTime()));
 
   const points: NetWorthPoint[] = [];
-  for (let d = new Date(start); d <= now; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
-    const monthEnd = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59);
+  for (let d = start; d <= now; d = addMonths(d, 1)) {
+    const monthEnd = new Date(addMonths(d, 1).getTime() - 1);
     let assetsTotal = 0;
     let liabTotal = 0;
     for (const a of assets) {
@@ -108,7 +105,7 @@ export async function history(months = 24): Promise<NetWorthPoint[]> {
       else assetsTotal += value;
     }
     points.push({
-      month: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`,
+      month: monthKeyOf(d),
       assets: r2(assetsTotal),
       liabilities: r2(liabTotal),
       netWorth: r2(assetsTotal - liabTotal),
@@ -124,6 +121,7 @@ export interface CreateAssetInput {
   icon?: string;
   units?: number | null;
   unitPrice?: number | null;
+  accountType?: string | null;
   ratePct?: number | null;
   monthlyPayment?: number | null;
   notes?: string | null;
@@ -138,10 +136,23 @@ export async function createAsset(input: CreateAssetInput): Promise<AssetDTO> {
       icon: input.icon || DEFAULT_ICONS[input.kind] || "💰",
       units: input.units ?? null,
       unitPrice: input.unitPrice ?? null,
+      // Only meaningful on investments; storing it elsewhere would make the
+      // retirement prefill pick up a car.
+      accountType: input.kind === "investment" ? (input.accountType ?? null) : null,
       ratePct: input.ratePct ?? null,
       monthlyPayment: input.monthlyPayment ?? null,
       notes: input.notes ?? null,
-      snapshots: { create: { value: Math.abs(input.value) } },
+      // A zero opening value writes no snapshot.
+      //
+      // A snapshot asserts "this was worth X on this date", and a zero dated
+      // today is almost always a placeholder rather than a fact — you are
+      // adding an account you already hold and intend to fill in. It also
+      // outranks everything you then back-fill: the asset's displayed value is
+      // its latest snapshot, so today's placeholder zero beats last quarter's
+      // real balance and the account reads as empty.
+      ...(input.value === 0
+        ? {}
+        : { snapshots: { create: { value: Math.abs(input.value), date: today() } } }),
     },
     include: { snapshots: { orderBy: { date: "desc" }, take: 2 } },
   });
@@ -164,10 +175,11 @@ export async function updateAsset(
 
 /** Record a new value (optionally back-dated). Same-day snapshots replace. */
 export async function addSnapshot(assetId: number, value: number, date?: string): Promise<AssetDTO> {
-  const when = date ? new Date(date + "T12:00:00") : new Date();
-  const dayStart = new Date(when.getFullYear(), when.getMonth(), when.getDate());
-  const dayEnd = new Date(when.getFullYear(), when.getMonth(), when.getDate(), 23, 59, 59);
-  await prisma.assetSnapshot.deleteMany({ where: { assetId, date: { gte: dayStart, lte: dayEnd } } });
+  // A calendar day like every other stored date (see calendar.ts). This used
+  // to be local noon, or the moment of saving — which, saved on a western
+  // evening, was already tomorrow in UTC and showed up as tomorrow's value.
+  const when = date ? dayOf(date) : today();
+  await prisma.assetSnapshot.deleteMany({ where: { assetId, date: { gte: when, lte: endOfDay(when) } } });
   await prisma.assetSnapshot.create({ data: { assetId, value: Math.abs(value), date: when } });
   const asset = await prisma.asset.findUniqueOrThrow({
     where: { id: assetId },

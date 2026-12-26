@@ -18,5 +18,10 @@ export default defineConfig({
   },
   test: {
     include: ["src/tests/**/*.test.ts"],
+    // Runs the in-browser API as the browser app (see the file).
+    setupFiles: ["src/tests/setup.ts"],
+    // CI's Windows runner writes SQLite files several times slower than
+    // Linux or macOS; see src/tests/timeouts.ts for the per-test limits.
+    ...(process.platform === "win32" ? { testTimeout: 20_000, hookTimeout: 60_000 } : {}),
   },
 });

@@ -5,6 +5,8 @@
  */
 import { prisma } from "../lib/prisma.js";
 import { logger } from "../lib/logger.js";
+import { aliasKey } from "./merchantCore.js";
+import { mayHoldLegacyHashes, restoreHasher } from "./hashRecovery.js";
 import {
   emptySummary, importKey, parseExportDocument, referencedNames, toExportDocument,
   type ExportDocument, type ImportSummary, type RawSnapshot,
@@ -18,7 +20,7 @@ export async function buildExport(meta: { profile?: string; appVersion?: string 
   ] = await Promise.all([
     prisma.account.findMany({ orderBy: { name: "asc" } }),
     prisma.category.findMany({ orderBy: { name: "asc" } }),
-    prisma.merchant.findMany({ orderBy: { name: "asc" } }),
+    prisma.merchant.findMany({ orderBy: { name: "asc" }, include: { aliases: true } }),
     prisma.tag.findMany({ orderBy: { name: "asc" } }),
     prisma.import.findMany({ orderBy: { importedAt: "asc" }, include: { account: true } }),
     prisma.transaction.findMany({
@@ -30,9 +32,9 @@ export async function buildExport(meta: { profile?: string; appVersion?: string 
     prisma.goal.findMany({ orderBy: { createdAt: "asc" } }),
     prisma.asset.findMany({
       orderBy: { name: "asc" },
-      include: { snapshots: { orderBy: { date: "asc" } } },
+      include: { snapshots: { orderBy: { date: "asc" } }, quarters: true },
     }),
-    prisma.setting.findMany(),
+    prisma.setting.findMany({ where: { key: { notIn: [...KEPT_SETTINGS] } } }),
     prisma.savedCalculation.findMany({ orderBy: { createdAt: "asc" } }),
     prisma.conversation.findMany({ orderBy: { createdAt: "asc" } }),
   ]);
@@ -47,6 +49,14 @@ export async function buildExport(meta: { profile?: string; appVersion?: string 
 }
 
 export type ImportMode = "merge" | "replace";
+
+/**
+ * Settings that describe this database rather than the user's data, so a
+ * backup neither carries them nor overwrites them. `dedupeHashVersion` says
+ * which hash format the rows here are in (hashMigration.ts); taking another
+ * database's value could skip or repeat that migration.
+ */
+const KEPT_SETTINGS: ReadonlySet<string> = new Set(["dedupeHashVersion"]);
 
 /**
  * Write a document into the active profile.
@@ -64,20 +74,25 @@ export async function importExport(input: unknown, mode: ImportMode = "merge"): 
   const summary = emptySummary();
 
   if (mode === "replace") {
-    // FK-safe order.
+    // FK-safe order: rows that point at others go first. Every table the file
+    // restores is cleared, so nothing from before survives a replace.
     await prisma.transaction.deleteMany();
     await prisma.assetSnapshot.deleteMany();
+    await prisma.investmentQuarter.deleteMany();
     await prisma.asset.deleteMany();
     await prisma.import.deleteMany();
     await prisma.rule.deleteMany();
     await prisma.budget.deleteMany();
     await prisma.goal.deleteMany();
     await prisma.tag.deleteMany();
+    await prisma.merchantAlias.deleteMany();
     await prisma.merchant.deleteMany();
     await prisma.category.deleteMany();
     await prisma.account.deleteMany();
     await prisma.savedCalculation.deleteMany();
     await prisma.conversation.deleteMany();
+    // Replace means "this file is the data now", including whether it's demo.
+    await prisma.setting.deleteMany({ where: { key: { notIn: [...KEPT_SETTINGS] } } });
     logger.warn("Import: existing profile data replaced");
   }
 
@@ -121,6 +136,18 @@ export async function importExport(input: unknown, mode: ImportMode = "merge"): 
     summary.merchants++;
   }
 
+  // Merges: an alias is unique, so one already here (pointing anywhere) wins.
+  for (const m of data.merchants) {
+    const merchantId = merchantIds.get(m.name);
+    if (!merchantId) continue;
+    for (const raw of m.aliases) {
+      const alias = aliasKey(raw);
+      if (!alias || (await prisma.merchantAlias.findUnique({ where: { alias } }))) continue;
+      await prisma.merchantAlias.create({ data: { alias, merchantId } });
+      summary.merchantAliases++;
+    }
+  }
+
   const tagIds = new Map<string, number>();
   for (const name of refs.tags) {
     const found = await prisma.tag.findUnique({ where: { name } });
@@ -148,11 +175,17 @@ export async function importExport(input: unknown, mode: ImportMode = "merge"): 
   }
 
   // --- transactions (dedupe by hash so re-importing is idempotent) ---
-  const existing = new Set(
+  const hashFor = restoreHasher(
     (await prisma.transaction.findMany({ select: { hash: true } })).map((t) => t.hash),
+    mayHoldLegacyHashes(doc),
   );
   for (const t of data.transactions) {
-    if (existing.has(t.hash)) { summary.duplicateTransactions++; continue; }
+    const accountId = t.account ? accountIds.get(t.account) ?? null : null;
+    const hash = hashFor({
+      date: t.date.slice(0, 10), amount: t.amount, description: t.description,
+      merchant: t.merchant ?? null, accountId, hash: t.hash,
+    });
+    if (hash == null) { summary.duplicateTransactions++; continue; }
     await prisma.transaction.create({
       data: {
         date: new Date(t.date),
@@ -162,16 +195,16 @@ export async function importExport(input: unknown, mode: ImportMode = "merge"): 
         type: t.type ?? (t.amount >= 0 ? "credit" : "debit"),
         refNumber: t.refNumber ?? null,
         notes: t.notes ?? null,
-        hash: t.hash,
+        hash,
         isTransfer: t.isTransfer ?? false,
+        cleared: t.cleared ?? false,
         categoryId: t.category ? categoryIds.get(t.category) ?? null : null,
         merchantId: t.merchant ? merchantIds.get(t.merchant) ?? null : null,
-        accountId: t.account ? accountIds.get(t.account) ?? null : null,
+        accountId,
         importId: t.import ? importIds.get(importKey(t.import)) ?? null : null,
         tags: { connect: (t.tags ?? []).map((n) => ({ id: tagIds.get(n)! })).filter((x) => x.id) },
       },
     });
-    existing.add(t.hash);
     summary.transactions++;
   }
 
@@ -211,21 +244,26 @@ export async function importExport(input: unknown, mode: ImportMode = "merge"): 
     summary.goals++;
   }
 
+  // An asset already here (by name) is left as it is, with its own value
+  // history and quarters; the file's are only added with a new asset.
   for (const a of data.assets) {
     const already = await prisma.asset.findFirst({ where: { name: a.name } });
     if (already) continue;
     await prisma.asset.create({
       data: {
         name: a.name, kind: a.kind, isLiability: a.isLiability, icon: a.icon ?? "💰",
-        units: a.units ?? null, unitPrice: a.unitPrice ?? null, ratePct: a.ratePct ?? null,
-        monthlyPayment: a.monthlyPayment ?? null, notes: a.notes ?? null,
+        units: a.units ?? null, unitPrice: a.unitPrice ?? null, accountType: a.accountType ?? null,
+        ratePct: a.ratePct ?? null, monthlyPayment: a.monthlyPayment ?? null, notes: a.notes ?? null,
         snapshots: { create: a.snapshots.map((s) => ({ date: new Date(s.date), value: s.value })) },
+        quarters: { create: uniqueQuarters(a.quarters) },
       },
     });
     summary.assets++;
+    summary.investmentQuarters += uniqueQuarters(a.quarters).length;
   }
 
   for (const [key, value] of Object.entries(data.settings)) {
+    if (KEPT_SETTINGS.has(key)) continue;
     await prisma.setting.upsert({ where: { key }, update: { value }, create: { key, value } });
     summary.settings++;
   }
@@ -248,4 +286,13 @@ export async function importExport(input: unknown, mode: ImportMode = "merge"): 
 
   logger.info("Import complete", { mode, ...summary });
   return summary;
+}
+
+/** One row per quarter (the table's unique key); a hand-edited repeat keeps the last. */
+function uniqueQuarters(quarters: ExportDocument["data"]["assets"][number]["quarters"]) {
+  const byQuarter = new Map(quarters.map((q) => [q.quarter, q]));
+  return [...byQuarter.values()].map((q) => ({
+    quarter: q.quarter, beginning: q.beginning, contributed: q.contributed, closing: q.closing,
+    unvested: q.unvested ?? null, notes: q.notes ?? null,
+  }));
 }

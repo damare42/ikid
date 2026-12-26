@@ -8,6 +8,7 @@
 import type {
   AccountDTO, CategoryDTO, MerchantDTO, TransactionDTO, TransactionQuery,
 } from "@shared/types";
+import { today } from "@engine/calendar.js";
 import { db, type Row } from "./store.js";
 
 export const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -148,5 +149,5 @@ export const monthKey = (d: unknown): string => ymd(d).slice(0, 7);
 export function latestDate(): Date {
   let max = 0;
   for (const t of allTxns()) max = Math.max(max, asDate(t.date).getTime());
-  return max ? new Date(max) : new Date();
+  return max ? new Date(max) : today();
 }

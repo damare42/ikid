@@ -88,10 +88,20 @@ describe("resolveMonth", () => {
     expect(resolveMonth(undefined, [full("2026-08")], aug31)).toBe("2026-08");
   });
 
-  it("formats months in local time, not UTC", () => {
-    // A transaction late on the 31st is not next month because the machine is
-    // west of Greenwich — toISOString() would have said otherwise.
+  it("reads the clock in local time: late on the 31st is still that month", () => {
+    // 22:30 on 31 August in New York is already 1 September in UTC. "This
+    // month" is the month it is where the user is, so September — which here
+    // looks like the future — must not be chosen.
     const lateLocal = new Date(2026, 7, 31, 22, 30);
-    expect(monthKeyOfDate(lateLocal)).toBe("2026-08");
+    expect(resolveMonth(undefined, [full("2026-08"), full("2026-09")], lateLocal)).toBe("2026-08");
+  });
+
+  it("reads stored dates as calendar days, in every time zone", () => {
+    // This test used to assert the opposite — that a Date's month is read in
+    // local time. For the clock that's right (above); for a stored date it's
+    // the bug that filed every transaction on the 1st under the previous
+    // month west of UTC. Stored dates are UTC midnight (see calendar.ts).
+    expect(monthKeyOfDate(new Date("2026-09-01"))).toBe("2026-09");
+    expect(monthKeyOfDate(new Date("2026-08-31"))).toBe("2026-08");
   });
 });
