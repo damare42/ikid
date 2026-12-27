@@ -64,13 +64,13 @@ Use these words: **App lock**, **Unlock phrase**, **Recovery code**, **Lock now*
 | Choose | **Choose an unlock phrase** · "A short sentence only you would think of is easiest to remember." · "At least 8 characters." · mismatch: "The two don't match." |
 | Code | **Save your recovery code** · "If you forget your unlock phrase, this code opens Ikid and your locked backups. Write it on paper or keep it in a password manager, not in the same folder as your backups." |
 | Confirm | "Type the last 4 characters of your code" · ☐ "I've saved it somewhere other than this device" · [Turn on App lock] · wrong: "That's not the end of your code. Check the copy you saved." |
-| Done | **App lock is on.** "Backups you saved before today aren't locked. Save a new one, then delete the old ones." [Save a locked backup] |
+| Done | **App lock is on.** "Backups you saved before turning on App lock aren't locked. Anyone can open them. Save a locked backup now, then delete the old ones (their names don't end in "-locked")." (changed after the design check) [Save a locked backup] |
 | Unlock | **Ikid is locked** · field "Unlock phrase" · [Unlock] · link "Forgot it?" · footer "Your data stays on this device." |
 | Wrong | "That phrase didn't unlock Ikid. Check caps lock and try again." |
 | Forgot | **Forgot your unlock phrase?** [Use my recovery code] [Restore from a backup file] · small link "Start over on this device" |
 | Start over | **Erase everything on this device?** "Your locked data will be deleted. If you have no backup you can open, it's gone for good. Type erase to confirm." [Erase and start over] |
 | Locked file | **This backup is locked** · "Enter the unlock phrase you had when you saved it, or your recovery code." |
-| Restored into the app | "Restored. Ikid is locked with the same unlock phrase as your backup. You can turn App lock off in Settings." |
+| Restored into the app | "Restored N transactions from {file}. App lock is on, with the same unlock phrase as this backup." — opens straight away; with the recovery code, goes to "Choose a new unlock phrase" (changed after the design check) |
 | Auto-lock | "Lock when I've been away for [5 / 15 / 60 minutes]" |
 | Damaged | "Your unlock phrase or recovery code is right, but the saved data is damaged. Ikid hasn't changed it. Restore a backup file, or try again after reloading." (read-only, as with `unreadable`) |
 | What it doesn't cover | see §5, in Settings under "What App lock doesn't do" |
