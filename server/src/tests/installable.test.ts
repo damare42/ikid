@@ -85,9 +85,9 @@ describe("web app manifest", () => {
   });
 
   it("uses the brand mark the rest of the app uses", () => {
-    // client/public/brand/*.svg are an older green palette that nothing
-    // references. Generating icons from those would have produced a home-screen
-    // icon in a colour that appears nowhere else in the product.
+    // The brand was green once (#1cb474). Old green artwork lingered in
+    // client/public/brand until it was deleted; an icon generated from it
+    // would have been a colour that appears nowhere else in the product.
     const svg = read("icons/icon.svg");
     const favicon = fs.readFileSync(path.resolve(__dirname, "../../../client/index.html"), "utf8");
     for (const hex of ["c62f14", "8a1f0c"]) {

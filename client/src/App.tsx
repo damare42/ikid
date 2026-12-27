@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { HashRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { HashRouter, Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, IS_DEMO } from "./lib/api";
 import { IS_HOSTED_DEMO, STORAGE } from "./lib/build";
 import { takeFlash } from "./lib/flash";
@@ -170,12 +170,12 @@ function MobileNav({ open, onClose, onSearch }: {
         className="absolute inset-y-0 left-0 flex w-[17rem] max-w-[85vw] flex-col overflow-y-auto border-r border-slate-200 bg-white px-4 py-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
       >
         <div className="mb-5 flex items-start justify-between gap-2">
-          <div>
+          <Link to="/" onClick={onClose} aria-label="ikid — go to the dashboard" className="rounded-chrome">
             <IkidLogo height={26} />
             <div className="mt-1 text-[12px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
               local finance
             </div>
-          </div>
+          </Link>
           <button
             onClick={onClose}
             className="tap-size -mr-1 grid place-items-center rounded-chrome p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
@@ -483,14 +483,21 @@ function Shell({ auth, lockOn }: { auth: AuthStatus | null; lockOn: boolean }) {
             word competing with the navigation it's meant to get out of the way
             of. */}
         <div className={`mb-6 flex ${railCollapsed ? "flex-col items-center gap-2" : "items-start gap-2"}`}>
-          <div className="min-w-0 flex-1">
+          {/* The brand is the way home, as it is on nearly every site: a link
+              to the dashboard, which is what "/" opens on. */}
+          <Link
+            to="/"
+            aria-label="ikid — go to the dashboard"
+            title="Dashboard"
+            className="block min-w-0 flex-1 rounded-chrome"
+          >
             {/* The wordmark is ~1.54:1, so 22px high is ~34px wide and still
                 fits the 44px of content the collapsed rail leaves. */}
             <IkidLogo height={railCollapsed ? 22 : 30} />
             {!railCollapsed && (
               <div className="mt-1 text-[12px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">local finance</div>
             )}
-          </div>
+          </Link>
           <button
             onClick={toggleRail}
             className="shrink-0 rounded-chrome p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-300"

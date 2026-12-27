@@ -107,7 +107,6 @@ describe("precache list", () => {
     { path: "assets/pdf.worker.min-xyz.mjs", hash: "h3" },
     { path: "assets/index-abc.js.map", hash: "h4" },
     { path: "sw.js", hash: "h5" },
-    { path: "brand/logo.svg", hash: "h6" },
     { path: "icons/icon-192.png", hash: "h7" },
     { path: "manifest.webmanifest", hash: "h8" },
   ];
@@ -122,9 +121,9 @@ describe("precache list", () => {
     ]);
   });
 
-  it("leaves out the worker itself, source maps and unused artwork", () => {
+  it("leaves out the worker itself and source maps", () => {
     const files = precacheManifest(emitted).files.join(" ");
-    expect(files).not.toMatch(/sw\.js|\.map|brand\//);
+    expect(files).not.toMatch(/sw\.js|\.map/);
   });
 
   it("has an id that changes with any file and not with the order they're listed in", () => {
