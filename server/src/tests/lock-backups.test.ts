@@ -113,7 +113,10 @@ describe("saving a backup with App lock on", () => {
     expect((file as { format: string }).format).toBe(LOCKED_EXPORT_FORMAT);
     expect(Object.keys(file as object).sort()).toEqual(["cipher", "ciphertext", "envVersion", "format", "keyId", "slots"]);
     for (const readable of ["SAFEWAY", "KROGER", "ACME", "Roof", "Car", "checking.csv", "2026-10-01", "transactions"]) {
-      expect(text).not.toContain(readable);
+      // Not inside a run of base64: random ciphertext spells a short word like
+      // "Car" now and then (about 1 run in 13), which is chance, not a leak.
+      // Data that leaked would stand on its own, between quotes or spaces.
+      expect(text).not.toMatch(new RegExp(`(?<![A-Za-z0-9+/=])${readable.replace(/\./g, "\\.")}(?![A-Za-z0-9+/=])`));
     }
     expect(inspectLockedExport(file).kind).toBe("locked");
     // A file is never mistaken for a stored record, nor the other way round.
