@@ -80,13 +80,25 @@ export async function checkDatabaseFile(file: string): Promise<void> {
   if (problem) throw new ApiError(400, problem);
 }
 
+/**
+ * `file` resolved, if it lies inside `dir`; otherwise a 404. Everything a
+ * restore reads or writes goes through this, so no name that arrives with a
+ * request (a backup name, a profile) can point it anywhere else.
+ */
+function inside(dir: string, file: string): string {
+  const root = path.resolve(dir);
+  const resolved = path.resolve(root, file);
+  if (!resolved.startsWith(root + path.sep)) throw new ApiError(404, "Backup not found");
+  return resolved;
+}
+
 /** A new, never-reused path in the backups folder for a copy made right now. */
 function freshBackupPath(label: string): string {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 23);
   const base = `${currentProfile()}-${label}-${stamp}`;
-  let file = path.join(BACKUP_DIR, `${base}.db`);
-  for (let n = 2; fs.existsSync(file); n++) file = path.join(BACKUP_DIR, `${base}-${n}.db`);
+  let file = inside(BACKUP_DIR, `${base}.db`);
+  for (let n = 2; fs.existsSync(file); n++) file = inside(BACKUP_DIR, `${base}-${n}.db`);
   return file;
 }
 
@@ -105,7 +117,7 @@ function freshBackupPath(label: string): string {
  */
 export async function restoreDatabaseFrom(src: string): Promise<{ safetyCopy: string | null }> {
   await checkDatabaseFile(src);
-  const target = dbPath();
+  const target = inside(DB_DIR, dbPath());
   let safetyCopy: string | null = null;
   if (fs.existsSync(target)) {
     const copy = freshBackupPath("before-restore");
@@ -120,16 +132,18 @@ export async function restoreDatabaseFrom(src: string): Promise<{ safetyCopy: st
 
 /** Restore one of the files in the backups folder. */
 export async function restoreBackup(file: string): Promise<{ safetyCopy: string | null }> {
-  const safe = path.basename(file);
-  const src = path.join(BACKUP_DIR, safe);
-  if (!safe.endsWith(".db") || !fs.existsSync(src)) throw new ApiError(404, `Backup ${safe} not found`);
-  return restoreDatabaseFrom(src);
+  // Found by name in the folder's own listing: the request only picks one.
+  const name = fs.existsSync(BACKUP_DIR)
+    ? fs.readdirSync(BACKUP_DIR).find((f) => f === file && f.endsWith(".db"))
+    : undefined;
+  if (!name) throw new ApiError(404, `Backup ${path.basename(file)} not found`);
+  return restoreDatabaseFrom(inside(BACKUP_DIR, name));
 }
 
 /** Restore from uploaded bytes: written to a temporary file, checked there first. */
 export async function restoreUploadedDatabase(bytes: Buffer): Promise<{ safetyCopy: string | null }> {
   fs.mkdirSync(BACKUP_DIR, { recursive: true });
-  const tmp = path.join(BACKUP_DIR, `.upload-${process.pid}-${Date.now()}.tmp`);
+  const tmp = inside(BACKUP_DIR, `.upload-${process.pid}-${Date.now()}.tmp`);
   fs.writeFileSync(tmp, bytes);
   try {
     return await restoreDatabaseFrom(tmp);
