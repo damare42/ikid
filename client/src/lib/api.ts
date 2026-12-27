@@ -1,5 +1,5 @@
 /** Tiny typed fetch wrapper for the Ikid API. */
-import { announceDataChanged, changesData } from "./appEvents";
+import { announceDataChanged, announceLocked, changesData } from "./appEvents";
 
 export class ApiRequestError extends Error {
   constructor(
@@ -46,7 +46,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       if (changesData(method, path)) announceDataChanged();
       return result;
     } catch (e) {
-      if (e instanceof DemoHttpError) throw new ApiRequestError(e.status, e.message);
+      if (e instanceof DemoHttpError) {
+        // Locked (App lock) while this screen was asking: every screen goes,
+        // with what it fetched, and the lock screen takes over.
+        if (e.status === 423) announceLocked();
+        throw new ApiRequestError(e.status, e.message);
+      }
       throw new ApiRequestError(500, (e as Error).message);
     }
   }

@@ -14,6 +14,22 @@ export const DATA_CHANGED_EVENT = "ikid:data-changed";
 export const announceDataChanged = () => window.dispatchEvent(new Event(DATA_CHANGED_EVENT));
 
 /**
+ * App lock: this page just locked (Lock now, auto-lock, another tab's Lock
+ * now, or a request refused with 423). The app drops every screen at once —
+ * and with them everything each screen fetched — and shows the lock screen.
+ */
+export const LOCKED_EVENT = "ikid:locked";
+export const announceLocked = () => {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(LOCKED_EVENT));
+};
+
+/** App lock was turned on or off, or unlocked: the app asks what state it is in now. */
+export const LOCK_CHANGED_EVENT = "ikid:lock-changed";
+export const announceLockChanged = () => {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(LOCK_CHANGED_EVENT));
+};
+
+/**
  * Whether a request to the in-browser API can change the saved data, and so
  * what the backup reminder counts. Anything but a read. Reading a statement
  * for the import review is a POST that saves nothing, so it doesn't count.

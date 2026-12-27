@@ -348,3 +348,77 @@ describe("createProfile", () => {
     }
   }, slow(20_000));
 });
+
+describe("a locked backup and the installed app (phase3-spec §3 J10)", () => {
+  const PHRASE = "our kitchen table";
+
+  /** The browser app with its own data, App lock on, and a locked backup of it — and the plain export inside. */
+  async function lockedBrowserBackup() {
+    const { setIterationsForTests } = await import("../services/lockCore.js");
+    setIterationsForTests(2_000);
+    demo.setPersistBackend(demo.memoryBackend());
+    await demo.startEmpty();
+    const post = (url: string, body?: unknown) => demo.handle("POST", url, body);
+    const f = new FormData();
+    f.append("file", new File([
+      "Date,Description,Amount\n2026-10-01,SAFEWAY #1234,-64.20\n2026-10-02,KROGER #456,-82.10\n2026-10-03,ACME PAYROLL,2500.00",
+    ], "checking.csv", { type: "text/csv" }));
+    const p = (await post("/api/imports/preview", f)) as { rows: Record<string, unknown>[] };
+    await post("/api/imports/commit", { filename: "checking.csv", fileType: "csv", accountId: null, rows: p.rows });
+    await post("/api/goals", { name: "Roof", targetAmount: 12000, deadline: "2028-04-01" });
+    const plain = json(await demo.handle("GET", "/api/settings/export.json", undefined)) as ExportDocument;
+    const prep = await demo.prepareLock(PHRASE);
+    if (!prep.ok) throw new Error(prep.reason);
+    const on = await demo.confirmLock(prep.recoveryCode.slice(-4));
+    if (!on.ok) throw new Error(on.reason);
+    const locked = json(await demo.handle("GET", "/api/settings/export.json", undefined));
+    setIterationsForTests(null);
+    return { plain, locked, recoveryCode: prep.recoveryCode };
+  }
+
+  it("opened in the page, a locked browser backup restores into the installed app exactly", async () => {
+    const { openLockedBackup, plainBackupFile } = await import("../../../client/src/lib/lockedBackup.js");
+    const { plain, locked, recoveryCode } = await lockedBrowserBackup();
+    expect((locked as { format: string }).format).toBe("ikid-export-locked");
+
+    for (const secret of [{ phrase: PHRASE }, { recoveryCode }]) {
+      const out = await openLockedBackup(locked, secret);
+      if (!out.ok) throw new Error(out.message);
+      // What the page sends the server: the plain export, nothing locked.
+      const sent = JSON.parse(await plainBackupFile(out.doc, "ikid-backup-2026-12-22-locked.json").text());
+      expect(sent.format).toBe("ikid-export");
+      await inProfile("fresh", () => importExport(sent, "replace"));
+      const fromInstall = json(await inProfile("fresh", () => buildExport()));
+      expect(dataOfDoc(fromInstall)).toEqual(dataOfDoc(plain));
+    }
+  }, slow(60_000));
+
+  it("the server answers a raw locked file with a 400 that says what to do, and changes nothing", async () => {
+    const { createApp } = await import("../app.js");
+    const { LOCKED_FILE_REFUSED } = await import("../services/exportService.js");
+    const { locked } = await lockedBrowserBackup();
+    await inProfile("ikid", fillEveryTable);
+    const before = await inProfile("ikid", () => prisma.transaction.count());
+
+    const server = createApp().listen(0, "127.0.0.1");
+    await new Promise<void>((r) => server.once("listening", () => r()));
+    try {
+      const { port } = server.address() as { port: number };
+      const form = new FormData();
+      form.append("file", new File([JSON.stringify(locked)], "ikid-backup-2026-12-22-locked.json", { type: "application/json" }));
+      const res = await fetch(`http://127.0.0.1:${port}/api/settings/import.json?mode=replace`, { method: "POST", body: form });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(await res.json())).toContain(LOCKED_FILE_REFUSED);
+      // Sent as a JSON body instead: the same answer.
+      const asJson = await fetch(`http://127.0.0.1:${port}/api/settings/import.json?mode=replace`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(locked),
+      });
+      expect(asJson.status).toBe(400);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+    expect(await inProfile("ikid", () => prisma.transaction.count())).toBe(before);
+  }, slow(60_000));
+});
+
+const dataOfDoc = (d: ExportDocument) => json(d.data);

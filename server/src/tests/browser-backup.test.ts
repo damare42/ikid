@@ -89,6 +89,27 @@ describe("browser backup", () => {
     expect(total).toBe(3);
   }, slow(30_000));
 
+  it("a restore the browser can't save says so and keeps the old data", async () => {
+    await ownDataWithSomeOfEverything();
+    const doc = await exportDoc();
+    const backend = memoryBackend();
+    setPersistBackend(backend);
+    await handle("POST", "/api/demo/start-own", undefined);
+    await handle("POST", "/api/accounts", { name: "Kept", type: "checking" });
+    await flush();
+    const before = JSON.stringify(await backend.load());
+    const realSave = backend.save.bind(backend);
+    backend.save = async () => { throw new Error("QuotaExceededError"); };
+    const err = await restore(doc, "replace").catch((e) => e);
+    expect(err).toBeInstanceOf(DemoHttpError);
+    expect((err as DemoHttpError).status).toBe(507);
+    expect((err as Error).message).toMatch(/nothing was replaced/);
+    backend.save = realSave;
+    expect(JSON.stringify(await backend.load())).toBe(before);
+    const accounts = (await handle("GET", "/api/accounts", undefined)) as { name: string }[];
+    expect(accounts.map((a) => a.name)).toContain("Kept");
+  }, slow(30_000));
+
   it("re-importing the same backup with merge adds nothing", async () => {
     await ownDataWithSomeOfEverything();
     const doc = await exportDoc();

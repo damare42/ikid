@@ -8,6 +8,7 @@ import { backupReadyLine } from "../lib/backupNudge";
 import { looksLikeBackupFile } from "@engine/backupFileCheck.js";
 import { requestDurableStorage } from "../lib/durableStorage";
 import { setFlash } from "../lib/flash";
+import { openRestored as openRestoredHere } from "../lib/openRestored";
 import {
   MERGE_HELP, MERGE_LABEL, REFUSED_LINE, REMOVED_BY_LINE, STORED_LINE, backupStatusLine, keptLine, mergedLine,
   NOT_A_BACKUP_IN_SETTINGS, replaceConfirmCopy, restoredLine, storageSizeLine, unsavedWarning,
@@ -17,6 +18,12 @@ import { setCurrency } from "../lib/format";
 import { Badge, Card, ConfirmDialog, ErrorNote, Spinner, SuccessNote } from "../components/ui";
 import { PasswordInput } from "../components/PasswordInput";
 import { DemoModeCard, SampleDataCard, useDemoStatus } from "../components/DemoBanner";
+import AppLockCard from "../components/AppLockCard";
+import { LOCK_CARD_ID, LOCK_TITLE, restoredLockedLine } from "../lib/lockCopy";
+import { useLocation } from "react-router-dom";
+import LockedBackupDialog, { type LockedFileSecret } from "../components/LockedBackupDialog";
+import { lockApi } from "../lib/appLock";
+import { lockedFileProblem, looksLikeLockedBackupFile, openLockedBackup, plainBackupFile } from "../lib/lockedBackup";
 
 /** Which card a message belongs to: it's shown inside that card, not at the top of the page. */
 type CardKey = "merchants" | "rules" | "imports" | "profile" | "security" | "data" | "db";
@@ -284,6 +291,9 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
           <Card title="Where is my data?">
             <WhereIsMyData />
           </Card>
+          <Card title={LOCK_TITLE} id={LOCK_CARD_ID} className="scroll-mt-20">
+            <AppLockSettings />
+          </Card>
           {everyday}
           <SampleDataCard />
         </>
@@ -391,6 +401,9 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
   const [busy, setBusy] = useState(false);
   const [replacing, setReplacing] = useState<File | null>(null);
   const [savedFirst, setSavedFirst] = useState<string | null>(null);
+  /** A locked backup file picked: its contents, until the phrase or code opens it. */
+  const [lockedFile, setLockedFile] = useState<{ name: string; raw: unknown } | null>(null);
+  const [asking, setAsking] = useState<{ name: string; raw: unknown; mode: "merge" | "replace" } | null>(null);
   const storage = status?.browserStorage;
 
   async function save() {
@@ -412,19 +425,54 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
     }
   }
 
+  /** Reload onto the dashboard with the restored data and a green message. */
+  function openRestored(message: string) {
+    setFlash(message);
+    announceDataChanged();
+    window.location.hash = "#/";
+    window.location.reload();
+  }
+
+  /**
+   * The phrase or code for a locked file, typed in the dialog: the store
+   * opens the file here in the page and restores it, locked (spec §3 J10).
+   * Not reloaded: the page keeps the key the data was just saved under, so
+   * it opens without asking for the phrase again (lib/openRestored.ts).
+   * The file's lock taken on with its code: a new unlock phrase first.
+   */
+  async function openLocked(name: string, raw: unknown, mode: "merge" | "replace", secret: LockedFileSecret): Promise<string | null> {
+    const out = await (await lockApi()).restoreLockedBackup(raw, secret, mode);
+    if (out.ok) {
+      const n = out.summary.transactions ?? 0;
+      const line = mode === "replace" ? restoredLine(n, name) : mergedLine(n, out.summary.duplicateTransactions ?? 0, name);
+      if (out.choosePhrase && "recoveryCode" in secret) openRestoredHere(line, secret.recoveryCode);
+      else openRestoredHere(out.adopted ? restoredLockedLine(line) : line);
+      return null;
+    }
+    if (out.reason === "wrongSecret" || out.reason === "damaged" || out.reason === "newer") return lockedFileProblem(out, secret);
+    setAsking(null);
+    onError(out.reason === "otherTab"
+      ? "Ikid was changed in another tab just now, so nothing was restored. Try again."
+      : out.reason === "failed" ? `Nothing was restored: ${out.error}` : out.message);
+    return null;
+  }
+
   async function restore(file: File, mode: "merge" | "replace") {
     setReplacing(null);
+    if (lockedFile) {
+      // Asked for after "Replace everything?", or straight away for a merge.
+      setAsking({ ...lockedFile, mode });
+      setLockedFile(null);
+      return;
+    }
     setBusy(true);
     onError("");
     try {
       const r = await uploadBackup(file, mode);
       const n = r.summary.transactions ?? 0;
-      setFlash(mode === "replace"
+      openRestored(mode === "replace"
         ? restoredLine(n, file.name)
         : mergedLine(n, r.summary.duplicateTransactions ?? 0, file.name));
-      announceDataChanged();
-      window.location.hash = "#/";
-      window.location.reload();
     } catch (e) {
       onError((e as Error).message);
       setBusy(false);
@@ -447,6 +495,12 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
       }
       if (text == null || !looksLikeBackupFile(text)) {
         onError(NOT_A_BACKUP_IN_SETTINGS);
+        return;
+      }
+      const locked = looksLikeLockedBackupFile(text) ? { name: f.name, raw: JSON.parse(text) as unknown } : null;
+      setLockedFile(mode === "replace" ? locked : null);
+      if (locked && mode === "merge") {
+        setAsking({ ...locked, mode });
         return;
       }
       if (mode === "replace") {
@@ -514,11 +568,35 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
           confirmLabel={copy.confirmLabel}
           danger
           onConfirm={() => void restore(replacing, "replace")}
-          onCancel={() => setReplacing(null)}
+          onCancel={() => { setReplacing(null); setLockedFile(null); }}
+        />
+      )}
+      {asking && (
+        <LockedBackupDialog
+          onOpen={(secret) => openLocked(asking.name, asking.raw, asking.mode, secret)}
+          onCancel={() => setAsking(null)}
         />
       )}
     </div>
   );
+}
+
+/**
+ * Browser build: App lock, from the same status the other cards read.
+ * Linked to from "Keep it safe" (`#/settings#app-lock`): the card is
+ * brought into view, and focus to its button, once it has something in it.
+ */
+function AppLockSettings() {
+  const { data: status } = useDemoStatus();
+  const { hash } = useLocation();
+  const loaded = !!status;
+  useEffect(() => {
+    if (!loaded || hash !== `#${LOCK_CARD_ID}`) return;
+    const card = document.getElementById(LOCK_CARD_ID);
+    card?.scrollIntoView({ block: "start" });
+    card?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+  }, [loaded, hash]);
+  return <AppLockCard storage={status?.browserStorage} />;
 }
 
 /**
@@ -593,9 +671,31 @@ function PortableData({ onMessage, onError, onImported }: {
   const [busy, setBusy] = useState(false);
   const [summary, setSummary] = useState<ImportSummary | null>(null);
   const [replacing, setReplacing] = useState<File | null>(null);
+  /** A locked backup file picked: opened in this page once the phrase or code is typed. */
+  const [lockedFile, setLockedFile] = useState<{ name: string; raw: unknown } | null>(null);
+  const [asking, setAsking] = useState<{ name: string; raw: unknown; mode: "merge" | "replace" } | null>(null);
+
+  /**
+   * A locked file is opened here, in the page, and only the plain export is
+   * sent to this copy's server — the phrase or code never leaves the page
+   * (spec §3 J10). The server refuses a locked file sent as it is.
+   */
+  async function openLocked(secret: LockedFileSecret): Promise<string | null> {
+    if (!asking) return null;
+    const out = await openLockedBackup(asking.raw, secret);
+    if (!out.ok) return out.message;
+    setAsking(null);
+    void importJson(plainBackupFile(out.doc, asking.name), asking.mode);
+    return null;
+  }
 
   async function importJson(file: File, mode: "merge" | "replace") {
     setReplacing(null);
+    if (lockedFile) {
+      setAsking({ ...lockedFile, mode });
+      setLockedFile(null);
+      return;
+    }
     setBusy(true);
     setSummary(null);
     onError("");
@@ -623,8 +723,19 @@ function PortableData({ onMessage, onError, onImported }: {
       const f = e.target.files?.[0];
       e.target.value = ""; // let the same file be chosen twice
       if (!f) return;
-      if (mode === "replace") setReplacing(f);
-      else void importJson(f, mode);
+      void (async () => {
+        let text: string | null = null;
+        try {
+          text = await f.text();
+        } catch {
+          /* unreadable: the server's answer will say so */
+        }
+        const locked = text != null && looksLikeLockedBackupFile(text) ? { name: f.name, raw: JSON.parse(text) as unknown } : null;
+        setLockedFile(mode === "replace" ? locked : null);
+        if (locked && mode === "merge") setAsking({ ...locked, mode });
+        else if (mode === "replace") setReplacing(f);
+        else void importJson(f, mode);
+      })();
     };
   }
 
@@ -675,9 +786,10 @@ function PortableData({ onMessage, onError, onImported }: {
           confirmLabel="Replace all"
           danger
           onConfirm={() => void importJson(replacing, "replace")}
-          onCancel={() => setReplacing(null)}
+          onCancel={() => { setReplacing(null); setLockedFile(null); }}
         />
       )}
+      {asking && <LockedBackupDialog onOpen={openLocked} onCancel={() => setAsking(null)} />}
     </div>
   );
 }

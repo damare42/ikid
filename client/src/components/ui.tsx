@@ -4,11 +4,13 @@ import { createPortal } from "react-dom";
 import { isTriggerVisible, menuPosition } from "../lib/menuPosition";
 import { confirmInitialFocus, wrapFocusIndex } from "../lib/phoneUi";
 
-export function Card({ title, action, children, className = "" }: {
+export function Card({ title, action, children, className = "", id }: {
   title?: ReactNode; action?: ReactNode; children: ReactNode; className?: string;
+  /** For a link straight to this card (`#/settings#app-lock`). */
+  id?: string;
 }) {
   return (
-    <div className={`card ${className}`}>
+    <div id={id} className={`card ${className}`}>
       {(title || action) && (
         <div className="mb-3 flex items-center justify-between">
           {title && <h3 className="font-heading text-[15px] font-bold tracking-tight text-slate-800 dark:text-slate-100">{title}</h3>}

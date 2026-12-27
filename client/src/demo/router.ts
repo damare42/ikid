@@ -5,7 +5,9 @@
  * are registered against "METHOD /api/path" and may use `:params`, so the
  * routing table reads like the Express one it stands in for.
  */
-import { catchUpWithOtherTabs, OtherTabConflictError, ReadOnlyError, ready, readOnlyState, runChange } from "./store.js";
+import {
+  catchUpWithOtherTabs, LockedError, lockState, OtherTabConflictError, ReadOnlyError, ready, readOnlyState, ReplacementNotSavedError, runChange,
+} from "./store.js";
 
 export interface DemoRequest {
   method: string;
@@ -34,16 +36,25 @@ interface Route {
   handler: DemoHandler;
   /** False for a non-GET that never changes data (see `handle`). */
   saves: boolean;
+  /** Answers while App lock is locked: it reads nothing of the person's data. */
+  whileLocked: boolean;
 }
 
 const routes: Route[] = [];
 
-export function route(spec: string, handler: DemoHandler, opts: { saves?: boolean } = {}): void {
+export function route(
+  spec: string,
+  handler: DemoHandler,
+  opts: { saves?: boolean; whileLocked?: boolean } = {},
+): void {
   const [method, path] = spec.split(" ");
-  routes.push({ method, segments: path.split("/").filter(Boolean), handler, saves: opts.saves ?? method !== "GET" });
+  routes.push({
+    method, segments: path.split("/").filter(Boolean), handler,
+    saves: opts.saves ?? method !== "GET", whileLocked: opts.whileLocked ?? false,
+  });
 }
 
-function match(method: string, path: string): { handler: DemoHandler; params: Record<string, string>; saves: boolean } | null {
+function match(method: string, path: string): Pick<Route, "handler" | "saves" | "whileLocked"> & { params: Record<string, string> } | null {
   const parts = path.split("/").filter(Boolean);
   for (const r of routes) {
     if (r.method !== method || r.segments.length !== parts.length) continue;
@@ -54,7 +65,7 @@ function match(method: string, path: string): { handler: DemoHandler; params: Re
       if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(parts[i]);
       else if (seg !== parts[i]) { ok = false; break; }
     }
-    if (ok) return { handler: r.handler, params, saves: r.saves };
+    if (ok) return { handler: r.handler, params, saves: r.saves, whileLocked: r.whileLocked };
   }
   return null;
 }
@@ -74,6 +85,11 @@ export async function handle(method: string, url: string, body: unknown): Promis
   const found = match(method, path);
   if (!found) throw new DemoHttpError(404, `Not available in the demo: ${method} ${path}`);
 
+  // Locked by App lock: nothing is loaded, so nothing can be shown or
+  // changed — only the status the lock screen needs. 423, so the UI can tell
+  // "locked" from any other refusal.
+  if (lockState() === "locked" && !found.whileLocked) throw new DemoHttpError(423, new LockedError().message);
+
   // Saved data this page can't use is kept by refusing every change — reset,
   // start-own, load-demo and restore included — before a handler runs.
   const locked = readOnlyState();
@@ -91,7 +107,10 @@ export async function handle(method: string, url: string, body: unknown): Promis
     await catchUpWithOtherTabs();
     return await found.handler(req);
   } catch (e) {
+    // Locked while this request waited (another tab locked afresh).
+    if (e instanceof LockedError) throw new DemoHttpError(423, e.message);
     if (e instanceof ReadOnlyError || e instanceof OtherTabConflictError) throw new DemoHttpError(409, e.message);
+    if (e instanceof ReplacementNotSavedError) throw new DemoHttpError(507, e.message);
     throw e;
   }
 }
