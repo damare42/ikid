@@ -1,4 +1,4 @@
-import { useEffect, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import type { CategoryDTO, RuleDTO, SettingsDTO, ImportDTO, AccountDTO, MerchantDTO } from "@shared/types";
 import { api, IS_DEMO } from "../lib/api";
 import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
@@ -404,6 +404,13 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
   /** A locked backup file picked: its contents, until the phrase or code opens it. */
   const [lockedFile, setLockedFile] = useState<{ name: string; raw: unknown } | null>(null);
   const [asking, setAsking] = useState<{ name: string; raw: unknown; mode: "merge" | "replace" } | null>(null);
+  /** The picker that opened the locked-backup dialog gets focus back when it's cancelled. */
+  const replaceInput = useRef<HTMLInputElement>(null);
+  const mergeInput = useRef<HTMLInputElement>(null);
+  const [dialogClosed, setDialogClosed] = useState<{ mode: "merge" | "replace" } | null>(null);
+  useEffect(() => {
+    if (dialogClosed) (dialogClosed.mode === "replace" ? replaceInput : mergeInput).current?.focus({ preventScroll: true });
+  }, [dialogClosed]);
   const storage = status?.browserStorage;
 
   async function save() {
@@ -522,7 +529,7 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
         <button className="btn-primary" onClick={save} disabled={busy}>Save a backup file</button>
         <label className={`btn-ghost cursor-pointer ${FILE_LABEL_FOCUS} ${busy ? "pointer-events-none opacity-50" : ""}`}>
           {busy ? "Restoring…" : "Restore from a backup file…"}
-          <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pick("replace")(e)} />
+          <input ref={replaceInput} type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pick("replace")(e)} />
         </label>
       </div>
       {/* Adding to what's here makes no sense on sample data (it would mix
@@ -533,7 +540,7 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
           <div className="mt-2 space-y-1">
             <label className={`btn-ghost cursor-pointer ${FILE_LABEL_FOCUS} ${busy ? "pointer-events-none opacity-50" : ""}`}>
               {MERGE_LABEL}
-              <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pick("merge")(e)} />
+              <input ref={mergeInput} type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pick("merge")(e)} />
             </label>
             <p className="text-xs text-slate-500 dark:text-slate-400">{MERGE_HELP}</p>
           </div>
@@ -574,7 +581,7 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
       {asking && (
         <LockedBackupDialog
           onOpen={(secret) => openLocked(asking.name, asking.raw, asking.mode, secret)}
-          onCancel={() => setAsking(null)}
+          onCancel={() => { setAsking(null); setDialogClosed({ mode: asking.mode }); }}
         />
       )}
     </div>
@@ -674,6 +681,13 @@ function PortableData({ onMessage, onError, onImported }: {
   /** A locked backup file picked: opened in this page once the phrase or code is typed. */
   const [lockedFile, setLockedFile] = useState<{ name: string; raw: unknown } | null>(null);
   const [asking, setAsking] = useState<{ name: string; raw: unknown; mode: "merge" | "replace" } | null>(null);
+  /** The picker that opened the locked-backup dialog gets focus back when it's cancelled. */
+  const replaceInput = useRef<HTMLInputElement>(null);
+  const mergeInput = useRef<HTMLInputElement>(null);
+  const [dialogClosed, setDialogClosed] = useState<{ mode: "merge" | "replace" } | null>(null);
+  useEffect(() => {
+    if (dialogClosed) (dialogClosed.mode === "replace" ? replaceInput : mergeInput).current?.focus({ preventScroll: true });
+  }, [dialogClosed]);
 
   /**
    * A locked file is opened here, in the page, and only the plain export is
@@ -745,13 +759,13 @@ function PortableData({ onMessage, onError, onImported }: {
         <a className="btn-primary" href="/api/settings/export.json" download>
           Export everything as JSON
         </a>
-        <label className={`btn-ghost cursor-pointer ${busy ? "pointer-events-none opacity-50" : ""}`}>
+        <label className={`btn-ghost cursor-pointer ${FILE_LABEL_FOCUS} ${busy ? "pointer-events-none opacity-50" : ""}`}>
           {busy ? "Importing…" : "Import JSON (merge)"}
-          <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => void pick("merge")(e)} />
+          <input ref={mergeInput} type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pick("merge")(e)} />
         </label>
-        <label className={`btn-ghost cursor-pointer text-rose-500 dark:text-rose-400 ${busy ? "pointer-events-none opacity-50" : ""}`}>
+        <label className={`btn-ghost cursor-pointer text-rose-500 dark:text-rose-400 ${FILE_LABEL_FOCUS} ${busy ? "pointer-events-none opacity-50" : ""}`}>
           Import JSON (replace all)
-          <input type="file" accept=".json,application/json" className="hidden" onChange={(e) => void pick("replace")(e)} />
+          <input ref={replaceInput} type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pick("replace")(e)} />
         </label>
       </div>
 
@@ -789,7 +803,12 @@ function PortableData({ onMessage, onError, onImported }: {
           onCancel={() => { setReplacing(null); setLockedFile(null); }}
         />
       )}
-      {asking && <LockedBackupDialog onOpen={openLocked} onCancel={() => setAsking(null)} />}
+      {asking && (
+        <LockedBackupDialog
+          onOpen={openLocked}
+          onCancel={() => { setAsking(null); setDialogClosed({ mode: asking.mode }); }}
+        />
+      )}
     </div>
   );
 }

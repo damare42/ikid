@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**App lock: loose ends**
+
+- In Settings, cancelling "This backup is locked" (or pressing Escape) puts
+  the cursor back on the restore button you used, as on the welcome screen
+  and the lock screen.
+
 **App lock: a locked backup opens straight away, and other fixes**
 
 - Restoring a locked backup no longer asks for the unlock phrase a second

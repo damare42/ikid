@@ -540,6 +540,23 @@ describe("keyboard, screen reader and the page's rules", () => {
     expect(lock).toMatch(/if \(dialogClosed\) fileInput\.current\?\.focus/);
   });
 
+  it("in Settings, cancelling it (Cancel or Escape) puts focus back on the picker it came from, replace or merge", () => {
+    const settings = client("src/pages/Settings.tsx");
+    // Both restore cards: the browser build's and the installed app's.
+    for (const fn of ["function BrowserBackup", "function PortableData"]) {
+      const start = settings.indexOf(fn);
+      const body = settings.slice(start, settings.indexOf("\nfunction ", start + 1));
+      expect(body).toMatch(/<input ref=\{replaceInput\} type="file"[^\n]*className="sr-only"[^\n]*pick\("replace"\)/);
+      expect(body).toMatch(/<input ref=\{mergeInput\} type="file"[^\n]*className="sr-only"[^\n]*pick\("merge"\)/);
+      // The Modal's Escape and its Cancel button both call onCancel.
+      expect(body).toMatch(/onCancel=\{\(\) => \{ setAsking\(null\); setDialogClosed\(\{ mode: asking\.mode \}\); \}\}/);
+      expect(body).toMatch(/if \(dialogClosed\) \(dialogClosed\.mode === "replace" \? replaceInput : mergeInput\)\.current\?\.focus/);
+      // A display:none input can't take focus.
+      expect(body).not.toMatch(/type="file"[^\n]*className="hidden"/);
+    }
+    expect(client("src/components/LockedBackupDialog.tsx")).toMatch(/<Modal title=\{LOCKED_FILE_TITLE\} onClose=\{onCancel\}/);
+  });
+
   it("the lock screen: logo on the left, no footer under Erase, 24 px links with a mouse, and why Erase is off", () => {
     expect(lock).toMatch(/<IkidLogo height=\{36\} className="self-start" \/>/);
     expect(lock).toMatch(/\{view !== "startOver" && <footer[^>]*>\{LOCKED_FOOTER\}<\/footer>\}/);
