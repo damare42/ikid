@@ -23,6 +23,10 @@ the browser's site data deletes what it holds.
 (`http://localhost:3001`) or on your own server (`docs/DEPLOY-ONLINE.md`). A
 phone can only reach `localhost` on the same machine, so in practice installing
 means you have it on a server, or on the same Wi-Fi as the computer running it.
+On the same Wi-Fi, start it with `HOST=0.0.0.0 IKID_REQUIRE_AUTH=1 npm start`:
+by default Ikid listens on this computer only, so nothing else on the network
+can reach it, and sharing it without a password would let anyone on the
+network read your data.
 
 **iOS (Safari)** — open the app, tap Share, then **Add to Home Screen**.
 Safari is the only iOS browser that can do this; Chrome and Firefox on iOS

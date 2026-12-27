@@ -24,6 +24,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends openssl && rm -
 
 ENV NODE_ENV=production \
     PORT=3001 \
+    # Listen on every interface: inside a container, 127.0.0.1 is unreachable
+    # from the published port. Outside Docker the server listens on 127.0.0.1.
+    HOST=0.0.0.0 \
     # A networked instance must never run in open (no-login) mode:
     IKID_REQUIRE_AUTH=1
 

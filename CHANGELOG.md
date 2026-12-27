@@ -119,6 +119,10 @@ browser, so nothing was replaced."
   more than a few seconds, and the damaged-data message fits the recovery
   code too.
 
+**Other websites and devices can no longer reach a local install**
+
+- Security: a default install could be read by other websites and by other devices. Any web page whose address merely contained "localhost" (such as `localhost.attacker.example`) could read your data through the browser, the server answered to any host name (DNS rebinding), and it listened on every network interface with no password. Ikid now listens on this computer only (`127.0.0.1`) unless `HOST` is set, allows cross-site calls only from exact local addresses or `IKID_ORIGIN`, and while local refuses requests addressed to any other name. The Docker image sets `HOST=0.0.0.0` and still requires sign-in; sharing on your Wi-Fi without Docker is `HOST=0.0.0.0 IKID_REQUIRE_AUTH=1 npm start`, and the server warns when it is shared with no password.
+
 **Clearer install card, backup and restore after the first phone test**
 
 - On iPhone and iPad the install card is now one line, **Add Ikid to your
