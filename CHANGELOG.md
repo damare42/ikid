@@ -10,6 +10,12 @@
 - "Start over" and restoring over locked data keep the last three locked
   copies aside, not just the latest. Starting over a second time no longer
   replaces the first copy. A copy kept by an earlier version is kept too.
+- If turning App lock on or off, or changing the phrase, fails and putting
+  things back fails too, Ikid now checks what's saved straight away instead
+  of carrying on as if nothing happened. If the change was saved intact
+  after all, Ikid carries on with it. If not, Ikid goes read-only, says the
+  saved data is damaged and to restore a backup file, and never saves over
+  it.
 
 **App lock: a locked backup opens straight away, and other fixes**
 

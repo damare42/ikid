@@ -964,7 +964,11 @@ export type ChangeLockResult =
   | { ok: true }
   /** Another tab saved first; this tab now shows its data. Nothing was changed: try again. */
   | { ok: false; reason: "otherTab" }
-  /** Writing or checking failed; what was stored before is stored again. */
+  /**
+   * Writing or checking failed; what was stored before is stored again. If
+   * even that couldn't be checked, the page holds what's stored only once it
+   * checks out, and is read-only (damaged) if it doesn't.
+   */
   | { ok: false; reason: "failed"; error: string };
 
 export type ConfirmLockResult =
@@ -1033,8 +1037,8 @@ async function changeLockForm(
     await reloadFromStorage();
     return { ok: false, reason: "otherTab" };
   }
-  // Where this tab's data is stored now: the new form, the old one written
-  // back, or (null) can't be said — the next change's check then reloads.
+  if (!out.ok && out.generation == null) return holdCheckedAfterFailure(out.error, snapshot, carrying);
+  // Where this tab's data is stored now: the new form, or the old one written back.
   const at = out.generation;
   if (at != null && at !== loadedGeneration) {
     loadedGeneration = at;
@@ -1045,6 +1049,43 @@ async function changeLockForm(
   if (at != null && unsavedChanges > 0) scheduleSave();
   announceDataChanged();
   if (!out.ok) return { ok: false, reason: "failed", error: out.error };
+  saveError = null;
+  return { ok: true };
+}
+
+/**
+ * A change of lock that failed, and neither landed nor was undone as far as
+ * the backend could tell: the new form may be stored, intact or not. Read
+ * what's stored now, checked by the backend (see `encryptedBackend`), before
+ * anything else happens — never carry on over it unseen, nor save over it.
+ *
+ *  - The new form, intact (it can only be taken at the generation after
+ *    the one this tab had): the change happened after all.
+ *  - The old form put back, or another tab's record: held, and the change
+ *    failed.
+ *  - Anything that doesn't check out: read-only, with the damaged wording
+ *    and "Restore a backup file"; the record is left as it is.
+ *  - Nothing stored: nothing to write over. What this tab holds is saved.
+ */
+async function holdCheckedAfterFailure(
+  error: string, snapshot: Snapshot<DemoStore>, carrying: number,
+): Promise<ChangeLockResult> {
+  const loaded = await loadSnapshot();
+  if (loaded.kind === "absent") {
+    loadedGeneration = null;
+    unsavedChanges = Math.max(unsavedChanges, 1);
+    scheduleSave();
+    announceDataChanged();
+    return { ok: false, reason: "failed", error };
+  }
+  // `snapshot` carries the generation the new form was written at.
+  const landed = loaded.kind === "ok" && loaded.snapshot.generation === snapshot.generation;
+  unsavedChanges = landed ? Math.max(0, unsavedChanges - carrying) : 0;
+  applyLoaded(loaded);
+  announceDataChanged();
+  if (!landed) return { ok: false, reason: "failed", error };
+  if (unsavedChanges > 0) scheduleSave();
+  channel?.postMessage({ type: "saved", from: TAB_ID, generation: loadedGeneration });
   saveError = null;
   return { ok: true };
 }

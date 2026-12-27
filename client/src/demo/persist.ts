@@ -331,7 +331,9 @@ export type LockState = "off" | "locked" | "unlocked";
  *                stored again. `generation` is the one holding this page's
  *                data now (the one it had, or the restored copy's), `null`
  *                when that can't be said (another tab wrote meanwhile, or
- *                the restore failed too).
+ *                the restore failed too). After `null`, what's stored is
+ *                checked on the next `load` before anything is written
+ *                over it: see `encryptedBackend`.
  */
 export type ChangeLockOutcome =
   | { ok: true; generation: number }
@@ -410,11 +412,23 @@ export interface EncryptedBackend extends PersistBackend {
  *
  * Which mode it is in follows what it last read: a locked record turns it
  * on, a plain snapshot (another tab turned the lock off) turns it off.
+ *
+ * After a change of lock that couldn't be vouched for (`failed` with
+ * `generation: null`: the new form was written, or may have been, and
+ * putting the old one back failed too), nothing stored is trusted until
+ * it is checked. Until the next `load` succeeds, saves are refused; that
+ * `load` takes the record only if it round-trips — the new form or the old
+ * one, exactly this page's data at its generation; or a record of another
+ * tab's, plain or opening with either key. Anything else throws
+ * `LockedDataDamagedError`: the page goes read-only and the record is
+ * never written over.
  */
 export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
   let key: LockKey | null = null;
   /** The stored record is locked (as of the last read or the last unlock). */
   let lockOn = false;
+  /** A change of lock neither landed nor was undone, as far as it could tell: check what's stored before using it. */
+  let unverified: { snapshot: Snapshot; g: number; from: LockKey | null; to: LockKey | null } | null = null;
 
   /** `snapshot` at generation `g`, as stored with `k` (plain when `null`). */
   const recordFor = async (k: LockKey | null, snapshot: Snapshot, g: number): Promise<StoredRecord> =>
@@ -439,6 +453,9 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
 
   /** The verified migration behind `turnOn`, `rekey` and `turnOff`: from the key held to `to`. */
   async function changeLock(to: LockKey | null, snapshot: Snapshot, expected: number | null): Promise<ChangeLockOutcome> {
+    if (unverified) {
+      return { ok: false, reason: "failed", error: "The saved data hasn't been checked yet.", generation: null };
+    }
     const from = key;
     const g = (expected ?? 0) + 1;
     let record: StoredRecord;
@@ -462,14 +479,18 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
       error = message(e, "Couldn't save to browser storage.");
     }
     // Put back what was there, from memory: plain, or locked with the old key.
+    const unknown = (): ChangeLockOutcome => {
+      unverified = { snapshot, g, from, to };
+      return { ok: false, reason: "failed", error, generation: null };
+    };
     let stored: number | null;
     try {
       stored = await inner.generation();
     } catch {
-      return { ok: false, reason: "failed", error, generation: null };
+      return unknown();
     }
     if (stored === expected) return { ok: false, reason: "failed", error, generation: expected };
-    if (stored !== g) return { ok: false, reason: "failed", error, generation: null };
+    if (stored !== g) return unknown();
     try {
       const back = await recordFor(from, snapshot, g + 1);
       const out = await inner.save(back, g);
@@ -479,7 +500,38 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     } catch {
       // Fall through: what's stored now can't be vouched for.
     }
-    return { ok: false, reason: "failed", error, generation: null };
+    return unknown();
+  }
+
+  /**
+   * After `unknown()` above: whether `raw` can be used, and with which key.
+   * This page's own generations must be exactly its data in the form
+   * written there — the new form at `g`, the old one at `g + 1`. Any other
+   * generation is another tab's: plain, or opening with one of the two keys
+   * (the envelope's header is authenticated, so its slots are checked too).
+   * Throws rather than say what the record holds.
+   */
+  async function checkUnverified(raw: unknown): Promise<void> {
+    const u = unverified!;
+    const take = (k: LockKey | null) => {
+      unverified = null;
+      key = k;
+      lockOn = k != null;
+    };
+    if (raw == null) return take(u.from);
+    const at = generationOf(raw);
+    if (at === u.g) {
+      if (await holds(raw, u.to, u.snapshot, u.g)) return take(u.to);
+    } else if (at === u.g + 1) {
+      if (await holds(raw, u.from, u.snapshot, u.g + 1)) return take(u.from);
+    } else if (!isLockedEnvelope(raw)) {
+      return take(null);
+    } else {
+      for (const k of [u.to, u.from]) {
+        if (k && (raw as LockedEnvelope).keyId === k.keyId && (await openWithKey(k, raw)).ok) return take(k);
+      }
+    }
+    throw new LockedDataDamagedError("Changing App lock failed, and the saved data couldn't be checked afterwards.");
   }
 
   return {
@@ -515,6 +567,7 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     },
     async load() {
       const raw = await inner.load();
+      if (unverified) await checkUnverified(raw);
       if (raw == null) return null;
       if (!isLockedEnvelope(raw)) {
         // A plain snapshot: the lock is off (turned off in another tab, if
@@ -543,6 +596,8 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
       throw new LockedDataDamagedError("error" in out ? out.error : "The locked data is damaged.");
     },
     async save(record, expectedGeneration) {
+      // Nothing goes over a record that hasn't been checked (see `checkUnverified`).
+      if (unverified) throw new LockedSaveError("Ikid is checking the saved data, so nothing was saved.");
       if (isLockedEnvelope(record)) return inner.save(record, expectedGeneration);
       if (!key) {
         if (lockOn) throw new LockedSaveError("Ikid is locked, so nothing was saved.");
@@ -580,6 +635,7 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
       await inner.clear();
       key = null;
       lockOn = false;
+      unverified = null;
     },
     keepAside: (record) => inner.keepAside(record),
     keptAside: () => inner.keptAside(),

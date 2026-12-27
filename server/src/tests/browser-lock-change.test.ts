@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { slow } from "./timeouts.js";
 import {
   cancelPreparedLock, changeLockPhrase, confirmLock, disableLock, flush, handle, lockState, memoryBackend,
-  prepareLock, setPersistBackend, startEmpty, unlock,
+  persistStatus, prepareLock, readOnlyState, setPersistBackend, startEmpty, unlock,
 } from "../../../client/src/demo/index.js";
 import { type PersistBackend, type Snapshot, type StoredRecord } from "../../../client/src/demo/persist.js";
 import { setAskOnFirstVisit } from "../../../client/src/demo/store.js";
@@ -331,5 +331,159 @@ describe("changing the unlock phrase", () => {
     expect((await opened(now, { recoveryCode })).store).toEqual(before.store);
     expect(await unlockEnvelope(now, { phrase: NEW_PHRASE })).toEqual({ ok: false, reason: "wrongSecret" });
     expect(lockState()).toBe("unlocked");
+  }, slow(30_000));
+});
+
+/**
+ * When putting the old form back fails too (the change's `failed` with
+ * `generation: null`), the page must not carry on over what's stored
+ * unchecked. It reads it back at once: the new form, intact, is kept (the
+ * change happened); anything that doesn't round-trip makes the page
+ * read-only, with the damaged wording, and is never written over.
+ */
+describe("when the new write and the write putting the old form back both fail", () => {
+  type Op = "turn on" | "turn off" | "change phrase";
+  const ops: Op[] = ["turn on", "turn off", "change phrase"];
+
+  /** The first armed save writes `mangle(record)` and then fails (or reports ok); every later armed save fails without writing. */
+  function doubleFailure(opts: { mangle?: (r: StoredRecord) => StoredRecord; firstReports: "error" | "ok" }) {
+    const state = { armed: false, saves: 0 };
+    const backend: PersistBackend = {
+      load: () => inner.load(),
+      async save(r, g) {
+        if (!state.armed) return inner.save(r, g);
+        state.saves++;
+        if (state.saves > 1) throw new Error("QuotaExceededError");
+        const out = await inner.save(opts.mangle ? opts.mangle(r) : r, g);
+        if (opts.firstReports === "error") throw new Error("AbortError");
+        return out;
+      },
+      generation: () => inner.generation(),
+      clear: () => inner.clear(),
+      keepAside: (r) => inner.keepAside(r),
+      keptAside: () => inner.keptAside(),
+    };
+    return { backend, state };
+  }
+
+  /** Own data, in the form `op` starts from, on a page using `backend` (unlocked where the lock is on). */
+  async function ready(op: Op, backend: PersistBackend): Promise<void> {
+    await ownData();
+    if (op !== "turn on") await turnOn();
+    setPersistBackend(backend);
+    if (op === "turn on") await goalNames();
+    else expect(await unlock({ phrase: PHRASE })).toEqual({ ok: true });
+  }
+
+  async function run(op: Op, prep: { recoveryCode: string } | null) {
+    if (op === "turn on") return confirmLock(lastFour(prep!.recoveryCode));
+    if (op === "turn off") return disableLock({ phrase: PHRASE });
+    return changeLockPhrase({ phrase: PHRASE }, NEW_PHRASE);
+  }
+
+  /** A plain snapshot whose data was changed on the way in, or an envelope with a flipped bit. */
+  const corrupt = (r: StoredRecord): StoredRecord => {
+    if (isLockedEnvelope(r)) return flipped(r as LockedEnvelope);
+    const snap = r as Snapshot;
+    const store = snap.store as { goal: Goal[] };
+    return { ...snap, store: { ...store, goal: store.goal.slice(1) } };
+  };
+
+  for (const op of ops) {
+    it(`${op}: the new form landed intact after all — the page carries on with it, and so does a fresh page`, async () => {
+      const { backend, state } = doubleFailure({ firstReports: "error" });
+      await ready(op, backend);
+      const prep = op === "turn on" ? await prepareLock(PHRASE) : null;
+      if (prep && !prep.ok) throw new Error(prep.reason);
+      state.armed = true;
+      expect(await run(op, prep)).toEqual({ ok: true });
+      expect(state.saves).toBe(2);
+      expect(persistStatus().readOnly).toBeNull();
+      expect(lockState()).toBe(op === "turn off" ? "off" : "unlocked");
+      expect(await goalNames()).toEqual(["MY REAL GOAL", "Second goal"]);
+      const now = await stored();
+      expect(isLockedEnvelope(now)).toBe(op !== "turn off");
+
+      // Saving carries on from there.
+      state.armed = false;
+      await addGoal("Carrying on");
+      await flush();
+      expect(persistStatus().error).toBeNull();
+      setPersistBackend(inner);
+      if (op !== "turn off") {
+        expect(await unlock({ phrase: op === "change phrase" ? NEW_PHRASE : PHRASE })).toEqual({ ok: true });
+      }
+      expect(await goalNames()).toEqual(["MY REAL GOAL", "Second goal", "Carrying on"]);
+    }, slow(30_000));
+
+    for (const firstReports of ["error", "ok"] as const) {
+      it(`${op}: the new form landed damaged (${firstReports === "ok" ? "reported saved" : "reported failed"}) — read-only, damaged, and never written over`, async () => {
+        const { backend, state } = doubleFailure({ mangle: corrupt, firstReports });
+        await ready(op, backend);
+        const prep = op === "turn on" ? await prepareLock(PHRASE) : null;
+        if (prep && !prep.ok) throw new Error(prep.reason);
+        state.armed = true;
+        expect(await run(op, prep)).toMatchObject({ ok: false, reason: "failed" });
+        const damaged = JSON.stringify(await stored());
+
+        // Never carried on from: read-only straight away, with the §4 damaged wording.
+        expect(readOnlyState()).toMatchObject({ reason: "unreadable" });
+        expect(readOnlyState()!.message).toContain("the saved data is damaged");
+        expect(readOnlyState()!.message).toContain("Restore a backup file");
+        expect(await goalNames()).toEqual([]);
+
+        // Nothing goes over it: a change is refused, no save is tried.
+        state.armed = false;
+        const saves = inner.saves;
+        expect(await addGoal("Over the damage").then(() => "saved", () => "refused")).toBe("refused");
+        await flush();
+        expect(inner.saves).toBe(saves);
+        expect(JSON.stringify(await stored())).toBe(damaged);
+        expect(state.saves).toBe(2);
+      }, slow(30_000));
+    }
+  }
+
+  it("another tab's record, stored after the failure, is held once it checks out", async () => {
+    const { backend, state } = doubleFailure({ firstReports: "error" });
+    await ready("turn off", backend);
+    const mine = await unlockEnvelope<Snapshot>(await stored(), { phrase: PHRASE });
+    if (!mine.ok) throw new Error(mine.reason);
+    const at = mine.payload.generation! + 5;
+    const theirs = await seal(mine.key, { ...mine.payload, generation: at }, at);
+    // The new (plain) form lands, then another tab's save, locked with the same key, goes over it.
+    backend.save = async (r, g) => {
+      if (!state.armed) return inner.save(r, g);
+      state.saves++;
+      if (state.saves > 1) throw new Error("QuotaExceededError");
+      await inner.save(r, g);
+      await inner.put(theirs);
+      throw new Error("AbortError");
+    };
+    state.armed = true;
+    expect(await disableLock({ phrase: PHRASE })).toMatchObject({ ok: false, reason: "failed" });
+    expect(readOnlyState()).toBeNull();
+    expect(lockState()).toBe("unlocked");
+    expect(await goalNames()).toEqual(["MY REAL GOAL", "Second goal"]);
+    expect(await stored()).toEqual(theirs);
+  }, slow(30_000));
+
+  it("a tampered envelope of another tab's generation is not taken either", async () => {
+    const { backend, state } = doubleFailure({ firstReports: "error" });
+    await ready("turn off", backend);
+    const locked = (await stored()) as LockedEnvelope;
+    backend.save = async (r, g) => {
+      if (!state.armed) return inner.save(r, g);
+      state.saves++;
+      if (state.saves > 1) throw new Error("QuotaExceededError");
+      await inner.save(r, g);
+      // The generation is in the authenticated header: changing it is damage.
+      await inner.put({ ...locked, generation: locked.generation + 5 });
+      throw new Error("AbortError");
+    };
+    state.armed = true;
+    expect(await disableLock({ phrase: PHRASE })).toMatchObject({ ok: false, reason: "failed" });
+    expect(readOnlyState()).toMatchObject({ reason: "unreadable" });
+    expect(await stored()).toEqual({ ...locked, generation: locked.generation + 5 });
   }, slow(30_000));
 });
