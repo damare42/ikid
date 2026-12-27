@@ -3,12 +3,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createApp } from "./app.js";
 import { logger } from "./lib/logger.js";
+import { listenHost, listensLocally } from "./lib/network.js";
 import { DB_DIR, listProfiles, profileContext } from "./lib/prisma.js";
 import { authEnabled } from "./services/authService.js";
 import { migrateTransactionHashes } from "./services/hashMigration.js";
 
 const PORT = Number(process.env.PORT ?? 3001);
-const HOST = process.env.HOST ?? "0.0.0.0";
+const HOST = listenHost();
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLIENT_DIST = process.env.IKID_CLIENT_DIST
   ? path.resolve(process.env.IKID_CLIENT_DIST)
@@ -21,6 +22,17 @@ function logStartupContext() {
     logger.info(`Data dir: ${DB_DIR}`);
     logger.info(`Profiles: ${names.join(", ") || "(none yet)"}  (* = active)`);
     logger.info(`Auth: ${authEnabled() ? "required (accounts mode)" : "open (no password set)"}`);
+    if (listensLocally()) {
+      logger.info(`Listening on ${HOST}: only this computer can reach it.`);
+    } else {
+      logger.info(`Listening on ${HOST}: other devices on the network can reach it.`);
+      if (!authEnabled()) {
+        logger.warn(
+          "No password is set, so anyone who can reach this address can read and change your data. " +
+          "Set IKID_REQUIRE_AUTH=1, or unset HOST to keep Ikid on this computer only.",
+        );
+      }
+    }
   } catch (e) {
     logger.warn("Could not read profiles at startup", { message: (e as Error).message });
   }
