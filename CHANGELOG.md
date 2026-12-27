@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Restoring a database file can no longer lose your data**
+
+- Settings' database restore wrote any uploaded file straight over your data and kept a single `.pre-restore` copy. A wrong file broke the app at once, and trying again replaced that copy with the broken file, so the original was gone. Now the file is checked first, on a temporary copy: it must be an intact SQLite database with Ikid's tables, or you're told so and nothing changes. Each restore first saves your current data as its own dated backup (`<profile>-before-restore-<time>.db`), which is never overwritten and is listed with your other backups, so you can restore it to undo. The database connection is closed before the file is replaced, so nothing stale is written back into it.
+
 **Other websites and devices can no longer reach a local install**
 
 - Security: a default install could be read by other websites and by other devices. Any web page whose address merely contained "localhost" (such as `localhost.attacker.example`) could read your data through the browser, the server answered to any host name (DNS rebinding), and it listened on every network interface with no password. Ikid now listens on this computer only (`127.0.0.1`) unless `HOST` is set, allows cross-site calls only from exact local addresses or `IKID_ORIGIN`, and while local refuses requests addressed to any other name. The Docker image sets `HOST=0.0.0.0` and still requires sign-in; sharing on your Wi-Fi without Docker is `HOST=0.0.0.0 IKID_REQUIRE_AUTH=1 npm start`, and the server warns when it is shared with no password.
