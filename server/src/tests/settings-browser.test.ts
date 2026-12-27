@@ -260,7 +260,7 @@ describe("restore: is it a backup file? asked before anything is replaced", () =
     expect(pick.indexOf("setReplacing(f)")).toBeGreaterThan(pick.indexOf("onError(NOT_A_BACKUP_IN_SETTINGS)"));
     expect(pick.indexOf('void restore(f, "merge")')).toBeGreaterThan(check);
     const start = read("pages/Start.tsx");
-    expect(start).toMatch(/import \{ NOT_A_BACKUP \} from "..\/lib\/settingsCopy"/);
+    expect(start).toMatch(/import \{[^}]*\bNOT_A_BACKUP\b[^}]*\} from "..\/lib\/settingsCopy"/);
     expect(start).not.toMatch(/const NOT_A_BACKUP =/);
   });
 });

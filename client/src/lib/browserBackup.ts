@@ -9,18 +9,22 @@
 import { api } from "./api";
 import { requestDurableStorage } from "./durableStorage";
 import { announceDataChanged } from "./appEvents";
+import { backupFilename } from "./lockedBackup";
 
 // Kept here too: existing callers import them from this module.
 export { DATA_CHANGED_EVENT, announceDataChanged } from "./appEvents";
 
-/** Downloads the backup file and returns its name. */
+/**
+ * Downloads the backup file and returns its name. With App lock on, the
+ * in-browser API hands back a locked backup, and that is what's saved.
+ */
 export async function downloadBrowserBackup(): Promise<string> {
   const doc = await api.get<unknown>("/api/settings/export.json");
   const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  const filename = `ikid-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const filename = backupFilename(doc);
   a.download = filename;
   document.body.appendChild(a);
   a.click();

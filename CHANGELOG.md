@@ -2,6 +2,123 @@
 
 ## Unreleased
 
+**App lock: a locked backup opens straight away, and other fixes**
+
+- Restoring a locked backup no longer asks for the unlock phrase a second
+  time. Ikid opens on the restored data with the phrase or code you just
+  typed. If you used the recovery code, you choose a new unlock phrase first,
+  as with **Forgot it?** → **Use my recovery code**.
+- A wrong phrase or code leaves the cursor in the field, on the lock screen
+  and in "This backup is locked". Cancelling that box puts you back on
+  **I have a backup file**.
+- The lock screen follows dark mode.
+- After an import, "Keep it safe" now says **Sharing this device? Turn on App
+  lock**, with a link straight to the App lock card, and the line stays after
+  you save a backup. On a wider screen the header has a **Settings** link.
+- Before you turn it on, the code step says what losing both the phrase and
+  the code means: nobody can open your data, not even the people who make
+  Ikid. **Forgot it?** says where your code is.
+- The Done screen no longer says "backups you saved before today". It says
+  backups saved before you turned on App lock can be opened by anyone, and
+  that a locked backup's name ends in "-locked".
+- Smaller fixes: the restore message goes after 8 seconds or when you change
+  screen; a message confirms a new phrase; the recovery code never wraps with
+  a dash at the start of a line; the printed and downloaded code has the date
+  and how to use it; clearer headings and labels; the disabled **Erase and
+  start over** button says how to turn it on.
+
+**A restore the browser can't save says so**
+
+If the browser refuses to save a restored backup (usually a full device),
+Ikid used to say "Restored" and then reload onto the old data. It now keeps
+the data as it was and says: "Ikid couldn't save the restored data in this
+browser, so nothing was replaced."
+
+**App lock: what it doesn't do**
+
+- Settings → **App lock** has **What App lock doesn't do**, also shown before
+  you turn it on. It says plainly that the lock doesn't hide what's on screen
+  while Ikid is open, can't stop whoever runs the site from changing its
+  code to catch the phrase, and doesn't cover malware, browser extensions,
+  statement files in Downloads, backups saved before the lock, pieces of old
+  data the browser may keep for a while, your theme and install choices, or
+  the fact that you use Ikid.
+- [docs/USER-TEST.md](docs/USER-TEST.md) has a script for testing App lock
+  with 5 people: turn it on, unlock the next day, get back in with the
+  recovery code, and restore a locked backup on a second device.
+
+**App lock: locked backups**
+
+- With App lock on, every backup Ikid saves (Settings, the "Keep it safe"
+  step and the backup reminder) is a **locked backup**, named like
+  `ikid-backup-2026-12-22-locked.json`. Without your unlock phrase or
+  recovery code, nothing in it can be read. It opens with the phrase you had
+  when you saved it, or with the recovery code, even after you change the
+  phrase. The format is in [docs/EXPORT-FORMAT.md](docs/EXPORT-FORMAT.md#locked-backups).
+- The done screen after turning the lock on has **Save a locked backup**.
+- Restoring a locked backup asks **This backup is locked** for the phrase or
+  code, and opens the file on the device. This works from the welcome
+  screen's "I have a backup file", from Settings, and from the lock screen's
+  "Forgot it?". In a browser where the lock was off, Ikid is then locked with
+  the same phrase and code as the backup, so a backup restored into an
+  iPhone's Home Screen app stays locked there too. Where the lock is already
+  on, it stays as it was. A wrong phrase changes nothing.
+- The installed app opens a locked backup in the page too, and sends only
+  the plain data to its own server. Sent to the server directly, a locked
+  file gets a clear message instead of being imported.
+
+**App lock: forgot the phrase**
+
+- **Forgot it?** → **Use my recovery code** opens Ikid and asks for a new
+  unlock phrase straight away. The recovery code stays the same.
+- **Restore from a backup file** and **Start over on this device** work from
+  the lock screen. Start over asks you to type `erase` first. Before either
+  replaces the locked data, Ikid keeps an exact copy of it aside in this
+  browser, so a later version can open it if the phrase turns up. There's no
+  screen for that copy yet.
+
+**App lock, on screen**
+
+- Settings has an **App lock** card. **Turn on App lock** explains what it
+  does, asks for an unlock phrase twice (at least 8 characters), shows the
+  recovery code with **Download as a file**, **Print** and **Copy**, and
+  turns on only once the last 4 characters are typed back and you've ticked
+  that the code is kept somewhere else. The done screen says backups saved
+  before today aren't locked.
+- With the lock on, opening Ikid shows **Ikid is locked**, never the welcome
+  screen. The phrase field has focus; a wrong phrase says so and keeps what
+  you typed. **Forgot it?** lets you unlock with the recovery code.
+- **Lock now** is in the menu and on the card. It saves your last change
+  first, then locks every open Ikid tab. Ikid also locks itself after 5, 15
+  (the default) or 60 minutes away, checked by the clock when you come back
+  as well as by a timer, because phones pause timers in the background.
+- When Ikid locks, every screen and everything it fetched is dropped from the
+  page at once. **Change unlock phrase** and **Turn off App lock** ask for the
+  phrase or the recovery code. The "Keep it safe" step after a first import
+  mentions the lock in one line.
+
+**App lock, underneath (nothing on screen yet)**
+
+- App lock can now be turned on, off, and given a new unlock phrase (the
+  screens come next). It turns on only after the end of the recovery code is
+  typed back. Each change is checked before and after it's saved, and if
+  anything fails, the data is put back as it was. Another tab saving at the
+  same moment stops the change, and nothing is lost.
+- Turning it off asks for the phrase or the code. A new phrase keeps the
+  recovery code working, and locked copies made earlier still open with the
+  old phrase. While Ikid is open, the key it holds can't be copied out.
+- Locked data can't be written over by a tab that's behind: every save must
+  move the record's number on, so a stale tab's unlocked save can never land
+  on locked data. A wrong phrase after another tab turned the lock off, or
+  cleared the data, now shows what's there instead of calling it damaged.
+- Locking never drops a change. If the last change couldn't be saved, it is
+  kept locked in memory and saved on the next try or at unlock; one lost to
+  another tab is reported on the lock screen.
+- Saved data comes back exactly, `-0`, gaps in lists and a `__proto__` name
+  included. A tampered slow-down setting can no longer stall a phone for
+  more than a few seconds, and the damaged-data message fits the recovery
+  code too.
+
 **Other websites and devices can no longer reach a local install**
 
 - Security: a default install could be read by other websites and by other devices. Any web page whose address merely contained "localhost" (such as `localhost.attacker.example`) could read your data through the browser, the server answered to any host name (DNS rebinding), and it listened on every network interface with no password. Ikid now listens on this computer only (`127.0.0.1`) unless `HOST` is set, allows cross-site calls only from exact local addresses or `IKID_ORIGIN`, and while local refuses requests addressed to any other name. The Docker image sets `HOST=0.0.0.0` and still requires sign-in; sharing on your Wi-Fi without Docker is `HOST=0.0.0.0 IKID_REQUIRE_AUTH=1 npm start`, and the server warns when it is shared with no password.

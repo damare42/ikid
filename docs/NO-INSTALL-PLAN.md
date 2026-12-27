@@ -253,12 +253,33 @@ Spec, journeys, wording and the ordered build list: [`reviews/2026-12-no-install
     - saves are flushed before locking;
     - auto-lock when idle.
     - Depends on item 1: otherwise a wrong phrase looks like "no data" and gets overwritten.
+
+    **Done (December 2026).** `server/src/services/lockCore.ts` (PBKDF2-SHA256
+    at 600k, AES-KW slots for the phrase and the recovery code, AES-GCM with a
+    fresh IV and the header authenticated) behind `encryptedBackend` in
+    `persist.ts`. A locked record is stored data: never the welcome screen,
+    never written over. Lock now and auto-lock (5 / 15 / 60 minutes, checked
+    by the clock too) save the last change first.
 18. **Turning it on:** choose an unlock phrase, then **confirm the recovery
     code** before the lock is turned on. The unlock screen has a "Forgot it?
     Restore from a backup" path. Mock-up: design report, _Proposed: first run,
     unlock and install_.
+
+    **Done (December 2026).** Settings → **App lock**: explainer, phrase
+    twice, the recovery code (download, print, copy), the last 4 typed back,
+    then on, each change checked and put back if it fails. The lock screen,
+    **Forgot it?** (recovery code, restore a backup, start over with the
+    locked data kept aside), change phrase, turn off, and **What App lock
+    doesn't do**. A script for testing it is in `docs/USER-TEST.md` section 8.
 19. **Encrypted backup files** when the lock is on. Format documented in
     `docs/EXPORT-FORMAT.md`, restorable by an install.
+
+    **Done (December 2026).** With the lock on, every backup is a locked
+    backup (`ikid-export-locked`, `…-locked.json`) that opens with the phrase
+    it was saved under or the recovery code. It is opened in the page: the
+    browser app restores it and, where the lock was off, takes on the same
+    lock; the installed app sends only the plain export to its server, which
+    refuses a raw locked file with a 400.
 
 ### Later
 

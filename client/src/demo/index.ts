@@ -18,5 +18,12 @@ export {
 } from "./store.js";
 export { classifySnapshot, memoryBackend, MIGRATIONS, SNAPSHOT_VERSION } from "./persist.js";
 export { setAskOnFirstVisit, startEmpty } from "./store.js";
+// App lock (Phase 3): what the screens call, through lib/appLock.ts.
+export {
+  cancelPreparedLock, changeLockPhrase, confirmLock, disableLock, lockNow, lockState, prepareLock, unlock, LockedError,
+  LOCK_MESSAGE,
+} from "./store.js";
 export { pdfTextWith, setPdfTextExtractor } from "./imports.js";
-export { restore, rawSnapshot, LAST_EXPORT_KEY } from "./backup.js";
+export { restore, restoreLockedBackup, restoreOverLocked, rawSnapshot, LAST_EXPORT_KEY } from "./backup.js";
+// "Forgot it?" (phase3-spec §3 J5): the locked record is kept aside first.
+export { replaceLockedData, startOver } from "./store.js";

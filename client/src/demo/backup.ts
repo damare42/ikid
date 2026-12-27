@@ -13,19 +13,23 @@
  * gathering rows into a `RawSnapshot`, and writing a parsed document back.
  */
 import {
-  ImportFormatError, emptySummary, importKey, parseExportDocument, referencedNames, toExportDocument,
+  ImportFormatError, LOCKED_EXPORT_FORMAT, emptySummary, importKey, parseExportDocument, referencedNames, toExportDocument,
   type ImportSummary, type RawSnapshot,
 } from "@engine/exportService.js";
 import { mayHoldLegacyHashes, restoreHasher } from "@engine/hashRecovery.js";
+import { unlockExport, type LockSecret } from "@engine/lockCore.js";
 import { aliasKey } from "@engine/merchantCore.js";
 import { DemoHttpError, route } from "./router.js";
 import {
-  LAST_EXPORT_KEY, db, endFirstRun, insert, refuseIfReadOnly, saveReplacementNow, type DemoStore, type Row,
+  LAST_EXPORT_KEY, LockedError, ReadOnlyError, backupFileFor, db, endFirstRun, insert, refuseIfReadOnly,
+  replaceLockedData, saveReplacementNow, saveRestoredWithLock,
+  type DemoStore, type ReplaceLockedResult, type RestoreWithLockResult, type Row,
 } from "./store.js";
 import { asDate } from "./data.js";
 import { isDemoData } from "./imports.js";
 import { IS_HOSTED_DEMO } from "../lib/build.js";
 import { DEMO_KEEPS_NOTHING } from "../lib/sampleDataCopy.js";
+import { LOCKED_FILE_DAMAGED, LOCKED_FILE_NEWER } from "../lib/lockCopy.js";
 
 export { LAST_EXPORT_KEY };
 
@@ -141,7 +145,7 @@ function setSetting(key: string, value: string): void {
   else db().setting.push({ key, value } as unknown as Row);
 }
 
-route("GET /api/settings/export.json", () => {
+route("GET /api/settings/export.json", async () => {
   // Read-only shows an empty store in place of data it couldn't load; a
   // "backup" of that would be an empty file that looks like a real one.
   refuseIfReadOnly();
@@ -154,7 +158,9 @@ route("GET /api/settings/export.json", () => {
   // newer save — the file then holds that tab's data too — and its own save
   // is checked like any other, instead of being dropped without a word.
   setSetting(LAST_EXPORT_KEY, doc.exportedAt);
-  return doc;
+  // With App lock on, the file is a locked backup (`ikid-export-locked`):
+  // a backup in iCloud or Downloads is no more readable than Ikid itself.
+  return backupFileFor(doc);
 }, { saves: true });
 
 // ---------------------------------------------------------------------------
@@ -364,6 +370,132 @@ export function restore(input: unknown, mode: Mode): ImportSummary {
   return summary;
 }
 
+/** Why a locked backup file didn't open, in words for the person. */
+export type LockedFileRefusal =
+  /** Neither the phrase it was saved under nor its recovery code: ask again. */
+  | { ok: false; reason: "wrongSecret" }
+  /** The secret was right, but the file is damaged — or from a newer Ikid. */
+  | { ok: false; reason: "damaged" | "newer"; message: string };
+
+
+/** Open a locked backup file: its export document and key, or why not. Nothing is changed. */
+async function openLockedFile(raw: unknown, secret: LockSecret) {
+  const out = await unlockExport(raw, secret);
+  if (out.ok) return out;
+  if (out.reason === "wrongSecret") return { ok: false, reason: "wrongSecret" } as const;
+  return { ok: false, reason: out.reason, message: out.reason === "newer" ? LOCKED_FILE_NEWER : LOCKED_FILE_DAMAGED } as const;
+}
+
+/**
+ * "Forgot it?" → Restore from a backup file, while locked (phase3-spec §3
+ * J5). Every request is refused while locked, so this isn't one: the lock
+ * screen calls it directly. The file is checked before anything happens;
+ * then the locked record is kept aside and the file's data replaces it,
+ * exactly as Settings' replace restore would (see `replaceLockedData`).
+ *
+ * A locked backup file needs the phrase it was saved under or its recovery
+ * code (`secret`); it is opened here, in the page, and Ikid is then locked
+ * with the file's lock.
+ */
+export async function restoreOverLocked(
+  input: unknown,
+  secret?: LockSecret,
+): Promise<
+  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean }
+  | { ok: false; reason: "notBackup"; message: string }
+  | LockedFileRefusal
+  | Exclude<ReplaceLockedResult, { ok: true }>
+> {
+  if (IS_HOSTED_DEMO) return { ok: false, reason: "notBackup", message: DEMO_KEEPS_NOTHING };
+  let doc = input;
+  let key = undefined as Parameters<typeof replaceLockedData>[1];
+  if (secret && isLockedFile(input)) {
+    const opened = await openLockedFile(input, secret);
+    if (!opened.ok) return opened;
+    doc = opened.payload;
+    key = opened.key;
+  }
+  try {
+    parseExportDocument(doc);
+  } catch (e) {
+    if (e instanceof ImportFormatError) return { ok: false, reason: "notBackup", message: e.message };
+    throw e;
+  }
+  let summary: ImportSummary | null = null;
+  const out = await replaceLockedData(() => {
+    summary = restore(doc, "replace");
+  }, key);
+  if (!out.ok) return out;
+  return { ok: true, summary: summary!, adopted: key != null, choosePhrase: key != null && choosesPhrase(secret) };
+}
+
+/**
+ * Whether a restore that took on a locked file's lock was opened with the
+ * recovery code. The page then holds the data unlocked, with the file's key,
+ * and asks for a new unlock phrase before anything else — the same step as
+ * "Use my recovery code" on the lock screen (spec §3 J4): someone who needed
+ * the code may not know the phrase the file was saved under.
+ */
+const choosesPhrase = (secret: LockSecret | undefined): boolean => !!secret && "recoveryCode" in secret;
+
+const isLockedFile = (raw: unknown): boolean =>
+  !!raw && typeof raw === "object" && (raw as { format?: unknown }).format === LOCKED_EXPORT_FORMAT;
+
+/**
+ * Restore a locked backup file (phase3-spec §3 J9, J10): Welcome → "I have
+ * a backup file", or Settings, once the person has typed the phrase it was
+ * saved under or its recovery code. Not a request, for the same reason as
+ * `restoreOverLocked`: the secret opens the file here, in the page, and
+ * never travels with the data.
+ *
+ * Opened first — a wrong secret changes nothing — then restored with the
+ * usual merge/replace, and saved locked (`saveRestoredWithLock`): with the
+ * file's lock where the lock was off here (`adopted`), with this device's
+ * where it was on. From the lock screen, use `restoreOverLocked`.
+ *
+ * Either way the page goes on holding the restored data unlocked, with the
+ * key it was just saved under, exactly as after `unlock`: the screens open
+ * it without a reload, so nobody is asked for the phrase a second time.
+ * `choosePhrase`: the file's lock was taken on with its recovery code, so a
+ * new unlock phrase comes first (see `choosesPhrase`).
+ */
+export async function restoreLockedBackup(
+  raw: unknown,
+  secret: LockSecret,
+  mode: Mode,
+): Promise<
+  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean }
+  | LockedFileRefusal
+  | { ok: false; reason: "refused"; message: string }
+  | Exclude<RestoreWithLockResult, { ok: true }>
+> {
+  if (IS_HOSTED_DEMO) return { ok: false, reason: "refused", message: DEMO_KEEPS_NOTHING };
+  const opened = await openLockedFile(raw, secret);
+  if (!opened.ok) return opened;
+  const doc = opened.payload;
+  try {
+    parseExportDocument(doc);
+  } catch (e) {
+    if (e instanceof ImportFormatError) return { ok: false, reason: "damaged", message: LOCKED_FILE_DAMAGED };
+    throw e;
+  }
+  if (mode === "merge" && isDemoData()) return { ok: false, reason: "refused", message: NO_MERGE_INTO_SAMPLE };
+  let summary: ImportSummary | null = null;
+  try {
+    const out = await saveRestoredWithLock(opened.key, () => {
+      summary = restore(doc, mode);
+    });
+    if (!out.ok) return out;
+    return { ok: true, summary: summary!, adopted: out.adopted, choosePhrase: out.adopted && choosesPhrase(secret) };
+  } catch (e) {
+    if (e instanceof LockedError || e instanceof ReadOnlyError) return { ok: false, reason: "refused", message: e.message };
+    throw e;
+  }
+}
+
+const NO_MERGE_INTO_SAMPLE =
+  "Ikid is showing sample data. Use “Restore from a backup file” to put your backup in its place.";
+
 route("POST /api/settings/import.json", async ({ body, query }) => {
   const mode: Mode = query.get("mode") === "replace" ? "replace" : "merge";
   // Restoring puts someone's real data in; the demo keeps nothing and never
@@ -371,12 +503,7 @@ route("POST /api/settings/import.json", async ({ body, query }) => {
   if (IS_HOSTED_DEMO) throw new DemoHttpError(400, DEMO_KEEPS_NOTHING);
   // Merging a real backup into the generated demo would mix invented and real
   // transactions — the one thing the browser version never does.
-  if (mode === "merge" && isDemoData()) {
-    throw new DemoHttpError(
-      400,
-      "Ikid is showing sample data. Use “Restore from a backup file” to put your backup in its place.",
-    );
-  }
+  if (mode === "merge" && isDemoData()) throw new DemoHttpError(400, NO_MERGE_INTO_SAMPLE);
 
   let payload: unknown;
   if (body instanceof FormData) {
