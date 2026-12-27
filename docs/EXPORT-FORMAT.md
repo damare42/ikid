@@ -112,6 +112,64 @@ recomputed the same way the browser recomputes its own saved data, so
 importing the same statement afterwards still finds the duplicates. Hashes in
 any other file are kept as they are.
 
+## Locked backups
+
+With **App lock** on, the browser version's *Save a backup file* (Settings,
+the "Keep it safe" step after an import, and the backup reminder) writes a
+**locked backup** instead: the same export document, scrambled with the same
+lock that keeps the data in the browser. Without the unlock phrase or the
+recovery code it is unreadable; nothing in it says what's inside.
+
+- **Filename:** `ikid-backup-<YYYY-MM-DD>-locked.json`
+- **Format id:** `ikid-export-locked`, layout version `1` (`envVersion`)
+
+```jsonc
+{
+  "format": "ikid-export-locked",
+  "envVersion": 1,
+  "keyId": "…",                  // base64, 16 random bytes; names the lock, isn't a secret
+  "slots": {
+    "phrase":   { "kdf": "PBKDF2-SHA256", "iterations": 600000, "salt": "…",
+                  "wrap": "AES-KW", "wrappedKey": "…" },
+    "recovery": { "kdf": "PBKDF2-SHA256", "iterations": 600000, "salt": "…",
+                  "wrap": "AES-KW", "wrappedKey": "…" }
+  },
+  "cipher": { "alg": "AES-GCM", "iv": "…" },   // 12 random bytes, new for every file
+  "ciphertext": "…"              // base64 of AES-GCM(the export document as JSON)
+}
+```
+
+How it opens:
+
+1. The unlock phrase (Unicode NFC) or the recovery code (the 24 characters,
+   upper case, dashes dropped) goes through PBKDF2-SHA256 with that slot's
+   `salt` and `iterations`, giving a 256-bit AES-KW key.
+2. That key unwraps the slot's `wrappedKey`: the 256-bit AES-GCM **data
+   key**. If the unwrap fails, the phrase or code is wrong.
+3. The data key decrypts `ciphertext` with `cipher.iv`. The additional
+   authenticated data is every field except `ciphertext`, as JSON with keys
+   sorted at every level and no spaces, so a changed header fails as surely as
+   changed ciphertext.
+4. The plaintext is UTF-8 JSON of the `ikid-export` document above. (Values
+   plain JSON can't hold are tagged `{"$": …}`; an export has none.)
+
+The data key and the slots are the same as the locked data in the browser,
+so the file opens with the phrase in use when it was saved **and** with the
+recovery code. Changing the phrase later doesn't change older files: they
+still open with the old phrase, or the code. Turning the lock off leaves
+them locked.
+
+Restoring one, the page asks for the phrase or code and opens the file
+**in the page**. The browser version then restores it, and where the lock
+was off there, turns it on with the file's phrase and code (an iPhone's Home
+Screen app keeps its data apart from Safari's). The installed app opens it
+in the page too, and sends only the plain export to its own server. Sent to
+`POST /api/settings/import.json` as it is, a locked file is refused with a
+400 that says to choose it in Settings instead.
+
+The code is `server/src/services/lockCore.ts` (`sealExport`, `unlockExport`),
+plain Web Crypto with no dependencies.
+
 ## Importing
 
 `POST /api/settings/import.json` (multipart, field name `file`), or the two
@@ -138,7 +196,8 @@ reports zeros, not the whole file over again.
 The file is treated as untrusted input. It's validated with zod before a single
 row is written, and rejected with a readable message rather than a stack trace.
 A file produced by a newer ikid gets a specific message telling you to update,
-instead of silently importing half of it.
+instead of silently importing half of it. A [locked backup](#locked-backups)
+has to be opened in the page first.
 
 ## Guarantees, honestly stated
 

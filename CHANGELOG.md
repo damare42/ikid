@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+**App lock: locked backups**
+
+- With App lock on, every backup Ikid saves (Settings, the "Keep it safe"
+  step and the backup reminder) is a **locked backup**, named like
+  `ikid-backup-2026-12-22-locked.json`. Without your unlock phrase or
+  recovery code, nothing in it can be read. It opens with the phrase you had
+  when you saved it, or with the recovery code, even after you change the
+  phrase. The format is in [docs/EXPORT-FORMAT.md](docs/EXPORT-FORMAT.md#locked-backups).
+- The done screen after turning the lock on has **Save a locked backup**.
+- Restoring a locked backup asks **This backup is locked** for the phrase or
+  code, and opens the file on the device. This works from the welcome
+  screen's "I have a backup file", from Settings, and from the lock screen's
+  "Forgot it?". In a browser where the lock was off, Ikid is then locked with
+  the same phrase and code as the backup, so a backup restored into an
+  iPhone's Home Screen app stays locked there too. Where the lock is already
+  on, it stays as it was. A wrong phrase changes nothing.
+- The installed app opens a locked backup in the page too, and sends only
+  the plain data to its own server. Sent to the server directly, a locked
+  file gets a clear message instead of being imported.
+
 **App lock: forgot the phrase**
 
 - **Forgot it?** → **Use my recovery code** opens Ikid and asks for a new

@@ -5,7 +5,11 @@ import { InstallFirst } from "../components/InstallCard";
 import { api, ApiRequestError } from "../lib/api";
 import { setFlash } from "../lib/flash";
 import { focusLost } from "../lib/focus";
-import { NOT_A_BACKUP } from "../lib/settingsCopy";
+import { NOT_A_BACKUP, restoredLine } from "../lib/settingsCopy";
+import { lockApi } from "../lib/appLock";
+import { lockedFileProblem, looksLikeLockedBackupFile } from "../lib/lockedBackup";
+import { restoredLockedLine } from "../lib/lockCopy";
+import LockedBackupDialog, { type LockedFileSecret } from "../components/LockedBackupDialog";
 
 /**
  * The browser build's first screen: how do you want to start?
@@ -79,11 +83,48 @@ export default function Start({ storageEnabled, onChosen }: {
     }
   }
 
+  /** A locked backup file picked: asked for its phrase or code before anything happens. */
+  const [lockedFile, setLockedFile] = useState<{ name: string; raw: unknown } | null>(null);
+
+  /**
+   * The phrase or code for a locked file (spec §3 J10): the file is opened
+   * here, in the page, restored, and Ikid is locked with the same phrase
+   * and code as the backup.
+   */
+  async function openLocked(secret: LockedFileSecret): Promise<string | null> {
+    if (!lockedFile) return null;
+    if (!(await stillFirstVisit())) return null;
+    const out = await (await lockApi()).restoreLockedBackup(lockedFile.raw, secret, "replace");
+    if (out.ok) {
+      const line = restoredLine(out.summary.transactions ?? 0, lockedFile.name);
+      setFlash(out.adopted ? restoredLockedLine(line) : line);
+      openDashboard();
+      return null;
+    }
+    if (out.reason === "wrongSecret" || out.reason === "damaged" || out.reason === "newer") return lockedFileProblem(out, secret);
+    setLockedFile(null);
+    setError(out.reason === "otherTab"
+      ? "Ikid was changed in another tab just now, so nothing was restored. Try again."
+      : out.reason === "failed" ? `Nothing was restored: ${out.error}` : out.message);
+    return null;
+  }
+
   async function restore(file: File) {
     setWorking("backup");
     setError(null);
     try {
       if (!(await stillFirstVisit())) return;
+      let text: string | null = null;
+      try {
+        text = await file.text();
+      } catch {
+        /* unreadable: the restore's own answer says so */
+      }
+      if (text != null && looksLikeLockedBackupFile(text)) {
+        setLockedFile({ name: file.name, raw: JSON.parse(text) as unknown });
+        setWorking(null);
+        return;
+      }
       const form = new FormData();
       form.append("file", file);
       const r = await api.upload<{ summary: { transactions: number } }>(
@@ -179,6 +220,7 @@ export default function Start({ storageEnabled, onChosen }: {
               <span className="mt-0.5 block text-sm text-slate-600 dark:text-slate-400">{o.body}</span>
             </button>
           ))}
+          {lockedFile && <LockedBackupDialog onOpen={openLocked} onCancel={() => setLockedFile(null)} />}
           <input
             ref={fileInput}
             type="file"

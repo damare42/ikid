@@ -41,8 +41,8 @@ import { IS_HOSTED_DEMO, STORAGE } from "../lib/build.js";
 import { announceLocked } from "../lib/appEvents.js";
 import { confirmsErase } from "../lib/lockCopy.js";
 import {
-  changePhrase, createLock, isLockedEnvelope, phraseProblem, recoveryCodeEndsWith, secretOpens, toTaggedJson,
-  type LockedEnvelope, type LockKey, type LockSecret,
+  changePhrase, createLock, isLockedEnvelope, phraseProblem, recoveryCodeEndsWith, sealExport, secretOpens, toTaggedJson,
+  type LockedEnvelope, type LockedExportFile, type LockKey, type LockSecret,
 } from "@engine/lockCore.js";
 import {
   CURRENT_SCHEMA, defaultBackend, encryptedBackend, generationOf, readSnapshot,
@@ -1123,6 +1123,86 @@ export async function changeLockPhrase(currentSecret: LockSecret, newPhrase: str
 }
 
 // ---------------------------------------------------------------------------
+// Locked backups (phase3-spec §3 J9, J10)
+// ---------------------------------------------------------------------------
+
+/**
+ * The backup file to hand out for `doc`: locked with the key held while the
+ * lock is on, the export itself while it's off. Every "Save a backup file"
+ * goes through the export route, so Settings, "Keep it safe" and the
+ * reminder strip all get a locked file. The key held carries the slots of
+ * the last record it opened (see `openWithKey`), so the file opens with
+ * today's phrase and with the recovery code.
+ */
+export async function backupFileFor<T>(doc: T): Promise<T | LockedExportFile> {
+  const key = lockState() === "unlocked" ? backend?.heldKey() : null;
+  return key ? sealExport(key, doc) : doc;
+}
+
+export type RestoreWithLockResult =
+  /** Saved. `adopted`: the lock was off here, and is now on with the file's phrase and code. */
+  | { ok: true; adopted: boolean }
+  /** Another tab saved first: nothing was restored; the page holds what's stored now. */
+  | { ok: false; reason: "otherTab" }
+  /** Saving failed: nothing was restored; what was stored before still is. */
+  | { ok: false; reason: "failed"; error: string };
+
+/**
+ * Restore an opened locked backup file (`fill` writes its document into the
+ * store) and save it — locked. Where the lock is off, the page takes on the
+ * file's lock first (`adopt`), so the first save of the restored data is
+ * already sealed with the file's key: Ikid is locked with the same phrase
+ * and recovery code as the backup (spec §3 J9: Safari and an iPhone's Home
+ * Screen app keep separate data). Where the lock is already on, this
+ * device's lock stays as it is: its phrase keeps working.
+ *
+ * Saved straight away, through the compare-and-set. If that fails, nothing
+ * of the file is kept, and the page goes back to what's stored — never a
+ * plaintext save of what was in a locked file.
+ *
+ * Throws `LockedError` / `ReadOnlyError` like any change (a locked page
+ * restores through `replaceLockedData`).
+ */
+export async function saveRestoredWithLock(key: LockKey, fill: () => void): Promise<RestoreWithLockResult> {
+  await ready();
+  await flush();
+  return serially(async (): Promise<RestoreWithLockResult> => {
+    await syncWithStorage();
+    refuseIfReadOnly();
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = null;
+    if (writing) await writing;
+    try {
+      fill();
+    } catch (e) {
+      // Half a restore is never kept: back to what's stored.
+      await holdWhatsStored();
+      throw e;
+    }
+    // Restoring a backup is one of the ways to start.
+    firstRun = false;
+    unsavedChanges++;
+    if (!backend) {
+      // Nothing is kept here (a private window): nothing to lock either.
+      announceDataChanged();
+      return { ok: true, adopted: false };
+    }
+    const adopted = backend.lockState() === "off";
+    if (adopted) backend.adopt(key);
+    const written = await writeNow();
+    if (written === "saved") {
+      announceDataChanged();
+      return { ok: true, adopted };
+    }
+    const error = saveError ?? "Couldn't save to browser storage.";
+    if (adopted) backend.forget();
+    unsavedChanges = 0;
+    await holdWhatsStored();
+    return written === "conflict" ? { ok: false, reason: "otherTab" } : { ok: false, reason: "failed", error };
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Startup
 // ---------------------------------------------------------------------------
 
@@ -1266,6 +1346,8 @@ export type ReplaceLockedResult =
  *     and is read back and compared. If that fails, nothing else happens.
  *  3. The page lets go of the lock (`forget`): no key, nothing locked held.
  *     `fill` builds the new store in memory.
+ *     With `adoptKey` (a locked backup file's, opened with its phrase or
+ *     code), the page takes on that lock, so the new data is saved locked.
  *  4. It is saved through the compare-and-set over the locked record's
  *     generation: if another tab wrote meanwhile, nothing is replaced and
  *     the page goes back to what's stored. If the save fails, likewise —
@@ -1275,7 +1357,7 @@ export type ReplaceLockedResult =
  * still refuses while locked: it is the same fresh start, but only here
  * does it come with the record kept aside.
  */
-export async function replaceLockedData(fill: () => void): Promise<ReplaceLockedResult> {
+export async function replaceLockedData(fill: () => void, adoptKey?: LockKey): Promise<ReplaceLockedResult> {
   await ready();
   await flush();
   return serially(async (): Promise<ReplaceLockedResult> => {
@@ -1301,6 +1383,9 @@ export async function replaceLockedData(fill: () => void): Promise<ReplaceLocked
     }
 
     backend.forget();
+    // A locked backup file's lock comes with its data: the save below is
+    // sealed with it (see `saveRestoredWithLock`).
+    if (adoptKey) backend.adopt(adoptKey);
     locked = false;
     readOnly = null;
     pendingLockedSave = null;
@@ -1323,7 +1408,10 @@ export async function replaceLockedData(fill: () => void): Promise<ReplaceLocked
       return { ok: true };
     }
     const error = saveError ?? "Couldn't save to browser storage.";
-    // Back to what's stored — the locked record, unless another tab wrote.
+    // Back to what's stored — the locked record, unless another tab wrote —
+    // without the file's key, even if it is the same lock: this page was
+    // never unlocked.
+    backend.lock();
     unsavedChanges = 0;
     await holdWhatsStored();
     return written === "conflict" ? { ok: false, reason: "otherTab" } : { ok: false, reason: "failed", error };

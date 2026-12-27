@@ -26,6 +26,8 @@ import { looksLikeBackupFile } from "@engine/backupFileCheck.js";
 import { IkidLogo } from "./Logo";
 import { CodeField, FieldError, PhraseField } from "./LockFields";
 import { ConfirmDialog } from "./ui";
+import LockedBackupDialog, { type LockedFileSecret } from "./LockedBackupDialog";
+import { lockedFileProblem, looksLikeLockedBackupFile } from "../lib/lockedBackup";
 import { lockApi } from "../lib/appLock";
 import { setFlash } from "../lib/flash";
 import { NOT_A_BACKUP, replaceConfirmCopy, restoredLine } from "../lib/settingsCopy";
@@ -34,7 +36,7 @@ import {
   LOCKED_TITLE, NEW_PHRASE_BODY, NEW_PHRASE_TITLE, OTHER_TAB_SAVED, PHRASE_AGAIN_LABEL, PHRASE_LABEL, PHRASE_MIN,
   PHRASE_MISMATCH, PREPARING, RESTORE_FILE, SAVE_NEW_PHRASE, START_OVER_BODY, START_OVER_BUTTON, START_OVER_FIELD,
   START_OVER_LINK, START_OVER_TITLE, UNLOCK, UNLOCKING, USE_CODE, WRONG_CODE, WRONG_PHRASE, confirmsErase,
-  lockFailedLine,
+  lockFailedLine, restoredLockedLine,
 } from "../lib/lockCopy";
 
 type View = "phrase" | "forgot" | "code" | "newPhrase" | "startOver";
@@ -67,7 +69,9 @@ export default function LockScreen({ notice, onOpened }: {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [replacing, setReplacing] = useState<{ name: string; doc: unknown } | null>(null);
+  const [replacing, setReplacing] = useState<{ name: string; doc: unknown; locked: boolean } | null>(null);
+  /** A locked backup file, after "Replace everything?": its phrase or code is asked for next. */
+  const [asking, setAsking] = useState<{ name: string; doc: unknown } | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -193,11 +197,42 @@ export default function LockScreen({ notice, onOpened }: {
       doc = null;
     }
     if (doc == null) return setError(NOT_A_BACKUP);
-    setReplacing({ name: f.name, doc });
+    setReplacing({ name: f.name, doc, locked: looksLikeLockedBackupFile(text!) });
   }
 
-  async function restore(name: string, doc: unknown) {
+  /** What a restore's refusal means here; `wrongSecret` and the like are the dialog's. */
+  function restoreRefused(out: { reason: string; error?: string }) {
+    setBusy(false);
+    if (out.reason === "notBackup") setError(NOT_A_BACKUP);
+    else if (out.reason === "otherTab") {
+      setError(CHANGED_ELSEWHERE);
+      onOpened();
+    } else if (out.reason === "failed") setError(lockFailedLine(out.error ?? ""));
+    else onOpened();
+  }
+
+  /**
+   * A locked backup file's phrase or code (J5: "a locked backup plus the
+   * phrase or code"). Opened here; the locked data is kept aside and
+   * replaced, and Ikid is locked with the file's phrase and code.
+   */
+  async function openLocked(name: string, doc: unknown, secret: LockedFileSecret): Promise<string | null> {
+    const out = await (await lockApi()).restoreOverLocked(doc, secret);
+    if (out.ok) {
+      const line = restoredLine(out.summary.transactions ?? 0, name);
+      setFlash(out.adopted ? restoredLockedLine(line) : line);
+      openFresh();
+      return null;
+    }
+    if (out.reason === "wrongSecret" || out.reason === "damaged" || out.reason === "newer") return lockedFileProblem(out, secret);
+    setAsking(null);
+    restoreRefused(out);
+    return null;
+  }
+
+  async function restore(name: string, doc: unknown, locked: boolean) {
     setReplacing(null);
+    if (locked) return setAsking({ name, doc });
     setBusy(true);
     setError(null);
     try {
@@ -206,13 +241,11 @@ export default function LockScreen({ notice, onOpened }: {
         setFlash(restoredLine(out.summary.transactions ?? 0, name));
         return openFresh();
       }
-      setBusy(false);
-      if (out.reason === "notBackup") setError(NOT_A_BACKUP);
-      else if (out.reason === "otherTab") {
-        setError(CHANGED_ELSEWHERE);
-        onOpened();
-      } else if (out.reason === "failed") setError(lockFailedLine(out.error));
-      else onOpened();
+      if (out.reason === "wrongSecret" || out.reason === "damaged" || out.reason === "newer") {
+        setBusy(false);
+        return setError(NOT_A_BACKUP);
+      }
+      restoreRefused(out);
     } catch (err) {
       setError((err as Error).message);
       setBusy(false);
@@ -353,8 +386,14 @@ export default function LockScreen({ notice, onOpened }: {
           body={copy.body}
           confirmLabel={copy.confirmLabel}
           danger
-          onConfirm={() => void restore(replacing.name, replacing.doc)}
+          onConfirm={() => void restore(replacing.name, replacing.doc, replacing.locked)}
           onCancel={() => setReplacing(null)}
+        />
+      )}
+      {asking && (
+        <LockedBackupDialog
+          onOpen={(secret) => openLocked(asking.name, asking.doc, secret)}
+          onCancel={() => setAsking(null)}
         />
       )}
     </div>

@@ -31,12 +31,20 @@
  * reads as a wrong secret, because nothing proves the secret without that
  * slot. The other slot still works, and then reports the damage.
  *
+ * A locked backup file (`ikid-export-locked`) is the same sealing of the
+ * export document, with the same data key and slots: no `generation`, no
+ * record `version` (see `sealExport`, `unlockExport`).
+ *
  * The envelope keeps `version` and `generation` in plain text. `version` is
  * set far above any snapshot version, so a build from before the lock reads
  * the record as "saved by a newer version" and leaves it alone instead of
  * starting fresh over it. `generation` is what the cross-tab compare-and-set
  * (and the IndexedDB index) reads; it is in the authenticated header too.
  */
+
+import { LOCKED_EXPORT_FORMAT } from "./backupFileCheck.js";
+
+export { LOCKED_EXPORT_FORMAT };
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -119,6 +127,23 @@ export interface LockedEnvelope {
   slots: { phrase: KeySlot; recovery: KeySlot };
   cipher: { alg: "AES-GCM"; iv: string };
   /** base64 of AES-GCM(tagged JSON of the payload), header as AAD. */
+  ciphertext: string;
+}
+
+/**
+ * A locked backup file (`ikid-export-locked`): the export document sealed
+ * with the same data key and the same two slots as the locked record, so
+ * the phrase it was saved under and the recovery code both open it. No
+ * `generation` or record `version`: a file isn't in the compare-and-set,
+ * and nothing that reads records ever sees one. See docs/EXPORT-FORMAT.md.
+ */
+export interface LockedExportFile {
+  format: typeof LOCKED_EXPORT_FORMAT;
+  envVersion: number;
+  keyId: string;
+  slots: { phrase: KeySlot; recovery: KeySlot };
+  cipher: { alg: "AES-GCM"; iv: string };
+  /** base64 of AES-GCM(tagged JSON of the export document), header as AAD. */
   ciphertext: string;
 }
 
@@ -543,6 +568,30 @@ function slotProblem(v: unknown): string | null {
   return null;
 }
 
+/** What every sealed value (a record or a file) must have; `null` when it has it. */
+function sealedProblem(e: Record<string, unknown>): string | null {
+  if (fromBase64(e.keyId)?.length !== KEY_ID_BYTES) return "no key id";
+  if (!isObject(e.slots)) return "no key slots";
+  const p = slotProblem(e.slots.phrase) ?? slotProblem(e.slots.recovery);
+  if (p) return p;
+  if (!isObject(e.cipher) || e.cipher.alg !== "AES-GCM" || fromBase64(e.cipher.iv)?.length !== IV_BYTES) {
+    return "no usable IV";
+  }
+  const ct = fromBase64(e.ciphertext);
+  if (!ct || ct.length < MIN_CIPHERTEXT_BYTES) return "no ciphertext";
+  return null;
+}
+
+/** The layout version, checked first: a newer one is never judged, a missing one is damage. */
+function layoutCheck(e: Record<string, unknown>, what: string): { kind: "newer"; envVersion: number } | { kind: "damaged"; error: string } | null {
+  const envVersion = e.envVersion;
+  if (typeof envVersion !== "number" || !Number.isInteger(envVersion) || envVersion < 1) {
+    return { kind: "damaged", error: `The ${what} has no layout version.` };
+  }
+  if (envVersion > ENVELOPE_VERSION) return { kind: "newer", envVersion };
+  return null;
+}
+
 /**
  * What a stored value is, without any secret. A newer layout is reported
  * before anything else is checked — this build can't judge it — and a
@@ -551,24 +600,14 @@ function slotProblem(v: unknown): string | null {
 export function inspectEnvelope(raw: unknown): EnvelopeCheck {
   if (!isLockedEnvelope(raw)) return { kind: "notLocked" };
   const e = raw as Record<string, unknown>;
-  const envVersion = e.envVersion;
-  if (typeof envVersion !== "number" || !Number.isInteger(envVersion) || envVersion < 1) {
-    return { kind: "damaged", error: "The locked data has no layout version." };
-  }
-  if (envVersion > ENVELOPE_VERSION) return { kind: "newer", envVersion };
+  const layout = layoutCheck(e, "locked data");
+  if (layout) return layout;
   const damaged = (why: string): EnvelopeCheck => ({ kind: "damaged", error: `The locked data is malformed: ${why}.` });
   if (typeof e.version !== "number") return damaged("no record version");
   const g = e.generation;
   if (typeof g !== "number" || !Number.isInteger(g) || g < 0) return damaged("no generation");
-  if (fromBase64(e.keyId)?.length !== KEY_ID_BYTES) return damaged("no key id");
-  if (!isObject(e.slots)) return damaged("no key slots");
-  const p = slotProblem(e.slots.phrase) ?? slotProblem(e.slots.recovery);
+  const p = sealedProblem(e);
   if (p) return damaged(p);
-  if (!isObject(e.cipher) || e.cipher.alg !== "AES-GCM" || fromBase64(e.cipher.iv)?.length !== IV_BYTES) {
-    return damaged("no usable IV");
-  }
-  const ct = fromBase64(e.ciphertext);
-  if (!ct || ct.length < MIN_CIPHERTEXT_BYTES) return damaged("no ciphertext");
   return { kind: "locked", envelope: raw as unknown as LockedEnvelope };
 }
 
@@ -591,42 +630,38 @@ function canonicalJson(v: unknown): string {
   return JSON.stringify(v) ?? "null";
 }
 
+/** Seal `payload` with the key, after `header` (which gains the key id, slots and a fresh IV). */
+async function sealWith<H extends Record<string, unknown>>(
+  key: LockKey, payload: unknown, header: H,
+): Promise<H & Pick<LockedEnvelope, "keyId" | "slots" | "cipher" | "ciphertext">> {
+  const plain = utf8(toTaggedJson(payload));
+  const iv = randomBytes(IV_BYTES);
+  const full = { ...header, keyId: key.keyId, slots: key.slots, cipher: { alg: "AES-GCM" as const, iv: toBase64(iv) } };
+  const ct = await subtle().encrypt(
+    { name: "AES-GCM", iv, additionalData: headerBytes(full) },
+    key.dataKey,
+    plain,
+  );
+  return { ...full, ciphertext: toBase64(new Uint8Array(ct)) };
+}
+
 /**
  * Encrypt a payload (the snapshot) under the key, as the record to store.
  * A fresh IV every time: AES-GCM with a repeated IV under one key leaks.
  */
 export async function seal(key: LockKey, payload: unknown, generation: number): Promise<LockedEnvelope> {
-  const plain = utf8(toTaggedJson(payload));
-  const iv = randomBytes(IV_BYTES);
-  const header: Omit<LockedEnvelope, "ciphertext"> = {
+  return sealWith(key, payload, {
     version: LOCKED_RECORD_VERSION,
-    format: LOCKED_FORMAT,
+    format: LOCKED_FORMAT as typeof LOCKED_FORMAT,
     envVersion: ENVELOPE_VERSION,
     generation,
-    keyId: key.keyId,
-    slots: key.slots,
-    cipher: { alg: "AES-GCM", iv: toBase64(iv) },
-  };
-  const ct = await subtle().encrypt(
-    { name: "AES-GCM", iv, additionalData: headerBytes(header as unknown as Record<string, unknown>) },
-    key.dataKey,
-    plain,
-  );
-  return { ...header, ciphertext: toBase64(new Uint8Array(ct)) };
+  });
 }
 
-/**
- * Decrypt with a key already held. `damaged` covers both a changed header and
- * changed ciphertext. On success the key comes back carrying the envelope's
- * slots — authenticated by the decrypt — so a phrase changed in another tab
- * is kept rather than undone by this tab's next save.
- */
-export async function openWithKey<T = unknown>(key: LockKey, raw: unknown): Promise<UnlockOutcome<T>> {
-  const check = inspectEnvelope(raw);
-  if (check.kind === "notLocked") return { ok: false, reason: "damaged", error: "This isn't locked data." };
-  if (check.kind === "newer") return { ok: false, reason: "newer", envVersion: check.envVersion };
-  if (check.kind === "damaged") return { ok: false, reason: "damaged", error: check.error };
-  const env = check.envelope;
+/** Decrypt a checked sealed value with a key; `damaged` for anything but success. */
+async function openSealed<T>(
+  key: LockKey, env: { keyId: string; slots: LockKey["slots"]; cipher: { iv: string }; ciphertext: string },
+): Promise<UnlockOutcome<T>> {
   let plain: ArrayBuffer;
   try {
     plain = await subtle().decrypt(
@@ -651,6 +686,33 @@ export async function openWithKey<T = unknown>(key: LockKey, raw: unknown): Prom
 }
 
 /**
+ * Decrypt with a key already held. `damaged` covers both a changed header and
+ * changed ciphertext. On success the key comes back carrying the envelope's
+ * slots — authenticated by the decrypt — so a phrase changed in another tab
+ * is kept rather than undone by this tab's next save.
+ */
+export async function openWithKey<T = unknown>(key: LockKey, raw: unknown): Promise<UnlockOutcome<T>> {
+  const check = inspectEnvelope(raw);
+  if (check.kind === "notLocked") return { ok: false, reason: "damaged", error: "This isn't locked data." };
+  if (check.kind === "newer") return { ok: false, reason: "newer", envVersion: check.envVersion };
+  if (check.kind === "damaged") return { ok: false, reason: "damaged", error: check.error };
+  return openSealed<T>(key, check.envelope);
+}
+
+/** Open a slot of a checked sealed value with a secret, then the value: `wrongSecret` only when the slot won't open. */
+async function unlockSealed<T>(
+  env: { keyId: string; slots: LockKey["slots"]; cipher: { iv: string }; ciphertext: string }, secret: LockSecret,
+): Promise<UnlockOutcome<T>> {
+  const s = secretFor(secret);
+  // A code that can't be a code (wrong length, a letter not in the alphabet)
+  // is simply wrong; no need to run the KDF on it.
+  if (!s) return { ok: false, reason: "wrongSecret" };
+  const dataKey = await openSlot(env.slots[s.slot], s.value);
+  if (!dataKey) return { ok: false, reason: "wrongSecret" };
+  return openSealed<T>({ dataKey, keyId: env.keyId, slots: env.slots }, env);
+}
+
+/**
  * Unlock with a phrase or a recovery code. `wrongSecret` only when the slot
  * won't open; everything after that is `damaged`.
  */
@@ -659,12 +721,55 @@ export async function unlock<T = unknown>(raw: unknown, secret: LockSecret): Pro
   if (check.kind === "notLocked") return { ok: false, reason: "damaged", error: "This isn't locked data." };
   if (check.kind === "newer") return { ok: false, reason: "newer", envVersion: check.envVersion };
   if (check.kind === "damaged") return { ok: false, reason: "damaged", error: check.error };
-  const env = check.envelope;
-  const s = secretFor(secret);
-  // A code that can't be a code (wrong length, a letter not in the alphabet)
-  // is simply wrong; no need to run the KDF on it.
-  if (!s) return { ok: false, reason: "wrongSecret" };
-  const dataKey = await openSlot(env.slots[s.slot], s.value);
-  if (!dataKey) return { ok: false, reason: "wrongSecret" };
-  return openWithKey<T>({ dataKey, keyId: env.keyId, slots: env.slots }, env);
+  return unlockSealed<T>(check.envelope, secret);
+}
+
+// ---------------------------------------------------------------------------
+// Locked backup files
+// ---------------------------------------------------------------------------
+
+/** Cheap: does this value claim to be a locked backup file? */
+export function isLockedExportFile(raw: unknown): boolean {
+  return isObject(raw) && raw.format === LOCKED_EXPORT_FORMAT;
+}
+
+export type LockedExportCheck =
+  | { kind: "notLocked" }
+  | { kind: "locked"; file: LockedExportFile }
+  | { kind: "newer"; envVersion: number }
+  | { kind: "damaged"; error: string };
+
+/** What a backup file is, without any secret: as `inspectEnvelope`, for files. */
+export function inspectLockedExport(raw: unknown): LockedExportCheck {
+  if (!isLockedExportFile(raw)) return { kind: "notLocked" };
+  const e = raw as Record<string, unknown>;
+  const layout = layoutCheck(e, "locked backup");
+  if (layout) return layout;
+  const p = sealedProblem(e);
+  if (p) return { kind: "damaged", error: `The locked backup is malformed: ${p}.` };
+  return { kind: "locked", file: raw as unknown as LockedExportFile };
+}
+
+/**
+ * A locked backup file of `doc` (the export document), with the key held
+ * while unlocked. Same data key, same slots as the locked record — the
+ * slots this page last opened and authenticated — so whatever opens Ikid
+ * now opens the file, and the recovery code always does.
+ */
+export async function sealExport(key: LockKey, doc: unknown): Promise<LockedExportFile> {
+  return sealWith(key, doc, { format: LOCKED_EXPORT_FORMAT as typeof LOCKED_EXPORT_FORMAT, envVersion: ENVELOPE_VERSION });
+}
+
+/**
+ * Open a locked backup file with the phrase it was saved under or the
+ * recovery code. On success: the export document inside, and the file's
+ * key — what a browser with no lock of its own adopts, so the restored data
+ * is locked the same way. `wrongSecret` only when the slot won't open.
+ */
+export async function unlockExport<T = unknown>(raw: unknown, secret: LockSecret): Promise<UnlockOutcome<T>> {
+  const check = inspectLockedExport(raw);
+  if (check.kind === "notLocked") return { ok: false, reason: "damaged", error: "This isn't a locked backup." };
+  if (check.kind === "newer") return { ok: false, reason: "newer", envVersion: check.envVersion };
+  if (check.kind === "damaged") return { ok: false, reason: "damaged", error: check.error };
+  return unlockSealed<T>(check.file, secret);
 }

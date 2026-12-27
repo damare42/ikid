@@ -24,7 +24,9 @@ export const PhraseField = forwardRef<HTMLInputElement, {
   hint?: string;
   error?: string | null;
   disabled?: boolean;
-}>(function PhraseField({ label, value, onChange, autoComplete, hint, error, disabled }, ref) {
+  /** Inside a `Modal`: the field it focuses when it opens. */
+  dialogFocus?: boolean;
+}>(function PhraseField({ label, value, onChange, autoComplete, hint, error, disabled, dialogFocus }, ref) {
   const id = useId();
   const [visible, setVisible] = useState(false);
   const described = [hint ? `${id}-hint` : "", error ? `${id}-error` : ""].filter(Boolean).join(" ") || undefined;
@@ -46,6 +48,7 @@ export const PhraseField = forwardRef<HTMLInputElement, {
           aria-invalid={error ? true : undefined}
           aria-describedby={described}
           disabled={disabled}
+          data-autofocus={dialogFocus ? "" : undefined}
         />
         <button
           type="button"
@@ -72,7 +75,9 @@ export const CodeField = forwardRef<HTMLInputElement, {
   disabled?: boolean;
   /** For "the last 4 characters": a short field. */
   short?: boolean;
-}>(function CodeField({ label, value, onChange, hint, error, disabled, short }, ref) {
+  /** Inside a `Modal`: the field it focuses when it opens. */
+  dialogFocus?: boolean;
+}>(function CodeField({ label, value, onChange, hint, error, disabled, short, dialogFocus }, ref) {
   const id = useId();
   const described = [hint ? `${id}-hint` : "", error ? `${id}-error` : ""].filter(Boolean).join(" ") || undefined;
   return (
@@ -93,6 +98,7 @@ export const CodeField = forwardRef<HTMLInputElement, {
         aria-invalid={error ? true : undefined}
         aria-describedby={described}
         disabled={disabled}
+        data-autofocus={dialogFocus ? "" : undefined}
       />
       {hint && <p id={`${id}-hint`} className="text-xs text-slate-600 dark:text-slate-400">{hint}</p>}
       <FieldError id={`${id}-error`} message={error ?? null} />

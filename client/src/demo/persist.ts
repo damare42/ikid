@@ -328,6 +328,14 @@ export interface EncryptedBackend extends PersistBackend {
    */
   forget(): void;
   /**
+   * Take on a lock this page didn't make: a locked backup file's, opened
+   * with its phrase or code and restored where the lock is off (or once a
+   * locked record is kept aside and `forget` has run). Nothing is written:
+   * from here every save is sealed with `key`, so the restored data's first
+   * save is already locked — plaintext of it is never written.
+   */
+  adopt(key: LockKey): void;
+  /**
    * Lock a snapshot with the key held, without saving it: what a page that
    * is locking keeps of a change it couldn't save, to try again later.
    */
@@ -453,6 +461,11 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     forget() {
       key = null;
       lockOn = false;
+    },
+    adopt(next) {
+      if (key || lockOn) throw new Error("App lock is already on.");
+      key = next;
+      lockOn = true;
     },
     async unlock(secret) {
       const raw = await inner.load();

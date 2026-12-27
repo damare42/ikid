@@ -41,11 +41,11 @@
  * before a single row is written.
  */
 import { z } from "zod";
-import { EXPORT_FORMAT } from "./backupFileCheck.js";
+import { EXPORT_FORMAT, LOCKED_EXPORT_FORMAT } from "./backupFileCheck.js";
 
 // Defined beside the quick "is this a backup file?" check, which the app's
 // pages use without pulling in zod.
-export { EXPORT_FORMAT };
+export { EXPORT_FORMAT, LOCKED_EXPORT_FORMAT };
 /**
  * 2 added merchant aliases, investment quarters, `accountType` on assets and
  * `cleared` on transactions. All optional, so a version-1 file still restores.
@@ -376,10 +376,22 @@ function safeParseInputs(json: string): Record<string, number> {
 export class ImportFormatError extends Error {}
 
 /**
+ * What a locked backup file sent as it is gets back. Only the page opens a
+ * locked file — it asks for the phrase or code and sends the plain export —
+ * so the server (and the browser build's restore) never holds the secret.
+ */
+export const LOCKED_FILE_REFUSED =
+  "This backup is locked. Choose it in Ikid's Settings, which asks for the unlock phrase or recovery code " +
+  "and opens it on this device first.";
+
+/**
  * Validate an untrusted document. Throws ImportFormatError with a readable
  * message rather than a zod dump.
  */
 export function parseExportDocument(input: unknown): ExportDocument {
+  if (input && typeof input === "object" && (input as { format?: unknown }).format === LOCKED_EXPORT_FORMAT) {
+    throw new ImportFormatError(LOCKED_FILE_REFUSED);
+  }
   const result = exportDocumentSchema.safeParse(input);
   if (!result.success) {
     const first = result.error.issues[0];

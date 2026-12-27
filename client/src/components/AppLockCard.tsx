@@ -25,13 +25,15 @@ import { onIos } from "../lib/installOffer";
 import {
   AUTO_LOCK_LABEL, CHANGE_PHRASE, CHOOSE_HINT, CHOOSE_TITLE, CODE_BODY, CODE_COPIED, CODE_COPY, CODE_COPY_FAILED,
   CODE_DOWNLOAD, CODE_FILENAME, CODE_LABEL, CODE_PRINT, CODE_TITLE, CONFIRM_BUTTON, CONFIRM_LABEL, CONFIRM_SAVED,
-  CONFIRM_WRONG, CONTINUE, CURRENT_PHRASE_LABEL, DONE_BODY, DONE_TITLE, EXPLAIN_BODY, EXPLAIN_TITLE, LOCK_NOW,
+  CONFIRM_WRONG, CONTINUE, SAVE_LOCKED_BACKUP, CURRENT_PHRASE_LABEL, DONE_BODY, DONE_TITLE, EXPLAIN_BODY, EXPLAIN_TITLE, LOCK_NOW,
   LOCK_NOW_UNSAVED, LOCK_UNAVAILABLE_NO_STORAGE, LOCK_UNAVAILABLE_READ_ONLY, NOT_NOW, OTHER_TAB_SAVED,
   PHRASE_AGAIN_LABEL, PHRASE_CHANGED, PHRASE_LABEL, PHRASE_MIN, PHRASE_MISMATCH, PREPARING, SHOW_CODE_AGAIN, TURN_OFF, TURNED_OFF,
   TURNING_ON, USE_CODE_INSTEAD, USE_PHRASE_INSTEAD, WRONG_CODE, WRONG_PHRASE, autoLockChoice, codeFileText,
   codeSavedLine, lockFailedLine, lockStatusLine,
 } from "../lib/lockCopy";
 import { CodeField, FieldError, PhraseField } from "./LockFields";
+import { saveBackupFile } from "../lib/browserBackup";
+import { backupReadyLine } from "../lib/backupNudge";
 import { SuccessNote } from "./ui";
 
 type Step = "idle" | "explain" | "choose" | "code" | "confirm" | "done";
@@ -100,6 +102,19 @@ function TurnOn({ onFinished }: { onFinished: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [codeNote, setCodeNote] = useState<string | null>(null);
+  const [backupSaved, setBackupSaved] = useState<string | null>(null);
+
+  async function saveLocked() {
+    setBusy(true);
+    setError(null);
+    try {
+      setBackupSaved(await saveBackupFile());
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // Leaving the flow forgets the prepared lock and its code.
   useEffect(() => () => {
@@ -248,13 +263,25 @@ function TurnOn({ onFinished }: { onFinished: () => void }) {
     );
   }
 
-  // Done. "Save a locked backup" waits for locked backup files (build item 6).
+  // Done: backups saved before today aren't locked, so a locked one now (J1 step 6).
   return (
     <div className="space-y-3">
       <StepHeading>{DONE_TITLE}</StepHeading>
       <p className="text-sm text-slate-700 dark:text-slate-300">{DONE_BODY}</p>
-      <div className="flex justify-end">
-        <button type="button" className="btn-primary tap-size" onClick={onFinished}>{CONTINUE}</button>
+      {backupSaved && (
+        <p role="status" className="text-sm text-emerald-900 dark:text-emerald-100">
+          <span aria-hidden="true" className="font-bold text-pos dark:text-pos-dark">✓ </span>
+          {backupReadyLine(backupSaved)}
+        </p>
+      )}
+      <FieldError message={error} />
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" className={backupSaved ? "btn-primary tap-size" : "btn-ghost tap-size"} onClick={onFinished}>{CONTINUE}</button>
+        {!backupSaved && (
+          <button type="button" className="btn-primary tap-size" onClick={() => void saveLocked()} disabled={busy} aria-busy={busy}>
+            {busy ? PREPARING : SAVE_LOCKED_BACKUP}
+          </button>
+        )}
       </div>
     </div>
   );

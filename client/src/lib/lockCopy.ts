@@ -80,6 +80,28 @@ export const DONE_TITLE = "App lock is on.";
 export const DONE_BODY = "Backups you saved before today aren't locked. Save a new one, then delete the old ones.";
 export const SAVE_LOCKED_BACKUP = "Save a locked backup";
 
+// Locked backup files ---------------------------------------------------------
+
+export const LOCKED_FILE_TITLE = "This backup is locked";
+export const LOCKED_FILE_BODY = "Enter the unlock phrase you had when you saved it, or your recovery code.";
+export const LOCKED_FILE_OPEN = "Open backup";
+export const LOCKED_FILE_OPENING = "Opening…";
+export const LOCKED_FILE_WRONG_PHRASE =
+  "That phrase didn't open this backup. Use the phrase you had when you saved it, or your recovery code.";
+export const LOCKED_FILE_WRONG_CODE = "That recovery code didn't open this backup. Check it against the copy you saved.";
+export const LOCKED_FILE_DAMAGED =
+  "Your unlock phrase or recovery code is right, but this backup is damaged. Nothing was changed. Try another backup file.";
+export const LOCKED_FILE_NEWER =
+  "This backup was saved by a newer version of Ikid. Update Ikid, then try again. Nothing was changed.";
+/** Restored into the browser app with the file's lock taken on (spec §4). */
+export const RESTORED_LOCKED_TAIL =
+  "Ikid is locked with the same unlock phrase as your backup. You can turn App lock off in Settings.";
+export const RESTORED_LOCKED = `Restored. ${RESTORED_LOCKED_TAIL}`;
+/** The flash after the reload: what was restored (settingsCopy `restoredLine`), then the lock. */
+export function restoredLockedLine(restoredLine: string): string {
+  return `${restoredLine} ${RESTORED_LOCKED_TAIL}`;
+}
+
 // Every day ------------------------------------------------------------------
 
 export const LOCKED_TITLE = "Ikid is locked";
