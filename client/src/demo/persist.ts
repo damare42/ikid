@@ -355,8 +355,9 @@ export interface EncryptedBackend extends PersistBackend {
    * Give up on what's stored being locked: drop the key and stop refusing
    * plain saves, so the next save can replace the locked record (still
    * through the compare-and-set). Only for "Start over" and a restore over
-   * locked data, once the locked record is safely kept aside. A read that
-   * finds it still locked turns the lock back on.
+   * locked data, or a restore over data that can't be read, once the
+   * record is safely kept aside. A read that finds it still locked turns
+   * the lock back on.
    */
   forget(): void;
   /**
@@ -543,6 +544,8 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     forget() {
       key = null;
       lockOn = false;
+      // Given up on, so nothing left to check either (see `checkUnverified`).
+      unverified = null;
     },
     adopt(next) {
       if (key || lockOn) throw new Error("App lock is already on.");

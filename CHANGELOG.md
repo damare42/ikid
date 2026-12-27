@@ -16,6 +16,13 @@
   after all, Ikid carries on with it. If not, Ikid goes read-only, says the
   saved data is damaged and to restore a backup file, and never saves over
   it.
+- When Ikid can't read the data saved in this browser, the read-only notice
+  now has a **Restore a backup file** button, and the restore works: before,
+  the message said to restore a backup but every change was refused. The
+  damaged data is kept aside first, exactly as it was. A locked backup asks
+  for its phrase or code and keeps its lock. Adding a backup to what's there
+  stays off, and data saved by a newer version of Ikid is still never
+  replaced.
 
 **App lock: a locked backup opens straight away, and other fixes**
 

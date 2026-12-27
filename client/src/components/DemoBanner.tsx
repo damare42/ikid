@@ -38,6 +38,7 @@ import {
 import { watchFocus } from "../lib/focus";
 import { onIos } from "../lib/installOffer";
 import { APP_PATH, IS_HOSTED_DEMO } from "../lib/build";
+import RestoreOverDamaged from "./RestoreOverDamaged";
 import { RESET_SAMPLE_CONFIRM, START_OWN_CONFIRM, USE_APP_LABEL } from "../lib/sampleDataCopy";
 import { TRY_SAMPLE_CONFIRM, sampleCardKind } from "../lib/settingsCopy";
 import { useFetch } from "../hooks/useFetch";
@@ -86,8 +87,9 @@ function BannerBody({ data, refresh }: { data: DemoStatusDTO; refresh: () => voi
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState<"startOwn" | "reset" | null>(null);
 
-  // Saved data this page can't use. Says so and offers a reload — and nothing
-  // else: no reset, no "start with my own data", nothing that could replace it.
+  // Saved data this page can't use. Says so and offers a reload — and, when
+  // it is damaged, restoring a backup file over it (the damaged record kept
+  // aside first). Nothing else: no reset, no "start with my own data".
   if (data.browserStorage?.readOnly) return <ReadOnlyNotice state={data.browserStorage.readOnly} />;
   // Browser version holding the visitor's own data: no demo strip, but still
   // say so if nothing is being saved.
@@ -220,6 +222,9 @@ function ReadOnlyNotice({ state }: { state: BrowserReadOnlyState }) {
           {state.message}
           {state.detail && <span className="text-slate-600 dark:text-slate-400"> (Details: {state.detail})</span>}
         </span>
+        {/* Damaged data: the message says to restore a backup file, so the
+            notice offers it (replace only; the damaged record is kept aside). */}
+        {state.reason === "unreadable" && <RestoreOverDamaged />}
         <button className="btn-primary shrink-0 !py-1 text-xs" onClick={() => window.location.reload()}>
           Reload
         </button>

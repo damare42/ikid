@@ -178,11 +178,17 @@ describe("saved data this page can't use is never written over", () => {
       ["POST", "/api/demo/start-own", undefined],
       ["POST", "/api/settings/import.json?mode=replace", { format: "ikid-export" }],
     ];
+    // Damaged data: a replace restore is let through to put a backup in its
+    // place (restore-over-damaged.test.ts), and this file isn't a backup:
+    // refused as such, nothing written. Never let through for `newer`.
+    const damaged = persistStatus().readOnly?.reason === "unreadable";
     for (const [method, url, body] of attempts) {
       const err = await handle(method, url, body).then(() => null, (e: unknown) => e);
       expect(err, `${method} ${url}`).toBeInstanceOf(DemoHttpError);
-      expect((err as DemoHttpError).status).toBe(409);
+      expect((err as DemoHttpError).status).toBe(damaged && url.includes("mode=replace") ? 400 : 409);
     }
+    await expect(handle("POST", "/api/settings/import.json?mode=merge", { format: "ikid-export" }))
+      .rejects.toMatchObject({ status: 409 });
     await expect(reset()).rejects.toThrow(/nothing has been changed|hasn't touched it/);
     await expect(startEmpty()).rejects.toThrow(/nothing has been changed|hasn't touched it/);
     await flush();

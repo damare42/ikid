@@ -47,6 +47,7 @@ import {
 import {
   CURRENT_SCHEMA, defaultBackend, encryptedBackend, generationOf, readSnapshot,
   type ChangeLockOutcome, type EncryptedBackend, type LockState, type PersistBackend, type Snapshot, type SnapshotSchema,
+  type StoredRecord,
 } from "./persist.js";
 
 export interface Row {
@@ -1476,6 +1477,98 @@ export async function replaceLockedData(fill: () => void, adoptKey?: LockKey): P
     unsavedChanges = 0;
     await holdWhatsStored();
     return written === "conflict" ? { ok: false, reason: "otherTab" } : { ok: false, reason: "failed", error };
+  });
+}
+
+export type ReplaceUnreadableResult =
+  | { ok: true }
+  /** Not read-only with damaged data: use the usual ways (and data from a newer build is never replaced). */
+  | { ok: false; reason: "notUnreadable" }
+  /** Another tab saved first: nothing replaced; the page shows what's stored now. */
+  | { ok: false; reason: "otherTab" }
+  /** Keeping the damaged record aside, or saving the new data, failed: it is still in place, and the page still read-only. */
+  | { ok: false; reason: "failed"; error: string };
+
+/**
+ * Replace saved data this page can't read — read-only, `unreadable` — with
+ * a backup file's (`fill` writes it into the store). The one write allowed
+ * while read-only, because the damaged wording tells people to do exactly
+ * this. Never for `newer`: that data is fine, this page is just too old.
+ *
+ *  1. The stored record's generation is read first, then the record. It is
+ *     kept aside exactly as stored, in front of the other copies, and read
+ *     back and compared. If that fails, nothing else happens.
+ *  2. The page lets go of the record: no lock held and nothing to check
+ *     (`forget`), and a locked file's lock taken on (`adoptKey`).
+ *  3. The new data is saved through the compare-and-set over that
+ *     generation, one above it. Another tab's save meanwhile: nothing is
+ *     replaced, and the page holds what's stored now.
+ */
+export async function replaceUnreadableData(fill: () => void, adoptKey?: LockKey): Promise<ReplaceUnreadableResult> {
+  await ready();
+  return serially(async (): Promise<ReplaceUnreadableResult> => {
+    const before = readOnly;
+    if (!backend || before?.reason !== "unreadable") return { ok: false, reason: "notUnreadable" };
+    let raw: unknown;
+    let stored: number | null;
+    try {
+      // Generation first: a save landing after it is caught by the compare-and-set.
+      stored = await backend.inner.generation();
+      raw = await backend.inner.load();
+    } catch (e) {
+      return { ok: false, reason: "failed", error: (e as Error)?.message || "Couldn't read browser storage." };
+    }
+    if (raw != null) {
+      try {
+        await backend.keepAside(raw as StoredRecord);
+        const [kept] = await backend.keptAside();
+        if (!kept || toTaggedJson(kept.record) !== toTaggedJson(raw)) throw new Error("The copy kept aside didn't match.");
+      } catch (e) {
+        return { ok: false, reason: "failed", error: (e as Error)?.message || "Couldn't keep the saved data aside." };
+      }
+    }
+
+    backend.forget();
+    if (adoptKey) backend.adopt(adoptKey);
+    locked = false;
+    readOnly = null;
+    pendingLockedSave = null;
+    otherTab = null;
+    saveError = null;
+    loadedGeneration = stored;
+    store = EMPTY();
+    nextId = 0;
+    const backToReadOnly = () => {
+      // Still the damaged record: the same read-only state, holding nothing.
+      backend!.forget();
+      readOnly = before;
+      store = EMPTY();
+      nextId = 0;
+      unsavedChanges = 0;
+    };
+    try {
+      fill();
+    } catch (e) {
+      backToReadOnly();
+      return { ok: false, reason: "failed", error: (e as Error)?.message || "Couldn't make the new data." };
+    }
+    firstRun = false;
+    unsavedChanges = 1;
+    const written = await writeNow();
+    if (written === "saved") {
+      announceDataChanged();
+      return { ok: true };
+    }
+    const error = saveError ?? "Couldn't save to browser storage.";
+    if (written === "conflict") {
+      backend.forget();
+      unsavedChanges = 0;
+      await holdWhatsStored();
+      return { ok: false, reason: "otherTab" };
+    }
+    backToReadOnly();
+    announceDataChanged();
+    return { ok: false, reason: "failed", error };
   });
 }
 
