@@ -6,7 +6,7 @@
  * routing table reads like the Express one it stands in for.
  */
 import {
-  catchUpWithOtherTabs, LockedError, lockState, OtherTabConflictError, ReadOnlyError, ready, readOnlyState, runChange,
+  catchUpWithOtherTabs, LockedError, lockState, OtherTabConflictError, ReadOnlyError, ready, readOnlyState, ReplacementNotSavedError, runChange,
 } from "./store.js";
 
 export interface DemoRequest {
@@ -110,6 +110,7 @@ export async function handle(method: string, url: string, body: unknown): Promis
     // Locked while this request waited (another tab locked afresh).
     if (e instanceof LockedError) throw new DemoHttpError(423, e.message);
     if (e instanceof ReadOnlyError || e instanceof OtherTabConflictError) throw new DemoHttpError(409, e.message);
+    if (e instanceof ReplacementNotSavedError) throw new DemoHttpError(507, e.message);
     throw e;
   }
 }

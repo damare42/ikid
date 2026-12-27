@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+**A restore the browser can't save says so**
+
+If the browser refuses to save a restored backup (usually a full device),
+Ikid used to say "Restored" and then reload onto the old data. It now keeps
+the data as it was and says: "Ikid couldn't save the restored data in this
+browser, so nothing was replaced."
+
 **App lock: what it doesn't do**
 
 - Settings → **App lock** has **What App lock doesn't do**, also shown before

@@ -1291,8 +1291,27 @@ async function commitReplacement(): Promise<void> {
 export async function saveReplacementNow(): Promise<void> {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
-  await commitReplacement();
+  const written = await writeNow();
+  if (written === "conflict") {
+    await reloadFromStorage();
+    throw new OtherTabConflictError(CONFLICT_REFUSED_MESSAGE);
+  }
+  if (written === "failed") {
+    // The page reloads straight after a restore: without this it would come
+    // back on the old data while having said "Restored". Go back to what is
+    // stored, and say so.
+    const why = saveError;
+    await reloadFromStorage();
+    throw new ReplacementNotSavedError(
+      `${REPLACEMENT_NOT_SAVED_MESSAGE}${why ? ` (${why})` : ""}`,
+    );
+  }
 }
+
+/** A restore this browser couldn't save. Nothing was replaced. */
+export const REPLACEMENT_NOT_SAVED_MESSAGE =
+  "Ikid couldn't save the restored data in this browser, so nothing was replaced. Your data is as it was. Free up some space on this device and try again.";
+export class ReplacementNotSavedError extends Error {}
 
 /**
  * Clear everything and keep only the default categories and rules — the same
