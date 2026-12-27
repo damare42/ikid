@@ -19,7 +19,14 @@
  *    away; the code stays the same. Ikid opens once the new phrase is saved.
  *  - **Restore from a backup file** and **Start over on this device** (which
  *    needs `erase` typed) replace the locked data. The store keeps the
- *    locked record aside first (store.ts `replaceLockedData`).
+ *    locked record aside first (store.ts `replaceLockedData`). A locked
+ *    backup opens with the key just used, without a reload
+ *    (lib/openRestored.ts); opened with its code, the app comes back here
+ *    for a new phrase (`choosePhraseWith`).
+ *
+ * Fields go read-only, not disabled, while a phrase is checked: a disabled
+ * field drops focus to the page, and a wrong phrase must leave the cursor in
+ * the field to type again.
  */
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { looksLikeBackupFile } from "@engine/backupFileCheck.js";
@@ -29,14 +36,15 @@ import { ConfirmDialog } from "./ui";
 import LockedBackupDialog, { type LockedFileSecret } from "./LockedBackupDialog";
 import { lockedFileProblem, looksLikeLockedBackupFile } from "../lib/lockedBackup";
 import { lockApi } from "../lib/appLock";
-import { setFlash } from "../lib/flash";
+import { setFlash, takeFlash } from "../lib/flash";
+import { openRestored } from "../lib/openRestored";
 import { NOT_A_BACKUP, replaceConfirmCopy, restoredLine } from "../lib/settingsCopy";
 import {
-  BACK, CHANGED_ELSEWHERE, CHOOSE_HINT, CODE_HINT, CODE_LABEL, FORGOT_LINK, FORGOT_TITLE, LOCKED_FOOTER,
-  LOCKED_TITLE, NEW_PHRASE_BODY, NEW_PHRASE_TITLE, OTHER_TAB_SAVED, PHRASE_AGAIN_LABEL, PHRASE_LABEL, PHRASE_MIN,
-  PHRASE_MISMATCH, PREPARING, RESTORE_FILE, SAVE_NEW_PHRASE, START_OVER_BODY, START_OVER_BUTTON, START_OVER_FIELD,
-  START_OVER_LINK, START_OVER_TITLE, UNLOCK, UNLOCKING, USE_CODE, WRONG_CODE, WRONG_PHRASE, confirmsErase,
-  lockFailedLine, restoredLockedLine,
+  BACK, CHANGED_ELSEWHERE, CHOOSE_HINT, CODE_HINT, CODE_LABEL, CODE_VIEW_TITLE, FORGOT_BODY, FORGOT_LINK, FORGOT_TITLE,
+  LOCKED_FOOTER, LOCKED_TITLE, NEW_PHRASE_BODY, NEW_PHRASE_SAVED, NEW_PHRASE_TITLE, OTHER_TAB_SAVED, PHRASE_AGAIN_LABEL,
+  PHRASE_LABEL, PHRASE_MIN, PHRASE_MISMATCH, PREPARING, RESTORE_FILE, SAVE_NEW_PHRASE, START_OVER_BODY,
+  START_OVER_BUTTON, START_OVER_BUTTON_HINT, START_OVER_FIELD, START_OVER_LINK, START_OVER_TITLE, UNLOCK, UNLOCKING,
+  USE_CODE, WRONG_CODE, WRONG_PHRASE, confirmsErase, lockFailedLine, restoredLockedLine,
 } from "../lib/lockCopy";
 
 type View = "phrase" | "forgot" | "code" | "newPhrase" | "startOver";
@@ -44,7 +52,7 @@ type View = "phrase" | "forgot" | "code" | "newPhrase" | "startOver";
 const TITLES: Record<View, string> = {
   phrase: LOCKED_TITLE,
   forgot: FORGOT_TITLE,
-  code: CODE_LABEL,
+  code: CODE_VIEW_TITLE,
   newPhrase: NEW_PHRASE_TITLE,
   startOver: START_OVER_TITLE,
 };
@@ -55,15 +63,26 @@ function openFresh(): void {
   window.location.reload();
 }
 
-export default function LockScreen({ notice, onOpened }: {
+/** The message once Ikid opens on a new phrase: anything the restore said first, then that. */
+function newPhraseSavedFlash(): void {
+  const before = takeFlash();
+  setFlash(before ? `${before} ${NEW_PHRASE_SAVED}` : NEW_PHRASE_SAVED);
+}
+
+export default function LockScreen({ notice, onOpened, choosePhraseWith = null }: {
   /** A change made here that couldn't be kept (another tab saved first), to say once. */
   notice: string | null;
   /** The data is open now (or read-only, or changed elsewhere): the app asks what to show. */
   onOpened: () => void;
+  /**
+   * A locked backup was just restored with this recovery code, and Ikid is
+   * open with its lock: start at "Choose a new unlock phrase" (J4).
+   */
+  choosePhraseWith?: string | null;
 }) {
-  const [view, setView] = useState<View>("phrase");
+  const [view, setView] = useState<View>(choosePhraseWith ? "newPhrase" : "phrase");
   const [phrase, setPhrase] = useState("");
-  const [code, setCode] = useState("");
+  const [code, setCode] = useState(choosePhraseWith ?? "");
   const [newPhrase, setNewPhrase] = useState("");
   const [again, setAgain] = useState("");
   const [typed, setTyped] = useState("");
@@ -74,6 +93,14 @@ export default function LockScreen({ notice, onOpened }: {
   const [asking, setAsking] = useState<{ name: string; doc: unknown } | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  // The locked-backup dialog cancelled: back to "Restore from a backup file",
+  // which opened it (after the dialog's own clean-up, which can't know that).
+  const [dialogClosed, setDialogClosed] = useState(0);
+  useEffect(() => {
+    if (dialogClosed) fileInput.current?.focus({ preventScroll: true });
+  }, [dialogClosed]);
 
   // Focus to the field on every view that has one; to the heading otherwise.
   useEffect(() => {
@@ -136,6 +163,7 @@ export default function LockScreen({ notice, onOpened }: {
     try {
       const out = await (await lockApi()).changeLockPhrase({ recoveryCode: code }, newPhrase);
       if (out.ok) {
+        newPhraseSavedFlash();
         onOpened();
         return;
       }
@@ -214,14 +242,16 @@ export default function LockScreen({ notice, onOpened }: {
   /**
    * A locked backup file's phrase or code (J5: "a locked backup plus the
    * phrase or code"). Opened here; the locked data is kept aside and
-   * replaced, and Ikid is locked with the file's phrase and code.
+   * replaced, and Ikid is locked with the file's phrase and code — and open,
+   * with the key just used: no second prompt. Opened with the code, a new
+   * phrase comes first.
    */
   async function openLocked(name: string, doc: unknown, secret: LockedFileSecret): Promise<string | null> {
     const out = await (await lockApi()).restoreOverLocked(doc, secret);
     if (out.ok) {
       const line = restoredLine(out.summary.transactions ?? 0, name);
-      setFlash(out.adopted ? restoredLockedLine(line) : line);
-      openFresh();
+      if (out.choosePhrase && "recoveryCode" in secret) openRestored(line, secret.recoveryCode);
+      else openRestored(out.adopted ? restoredLockedLine(line) : line);
       return null;
     }
     if (out.reason === "wrongSecret" || out.reason === "damaged" || out.reason === "newer") return lockedFileProblem(out, secret);
@@ -257,8 +287,9 @@ export default function LockScreen({ notice, onOpened }: {
       {busy ? UNLOCKING : UNLOCK}
     </button>
   );
+  // `min-h-[24px] py-1`: a 24 px target with a mouse too (tap-size is 44 px on touch).
   const linkCls =
-    "tap-size inline-flex items-center font-semibold text-brand-700 underline underline-offset-2 hover:text-brand-800 dark:text-brand-400";
+    "tap-size inline-flex min-h-[24px] items-center py-1 font-semibold text-brand-700 underline underline-offset-2 hover:text-brand-800 dark:text-brand-400";
 
   let body: ReactNode;
   if (view === "phrase") {
@@ -315,7 +346,7 @@ export default function LockScreen({ notice, onOpened }: {
             autoCapitalize="off"
             autoCorrect="off"
             spellCheck={false}
-            disabled={busy}
+            readOnly={busy}
           />
         </div>
         <FieldError message={error} />
@@ -324,15 +355,18 @@ export default function LockScreen({ notice, onOpened }: {
           className="btn-primary tap-size w-full justify-center !bg-rose-600 hover:!bg-rose-700"
           disabled={busy || !confirmed}
           aria-busy={busy}
+          aria-describedby={confirmed ? undefined : "start-over-hint"}
         >
           {START_OVER_BUTTON}
         </button>
+        {!confirmed && <p id="start-over-hint" className="text-sm text-slate-600 dark:text-slate-400">{START_OVER_BUTTON_HINT}</p>}
         <button type="button" className={linkCls} onClick={() => go("forgot")} disabled={busy}>{BACK}</button>
       </form>
     );
   } else {
     body = (
       <div className="space-y-3">
+        <p className="text-sm text-slate-700 dark:text-slate-300">{FORGOT_BODY}</p>
         <button type="button" className="btn-primary tap-size w-full justify-center" onClick={() => go("code")} disabled={busy}>
           {USE_CODE}
         </button>
@@ -341,14 +375,14 @@ export default function LockScreen({ notice, onOpened }: {
           className={`btn-ghost tap-size flex w-full cursor-pointer items-center justify-center focus-within:ring-2 focus-within:ring-brand-500 focus-within:ring-offset-2 ${busy ? "pointer-events-none opacity-50" : ""}`}
         >
           {busy ? PREPARING : RESTORE_FILE}
-          <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pickBackup(e)} disabled={busy} />
+          <input ref={fileInput} type="file" accept=".json,application/json" className="sr-only" onChange={(e) => void pickBackup(e)} disabled={busy} />
         </label>
         <FieldError message={error} />
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
           <button type="button" className={linkCls} onClick={() => go("phrase")} disabled={busy}>{BACK}</button>
           <button
             type="button"
-            className="tap-size inline-flex items-center text-sm text-slate-600 underline underline-offset-2 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
+            className="tap-size inline-flex min-h-[24px] items-center py-1 text-sm text-slate-600 underline underline-offset-2 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200"
             onClick={() => { setTyped(""); go("startOver"); }}
             disabled={busy}
           >
@@ -364,7 +398,8 @@ export default function LockScreen({ notice, onOpened }: {
   return (
     <div className="min-h-screen bg-slate-100 px-5 py-10 dark:bg-slate-950">
       <main className="mx-auto flex w-full max-w-sm flex-col gap-6">
-        <IkidLogo height={36} />
+        {/* Left, with the heading under it, as on the welcome screen's column. */}
+        <IkidLogo height={36} className="self-start" />
         <h1
           ref={heading}
           tabIndex={-1}
@@ -378,7 +413,8 @@ export default function LockScreen({ notice, onOpened }: {
           </p>
         )}
         {body}
-        <footer className="text-sm text-slate-600 dark:text-slate-400">{LOCKED_FOOTER}</footer>
+        {/* Not under "Erase everything": there it would read as a promise about what's being deleted. */}
+        {view !== "startOver" && <footer className="text-sm text-slate-600 dark:text-slate-400">{LOCKED_FOOTER}</footer>}
       </main>
       {replacing && copy && (
         <ConfirmDialog
@@ -393,7 +429,7 @@ export default function LockScreen({ notice, onOpened }: {
       {asking && (
         <LockedBackupDialog
           onOpen={(secret) => openLocked(asking.name, asking.doc, secret)}
-          onCancel={() => setAsking(null)}
+          onCancel={() => { setAsking(null); setDialogClosed((n) => n + 1); }}
         />
       )}
     </div>

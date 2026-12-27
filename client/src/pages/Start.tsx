@@ -9,6 +9,7 @@ import { NOT_A_BACKUP, restoredLine } from "../lib/settingsCopy";
 import { lockApi } from "../lib/appLock";
 import { lockedFileProblem, looksLikeLockedBackupFile } from "../lib/lockedBackup";
 import { restoredLockedLine } from "../lib/lockCopy";
+import { openRestored } from "../lib/openRestored";
 import LockedBackupDialog, { type LockedFileSecret } from "../components/LockedBackupDialog";
 
 /**
@@ -23,6 +24,8 @@ import LockedBackupDialog, { type LockedFileSecret } from "../components/LockedB
  * data just chosen rather than from what was cached before it. Except where
  * this browser can't store anything (a private window): there a reload would
  * throw the choice away, so the app is told directly instead (`onChosen`).
+ * A locked backup file is the other exception: the app reopens in place
+ * (lib/openRestored.ts), so the key it was just opened with is kept.
  */
 type Choice = "own" | "sample" | "backup";
 
@@ -86,10 +89,19 @@ export default function Start({ storageEnabled, onChosen }: {
   /** A locked backup file picked: asked for its phrase or code before anything happens. */
   const [lockedFile, setLockedFile] = useState<{ name: string; raw: unknown } | null>(null);
 
+  /** "I have a backup file", which opened the locked-backup dialog: focus goes back to it when it's cancelled. */
+  const backupButton = useRef<HTMLButtonElement>(null);
+  const [dialogClosed, setDialogClosed] = useState(0);
+  useEffect(() => {
+    if (dialogClosed) backupButton.current?.focus({ preventScroll: true });
+  }, [dialogClosed]);
+
   /**
    * The phrase or code for a locked file (spec §3 J10): the file is opened
    * here, in the page, restored, and Ikid is locked with the same phrase
-   * and code as the backup.
+   * and code as the backup — and open, with the key just used, without a
+   * reload that would ask for the phrase again (lib/openRestored.ts). Opened
+   * with the code, a new unlock phrase comes first.
    */
   async function openLocked(secret: LockedFileSecret): Promise<string | null> {
     if (!lockedFile) return null;
@@ -97,8 +109,8 @@ export default function Start({ storageEnabled, onChosen }: {
     const out = await (await lockApi()).restoreLockedBackup(lockedFile.raw, secret, "replace");
     if (out.ok) {
       const line = restoredLine(out.summary.transactions ?? 0, lockedFile.name);
-      setFlash(out.adopted ? restoredLockedLine(line) : line);
-      openDashboard();
+      if (out.choosePhrase && "recoveryCode" in secret) openRestored(line, secret.recoveryCode);
+      else openRestored(out.adopted ? restoredLockedLine(line) : line);
       return null;
     }
     if (out.reason === "wrongSecret" || out.reason === "damaged" || out.reason === "newer") return lockedFileProblem(out, secret);
@@ -208,6 +220,7 @@ export default function Start({ storageEnabled, onChosen }: {
           {options.map((o) => (
             <button
               key={o.key}
+              ref={o.key === "backup" ? backupButton : undefined}
               type="button"
               onClick={o.onClick}
               disabled={working != null}
@@ -220,7 +233,12 @@ export default function Start({ storageEnabled, onChosen }: {
               <span className="mt-0.5 block text-sm text-slate-600 dark:text-slate-400">{o.body}</span>
             </button>
           ))}
-          {lockedFile && <LockedBackupDialog onOpen={openLocked} onCancel={() => setLockedFile(null)} />}
+          {lockedFile && (
+            <LockedBackupDialog
+              onOpen={openLocked}
+              onCancel={() => { setLockedFile(null); setDialogClosed((n) => n + 1); }}
+            />
+          )}
           <input
             ref={fileInput}
             type="file"

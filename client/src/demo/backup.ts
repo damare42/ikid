@@ -401,7 +401,7 @@ export async function restoreOverLocked(
   input: unknown,
   secret?: LockSecret,
 ): Promise<
-  | { ok: true; summary: ImportSummary; adopted: boolean }
+  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean }
   | { ok: false; reason: "notBackup"; message: string }
   | LockedFileRefusal
   | Exclude<ReplaceLockedResult, { ok: true }>
@@ -425,8 +425,18 @@ export async function restoreOverLocked(
   const out = await replaceLockedData(() => {
     summary = restore(doc, "replace");
   }, key);
-  return out.ok ? { ok: true, summary: summary!, adopted: key != null } : out;
+  if (!out.ok) return out;
+  return { ok: true, summary: summary!, adopted: key != null, choosePhrase: key != null && choosesPhrase(secret) };
 }
+
+/**
+ * Whether a restore that took on a locked file's lock was opened with the
+ * recovery code. The page then holds the data unlocked, with the file's key,
+ * and asks for a new unlock phrase before anything else — the same step as
+ * "Use my recovery code" on the lock screen (spec §3 J4): someone who needed
+ * the code may not know the phrase the file was saved under.
+ */
+const choosesPhrase = (secret: LockSecret | undefined): boolean => !!secret && "recoveryCode" in secret;
 
 const isLockedFile = (raw: unknown): boolean =>
   !!raw && typeof raw === "object" && (raw as { format?: unknown }).format === LOCKED_EXPORT_FORMAT;
@@ -442,13 +452,19 @@ const isLockedFile = (raw: unknown): boolean =>
  * usual merge/replace, and saved locked (`saveRestoredWithLock`): with the
  * file's lock where the lock was off here (`adopted`), with this device's
  * where it was on. From the lock screen, use `restoreOverLocked`.
+ *
+ * Either way the page goes on holding the restored data unlocked, with the
+ * key it was just saved under, exactly as after `unlock`: the screens open
+ * it without a reload, so nobody is asked for the phrase a second time.
+ * `choosePhrase`: the file's lock was taken on with its recovery code, so a
+ * new unlock phrase comes first (see `choosesPhrase`).
  */
 export async function restoreLockedBackup(
   raw: unknown,
   secret: LockSecret,
   mode: Mode,
 ): Promise<
-  | { ok: true; summary: ImportSummary; adopted: boolean }
+  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean }
   | LockedFileRefusal
   | { ok: false; reason: "refused"; message: string }
   | Exclude<RestoreWithLockResult, { ok: true }>
@@ -469,7 +485,8 @@ export async function restoreLockedBackup(
     const out = await saveRestoredWithLock(opened.key, () => {
       summary = restore(doc, mode);
     });
-    return out.ok ? { ok: true, summary: summary!, adopted: out.adopted } : out;
+    if (!out.ok) return out;
+    return { ok: true, summary: summary!, adopted: out.adopted, choosePhrase: out.adopted && choosesPhrase(secret) };
   } catch (e) {
     if (e instanceof LockedError || e instanceof ReadOnlyError) return { ok: false, reason: "refused", message: e.message };
     throw e;

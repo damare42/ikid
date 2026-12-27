@@ -3,6 +3,10 @@
  * code. Each has a real <label>, its hint and error tied to it with
  * aria-describedby, and the error is announced (role="alert") — so a screen
  * reader hears "That phrase didn't unlock Ikid" without hunting for it.
+ *
+ * `disabled` makes a field read-only rather than disabled: a disabled input
+ * loses focus to the page, so after a wrong phrase the cursor wouldn't be
+ * back in the field to try again.
  */
 import { forwardRef, useId, useState } from "react";
 import { HIDE, SHOW } from "../lib/lockCopy";
@@ -47,7 +51,8 @@ export const PhraseField = forwardRef<HTMLInputElement, {
           spellCheck={false}
           aria-invalid={error ? true : undefined}
           aria-describedby={described}
-          disabled={disabled}
+          readOnly={disabled}
+          aria-disabled={disabled || undefined}
           data-autofocus={dialogFocus ? "" : undefined}
         />
         <button
@@ -97,7 +102,8 @@ export const CodeField = forwardRef<HTMLInputElement, {
         maxLength={short ? 8 : 64}
         aria-invalid={error ? true : undefined}
         aria-describedby={described}
-        disabled={disabled}
+        readOnly={disabled}
+        aria-disabled={disabled || undefined}
         data-autofocus={dialogFocus ? "" : undefined}
       />
       {hint && <p id={`${id}-hint`} className="text-xs text-slate-600 dark:text-slate-400">{hint}</p>}

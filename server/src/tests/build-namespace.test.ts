@@ -104,7 +104,7 @@ describe("nothing in client/src names browser storage by hand", () => {
     // format's tag, the backup file's name and the recovery code file's.
     const notStorage = new Set([
       "ikid:data-changed", "ikid:open-import", "ikid:import-dialog", "ikid:unauthorized", "ikid:apply-update",
-      "ikid:backup-reminder", "ikid:locked", "ikid:lock-changed", "ikid:auto-lock-changed",
+      "ikid:backup-reminder", "ikid:locked", "ikid:lock-changed", "ikid:auto-lock-changed", "ikid:restored",
       "ikid-brand-grad", "ikid-recovery-code", "ikid-export", "ikid-backup-",
     ]);
     const found: string[] = [];

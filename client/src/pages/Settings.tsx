@@ -8,6 +8,7 @@ import { backupReadyLine } from "../lib/backupNudge";
 import { looksLikeBackupFile } from "@engine/backupFileCheck.js";
 import { requestDurableStorage } from "../lib/durableStorage";
 import { setFlash } from "../lib/flash";
+import { openRestored as openRestoredHere } from "../lib/openRestored";
 import {
   MERGE_HELP, MERGE_LABEL, REFUSED_LINE, REMOVED_BY_LINE, STORED_LINE, backupStatusLine, keptLine, mergedLine,
   NOT_A_BACKUP_IN_SETTINGS, replaceConfirmCopy, restoredLine, storageSizeLine, unsavedWarning,
@@ -18,7 +19,8 @@ import { Badge, Card, ConfirmDialog, ErrorNote, Spinner, SuccessNote } from "../
 import { PasswordInput } from "../components/PasswordInput";
 import { DemoModeCard, SampleDataCard, useDemoStatus } from "../components/DemoBanner";
 import AppLockCard from "../components/AppLockCard";
-import { LOCK_TITLE, restoredLockedLine } from "../lib/lockCopy";
+import { LOCK_CARD_ID, LOCK_TITLE, restoredLockedLine } from "../lib/lockCopy";
+import { useLocation } from "react-router-dom";
 import LockedBackupDialog, { type LockedFileSecret } from "../components/LockedBackupDialog";
 import { lockApi } from "../lib/appLock";
 import { lockedFileProblem, looksLikeLockedBackupFile, openLockedBackup, plainBackupFile } from "../lib/lockedBackup";
@@ -289,7 +291,7 @@ export default function Settings({ onThemeChange }: { onThemeChange: (t: string)
           <Card title="Where is my data?">
             <WhereIsMyData />
           </Card>
-          <Card title={LOCK_TITLE}>
+          <Card title={LOCK_TITLE} id={LOCK_CARD_ID} className="scroll-mt-20">
             <AppLockSettings />
           </Card>
           {everyday}
@@ -434,13 +436,17 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
   /**
    * The phrase or code for a locked file, typed in the dialog: the store
    * opens the file here in the page and restores it, locked (spec §3 J10).
+   * Not reloaded: the page keeps the key the data was just saved under, so
+   * it opens without asking for the phrase again (lib/openRestored.ts).
+   * The file's lock taken on with its code: a new unlock phrase first.
    */
   async function openLocked(name: string, raw: unknown, mode: "merge" | "replace", secret: LockedFileSecret): Promise<string | null> {
     const out = await (await lockApi()).restoreLockedBackup(raw, secret, mode);
     if (out.ok) {
       const n = out.summary.transactions ?? 0;
       const line = mode === "replace" ? restoredLine(n, name) : mergedLine(n, out.summary.duplicateTransactions ?? 0, name);
-      openRestored(out.adopted ? restoredLockedLine(line) : line);
+      if (out.choosePhrase && "recoveryCode" in secret) openRestoredHere(line, secret.recoveryCode);
+      else openRestoredHere(out.adopted ? restoredLockedLine(line) : line);
       return null;
     }
     if (out.reason === "wrongSecret" || out.reason === "damaged" || out.reason === "newer") return lockedFileProblem(out, secret);
@@ -575,9 +581,21 @@ function BrowserBackup({ onMessage, onError }: { onMessage: (m: string) => void;
   );
 }
 
-/** Browser build: App lock, from the same status the other cards read. */
+/**
+ * Browser build: App lock, from the same status the other cards read.
+ * Linked to from "Keep it safe" (`#/settings#app-lock`): the card is
+ * brought into view, and focus to its button, once it has something in it.
+ */
 function AppLockSettings() {
   const { data: status } = useDemoStatus();
+  const { hash } = useLocation();
+  const loaded = !!status;
+  useEffect(() => {
+    if (!loaded || hash !== `#${LOCK_CARD_ID}`) return;
+    const card = document.getElementById(LOCK_CARD_ID);
+    card?.scrollIntoView({ block: "start" });
+    card?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+  }, [loaded, hash]);
   return <AppLockCard storage={status?.browserStorage} />;
 }
 

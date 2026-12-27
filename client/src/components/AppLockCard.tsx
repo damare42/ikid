@@ -24,16 +24,17 @@ import {
 import { onIos } from "../lib/installOffer";
 import {
   AUTO_LOCK_LABEL, CHANGE_PHRASE, CHOOSE_HINT, CHOOSE_TITLE, CODE_BODY, CODE_COPIED, CODE_COPY, CODE_COPY_FAILED,
-  CODE_DOWNLOAD, CODE_FILENAME, CODE_LABEL, CODE_PRINT, CODE_TITLE, CONFIRM_BUTTON, CONFIRM_LABEL, CONFIRM_SAVED,
-  CONFIRM_WRONG, CONTINUE, SAVE_LOCKED_BACKUP, CURRENT_PHRASE_LABEL, DONE_BODY, DONE_TITLE, EXPLAIN_BODY, EXPLAIN_TITLE, LOCK_NOW,
+  CODE_DOWNLOAD, CODE_FILE_TITLE, CODE_FILENAME, CODE_HOW_TO_USE, CODE_LABEL, CODE_LOSE_BOTH, CODE_PRINT, CODE_TITLE,
+  CONFIRM_BUTTON, CONFIRM_LABEL, CONFIRM_SAVED, CONFIRM_TITLE, CONFIRM_WRONG, CONTINUE, SAVE_LOCKED_BACKUP,
+  CURRENT_PHRASE_LABEL, DONE_BODY, DONE_TITLE, EXPLAIN_BODY, EXPLAIN_TITLE, LOCK_NOW, NEW_PHRASE_LABEL,
   LOCK_NOW_UNSAVED, LOCK_UNAVAILABLE_NO_STORAGE, LOCK_UNAVAILABLE_READ_ONLY, NOT_NOW, OTHER_TAB_SAVED,
   PHRASE_AGAIN_LABEL, PHRASE_CHANGED, PHRASE_LABEL, PHRASE_MIN, PHRASE_MISMATCH, PREPARING, SHOW_CODE_AGAIN, TURN_OFF, TURNED_OFF,
   TURNING_ON, USE_CODE_INSTEAD, USE_PHRASE_INSTEAD, WRONG_CODE, WRONG_PHRASE, autoLockChoice, codeFileText,
-  codeSavedLine, lockFailedLine, lockStatusLine, NOT_COVERED_TITLE, notCoveredLines,
+  codeGroups, codeMadeOnLine, codeSavedLine, lockFailedLine, lockStatusLine, lockedBackupSavedLine, NOT_COVERED_TITLE,
+  notCoveredLines,
 } from "../lib/lockCopy";
 import { CodeField, FieldError, PhraseField } from "./LockFields";
 import { saveBackupFile } from "../lib/browserBackup";
-import { backupReadyLine } from "../lib/backupNudge";
 import { SuccessNote } from "./ui";
 
 type Step = "idle" | "explain" | "choose" | "code" | "confirm" | "done";
@@ -67,8 +68,8 @@ function failure(out: { reason: string; error?: string; message?: string }): str
 }
 
 /** The recovery code as a file, handed to the browser's downloads. */
-function downloadCode(code: string): void {
-  const url = URL.createObjectURL(new Blob([codeFileText(code)], { type: "text/plain" }));
+function downloadCode(code: string, madeAt: Date): void {
+  const url = URL.createObjectURL(new Blob([codeFileText(code, madeAt)], { type: "text/plain" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = CODE_FILENAME;
@@ -119,6 +120,8 @@ function TurnOn({ onFinished }: { onFinished: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [codeNote, setCodeNote] = useState<string | null>(null);
   const [backupSaved, setBackupSaved] = useState<string | null>(null);
+  // When the code was made: on the printout, as in the downloaded file.
+  const [madeAt] = useState(() => new Date());
 
   async function saveLocked() {
     setBusy(true);
@@ -233,18 +236,30 @@ function TurnOn({ onFinished }: { onFinished: () => void }) {
       <div className="space-y-3">
         <StepHeading>{CODE_TITLE}</StepHeading>
         <p className="text-sm text-slate-700 dark:text-slate-300">{CODE_BODY}</p>
+        <p className="text-sm text-slate-700 dark:text-slate-300">{CODE_LOSE_BOTH}</p>
         <div className="recovery-print rounded-surface border border-slate-300 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
-          <p className="print-only mb-2 text-sm font-semibold">{CODE_LABEL}</p>
+          <p className="print-only text-sm font-semibold">{CODE_FILE_TITLE}</p>
+          <p className="print-only mb-2 text-sm">{codeMadeOnLine(madeAt)}</p>
+          {/* Each group kept whole, so a phone breaks between groups (never
+              before a dash); the last is the one typed back next. */}
           <p
-            className="select-all break-all text-center font-mono text-lg font-bold tracking-wider text-slate-900 dark:text-slate-50"
+            className="select-all text-center font-mono text-lg font-semibold tracking-wider text-slate-900 dark:text-slate-50"
             aria-label={`${CODE_LABEL}: ${code.split("").join(" ")}`}
           >
-            {code}
+            {codeGroups(code).map((g, i, all) => (
+              <span key={i}>
+                <span className={`whitespace-nowrap ${i === all.length - 1 ? "font-extrabold" : ""}`}>
+                  {g}{i < all.length - 1 ? "-" : ""}
+                </span>
+                {i < all.length - 1 && <wbr />}
+              </span>
+            ))}
           </p>
-          <p className="print-only mt-2 text-sm">{CODE_BODY}</p>
+          <p className="print-only mt-2 text-sm">{CODE_HOW_TO_USE}</p>
+          <p className="print-only mt-1 text-sm">{CODE_BODY}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn-ghost tap-size" onClick={() => { downloadCode(code); setCodeNote(codeSavedLine(onIos())); }}>
+          <button type="button" className="btn-ghost tap-size" onClick={() => { downloadCode(code, madeAt); setCodeNote(codeSavedLine(onIos())); }}>
             {CODE_DOWNLOAD}
           </button>
           <button type="button" className="btn-ghost tap-size" onClick={printCode}>{CODE_PRINT}</button>
@@ -262,7 +277,7 @@ function TurnOn({ onFinished }: { onFinished: () => void }) {
   if (step === "confirm") {
     return (
       <form className="space-y-3" onSubmit={confirm} noValidate>
-        <StepHeading>{CODE_TITLE}</StepHeading>
+        <StepHeading>{CONFIRM_TITLE}</StepHeading>
         <CodeField label={CONFIRM_LABEL} value={lastFour} onChange={setLastFour} short error={error} disabled={busy} />
         <label className="tap-size flex items-center gap-2 text-sm text-slate-800 dark:text-slate-100">
           <input type="checkbox" className="h-5 w-5" checked={saved} onChange={(e) => setSaved(e.target.checked)} disabled={busy} />
@@ -280,7 +295,7 @@ function TurnOn({ onFinished }: { onFinished: () => void }) {
     );
   }
 
-  // Done: backups saved before today aren't locked, so a locked one now (J1 step 6).
+  // Done: backups saved before the lock aren't locked, so a locked one now (J1 step 6).
   return (
     <div className="space-y-3">
       <StepHeading>{DONE_TITLE}</StepHeading>
@@ -288,7 +303,7 @@ function TurnOn({ onFinished }: { onFinished: () => void }) {
       {backupSaved && (
         <p role="status" className="text-sm text-emerald-900 dark:text-emerald-100">
           <span aria-hidden="true" className="font-bold text-pos dark:text-pos-dark">✓ </span>
-          {backupReadyLine(backupSaved)}
+          {lockedBackupSavedLine(backupSaved)}
         </p>
       )}
       <FieldError message={error} />
@@ -362,7 +377,7 @@ function ChangePhrase({ onDone, onCancel }: { onDone: (message: string) => void;
     <form className="space-y-3" onSubmit={submit} noValidate>
       <StepHeading>{CHANGE_PHRASE}</StepHeading>
       <SecretFields secret={secret} onChange={setSecret} error={secretError} disabled={busy} />
-      <PhraseField label={PHRASE_LABEL} value={phrase} onChange={setPhrase} autoComplete="new-password" hint={PHRASE_MIN} disabled={busy} />
+      <PhraseField label={NEW_PHRASE_LABEL} value={phrase} onChange={setPhrase} autoComplete="new-password" hint={PHRASE_MIN} disabled={busy} />
       <PhraseField label={PHRASE_AGAIN_LABEL} value={again} onChange={setAgain} autoComplete="new-password" disabled={busy} />
       <FieldError message={error} />
       <div className="flex flex-wrap justify-end gap-2">

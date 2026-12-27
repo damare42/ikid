@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+**App lock: a locked backup opens straight away, and other fixes**
+
+- Restoring a locked backup no longer asks for the unlock phrase a second
+  time. Ikid opens on the restored data with the phrase or code you just
+  typed. If you used the recovery code, you choose a new unlock phrase first,
+  as with **Forgot it?** → **Use my recovery code**.
+- A wrong phrase or code leaves the cursor in the field, on the lock screen
+  and in "This backup is locked". Cancelling that box puts you back on
+  **I have a backup file**.
+- The lock screen follows dark mode.
+- After an import, "Keep it safe" now says **Sharing this device? Turn on App
+  lock**, with a link straight to the App lock card, and the line stays after
+  you save a backup. On a wider screen the header has a **Settings** link.
+- Before you turn it on, the code step says what losing both the phrase and
+  the code means: nobody can open your data, not even the people who make
+  Ikid. **Forgot it?** says where your code is.
+- The Done screen no longer says "backups you saved before today". It says
+  backups saved before you turned on App lock can be opened by anyone, and
+  that a locked backup's name ends in "-locked".
+- Smaller fixes: the restore message goes after 8 seconds or when you change
+  screen; a message confirms a new phrase; the recovery code never wraps with
+  a dash at the start of a line; the printed and downloaded code has the date
+  and how to use it; clearer headings and labels; the disabled **Erase and
+  start over** button says how to turn it on.
+
 **A restore the browser can't save says so**
 
 If the browser refuses to save a restored backup (usually a full device),

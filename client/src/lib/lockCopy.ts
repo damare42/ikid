@@ -41,6 +41,13 @@ export const CODE_TITLE = "Save your recovery code";
 export const CODE_BODY =
   "If you forget your unlock phrase, this code opens Ikid and your locked backups. Write it on paper or keep " +
   "it in a password manager, not in the same folder as your backups.";
+/**
+ * What losing both means, said before the lock is on (spec §8: 4/5 can say
+ * "if I lose both, my data is gone").
+ */
+export const CODE_LOSE_BOTH =
+  "If you lose both your phrase and this code, nobody can open your data or your locked backups — not even the " +
+  "people who make Ikid. That's what keeps it private.";
 export const CODE_DOWNLOAD = "Download as a file";
 export const CODE_PRINT = "Print";
 export const CODE_COPY = "Copy";
@@ -53,22 +60,42 @@ export const CODE_FILENAME = "ikid-recovery-code.txt";
  * app (spec §3 J1 step 4), so it says where to look.
  */
 export function codeSavedLine(ios: boolean): string {
-  return `Saved as ${CODE_FILENAME}. ` +
-    (ios ? "It's in the Files app, in Downloads. Move it off this device." : "It's in your Downloads. Move it off this device.");
+  return ios
+    ? "Saved in the Files app, in Downloads. Write it on paper or put it in your password manager, then delete the file."
+    : `Saved as ${CODE_FILENAME}. It's in your Downloads. Move it off this device.`;
 }
-/** The text of the downloaded or printed code. */
-export function codeFileText(code: string): string {
+/** The heading of the printed or downloaded code. */
+export const CODE_FILE_TITLE = "Ikid recovery code";
+/** When the code was made, so an old printout can be told from a new one. */
+export function codeMadeOnLine(at: Date): string {
+  return `Made on ${at.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })}.`;
+}
+/** How to use it, for someone holding the paper and nothing else. */
+export const CODE_HOW_TO_USE = "To use it: open Ikid, choose Forgot it?, then Use my recovery code.";
+/** The text of the downloaded code. */
+export function codeFileText(code: string, at: Date = new Date()): string {
   return [
-    "Ikid recovery code",
+    CODE_FILE_TITLE,
+    codeMadeOnLine(at),
     "",
     code,
     "",
+    CODE_HOW_TO_USE,
     "If you forget your unlock phrase, this code opens Ikid and your locked backups.",
     "Keep it somewhere other than the device Ikid is on, and not in the same folder as your backups.",
     "",
   ].join("\n");
 }
+/**
+ * The code in its groups, for showing it: each group kept whole, so a narrow
+ * screen breaks the line between groups and never leaves a dash at the start
+ * of one.
+ */
+export function codeGroups(code: string): string[] {
+  return code.split("-").filter(Boolean);
+}
 
+export const CONFIRM_TITLE = "Check your recovery code";
 export const CONFIRM_LABEL = "Type the last 4 characters of your code";
 export const CONFIRM_SAVED = "I've saved it somewhere other than this device";
 export const CONFIRM_BUTTON = "Turn on App lock";
@@ -77,7 +104,13 @@ export const TURNING_ON = "Turning on…";
 export const SHOW_CODE_AGAIN = "Show my code again";
 
 export const DONE_TITLE = "App lock is on.";
-export const DONE_BODY = "Backups you saved before today aren't locked. Save a new one, then delete the old ones.";
+export const DONE_BODY =
+  "Backups you saved before turning on App lock aren't locked. Anyone can open them. Save a locked backup now, " +
+  "then delete the old ones (their names don't end in \"-locked\").";
+/** After "Save a locked backup" on the Done screen. */
+export function lockedBackupSavedLine(filename: string): string {
+  return `Locked backup saved: ${filename}. Now delete the older backup files in your Downloads.`;
+}
 export const SAVE_LOCKED_BACKUP = "Save a locked backup";
 
 // Locked backup files ---------------------------------------------------------
@@ -94,10 +127,9 @@ export const LOCKED_FILE_DAMAGED =
 export const LOCKED_FILE_NEWER =
   "This backup was saved by a newer version of Ikid. Update Ikid, then try again. Nothing was changed.";
 /** Restored into the browser app with the file's lock taken on (spec §4). */
-export const RESTORED_LOCKED_TAIL =
-  "Ikid is locked with the same unlock phrase as your backup. You can turn App lock off in Settings.";
+export const RESTORED_LOCKED_TAIL = "App lock is on, with the same unlock phrase as this backup.";
 export const RESTORED_LOCKED = `Restored. ${RESTORED_LOCKED_TAIL}`;
-/** The flash after the reload: what was restored (settingsCopy `restoredLine`), then the lock. */
+/** The message once the restored data opens: what was restored (settingsCopy `restoredLine`), then the lock. */
 export function restoredLockedLine(restoredLine: string): string {
   return `${restoredLine} ${RESTORED_LOCKED_TAIL}`;
 }
@@ -131,16 +163,26 @@ export const RESTORE_FILE = "Restore from a backup file";
 export const START_OVER_LINK = "Start over on this device";
 export const BACK = "Back";
 export const CODE_LABEL = "Recovery code";
-export const CODE_HINT = "Dashes and capitals don't matter.";
+export const CODE_HINT = "Dashes, spaces and capitals don't matter.";
+/** The lock screen's code view: what to do, not the field's name again. */
+export const CODE_VIEW_TITLE = "Use your recovery code";
+/** "Forgot it?": where the code is, and what a backup file does without it. */
+export const FORGOT_BODY =
+  `Your recovery code is on the paper you printed or in ${CODE_FILENAME}. No code? A backup file brings back what was in it.`;
 export const NEW_PHRASE_TITLE = "Choose a new unlock phrase";
 export const NEW_PHRASE_BODY = "Your recovery code worked. Choose a new unlock phrase; your recovery code stays the same.";
 export const SAVE_NEW_PHRASE = "Save new phrase";
+/** Once a new phrase is saved after the recovery code opened Ikid. */
+export const NEW_PHRASE_SAVED =
+  "New unlock phrase saved. Your recovery code hasn't changed. Locked backups you saved before open with your old phrase or this code.";
 
 export const START_OVER_TITLE = "Erase everything on this device?";
 export const START_OVER_BODY =
   "Your locked data will be deleted. If you have no backup you can open, it's gone for good. Type erase to confirm.";
 export const START_OVER_FIELD = "Type erase to confirm";
 export const START_OVER_BUTTON = "Erase and start over";
+/** Under the button while it's off. */
+export const START_OVER_BUTTON_HINT = "Type erase above to turn this on.";
 /** The word "Start over" needs typed. */
 export const ERASE_WORD = "erase";
 /** Whether `typed` is the word: spaces either side and capitals don't matter. */
@@ -153,6 +195,7 @@ export function confirmsErase(typed: string): boolean {
 export const CHANGE_PHRASE = "Change unlock phrase";
 export const TURN_OFF = "Turn off App lock";
 export const CURRENT_PHRASE_LABEL = "Current unlock phrase";
+export const NEW_PHRASE_LABEL = "New unlock phrase";
 export const USE_CODE_INSTEAD = "Use my recovery code instead";
 export const USE_PHRASE_INSTEAD = "Use my unlock phrase instead";
 export const PHRASE_CHANGED =
@@ -188,16 +231,23 @@ export const NOT_COVERED_FRAGMENTS =
 export const NOT_COVERED_PREFERENCES = "Your theme and whether you've installed Ikid aren't locked. Neither holds any money data.";
 export const NOT_COVERED_USE =
   "Someone using this device can still tell that you use Ikid, and roughly how much data you have.";
-/** The list, in the order Settings shows it. */
+/** The list, in the order Settings shows it: the things to do something about first. */
 export function notCoveredLines(host: string): string[] {
   return [
-    NOT_COVERED_SCREEN, notCoveredSiteLine(host), NOT_COVERED_MALWARE, NOT_COVERED_STATEMENTS, NOT_COVERED_OLD_BACKUPS,
+    NOT_COVERED_SCREEN, NOT_COVERED_STATEMENTS, NOT_COVERED_OLD_BACKUPS, notCoveredSiteLine(host), NOT_COVERED_MALWARE,
     NOT_COVERED_FRAGMENTS, NOT_COVERED_PREFERENCES, NOT_COVERED_USE,
   ];
 }
 
-/** The "Keep it safe" step's one quiet line (spec §2: offered after the first import). */
-export const KEEP_IT_SAFE_LOCK_LINE = "Sharing this device? You can turn on App lock in Settings.";
+/**
+ * The "Keep it safe" step's one quiet line (spec §2: offered after the first
+ * import), then a link to the App lock card (`LOCK_CARD_PATH`).
+ */
+export const KEEP_IT_SAFE_LOCK_LINE = "Sharing this device?";
+export const KEEP_IT_SAFE_LOCK_LINK = "Turn on App lock";
+/** Settings, at the App lock card (its `id`). */
+export const LOCK_CARD_ID = "app-lock";
+export const LOCK_CARD_PATH = `/settings#${LOCK_CARD_ID}`;
 
 /**
  * Words App lock never uses (spec §4). "password manager" is the exception,

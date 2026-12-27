@@ -688,7 +688,7 @@ export function ImportDialog({ onClose, onImported, initialAccountId }: {
             </p>
           )}
           {IS_DEMO && hadBackup != null && result.created > 0 && demoStatus?.browserStorage && (
-            <KeepItSafe hadBackup={hadBackup} storage={demoStatus.browserStorage} onSettled={() => setSafeSettled(true)} />
+            <KeepItSafe hadBackup={hadBackup} storage={demoStatus.browserStorage} onSettled={() => setSafeSettled(true)} onLeave={onClose} />
           )}
           <div className="flex flex-wrap justify-center gap-2">
             <button

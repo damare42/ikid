@@ -22,6 +22,7 @@ import {
 import * as copy from "../../../client/src/lib/lockCopy.js";
 import { LOCKED_EVENT } from "../../../client/src/lib/appEvents.js";
 import { STORAGE } from "../../../client/src/lib/build.js";
+import { isDarkTheme } from "../../../client/src/lib/theme.js";
 
 type Demo = typeof import("../../../client/src/demo/index.js");
 type Core = typeof import("../services/lockCore.js");
@@ -69,6 +70,31 @@ describe("the gate in App.tsx", () => {
     expect(appGate({ isDemo: true, checked: true, storage: { lock: "unlocked", firstRun: false } })).toBe("app");
     expect(appGate({ isDemo: true, checked: false, storage: null })).toBe("wait");
     expect(appGate({ isDemo: false, checked: true, storage: null })).toBe("app");
+  });
+
+  it("after a locked backup restored with its recovery code, a new phrase comes before the app — never instead of the lock screen", () => {
+    const unlocked = { lock: "unlocked", firstRun: false } as const;
+    expect(appGate({ isDemo: true, checked: true, storage: unlocked, choosingPhrase: true })).toBe("newPhrase");
+    expect(appGate({ isDemo: true, checked: true, storage: unlocked, choosingPhrase: false })).toBe("app");
+    // Locked meanwhile (Lock now in another tab): the lock screen, not a phrase form.
+    expect(appGate({ isDemo: true, checked: true, storage: { lock: "locked", firstRun: false }, choosingPhrase: true })).toBe("lock");
+    // Not unlocked (yet): nothing to choose a phrase for.
+    expect(appGate({ isDemo: true, checked: true, storage: { lock: "off", firstRun: true }, choosingPhrase: true })).toBe("start");
+    // While every screen is being put back on the restored data.
+    expect(appGate({ isDemo: true, checked: false, storage: unlocked, choosingPhrase: true })).toBe("wait");
+  });
+
+  it("a restore reopens the app in this tab: screens taken down and put back, the code kept for the new phrase only", () => {
+    const app = client("src/App.tsx");
+    expect(app).toMatch(/window\.addEventListener\(RESTORED_EVENT, onRestored\)/);
+    expect(app).toMatch(/checked: checked && storageChecked && !reopening/);
+    expect(app).toMatch(/choosingPhrase: phraseCode != null/);
+    expect(app).toMatch(/if \(gate === "newPhrase"\)[\s\S]*?<LockScreen\s+key="newPhrase"[\s\S]*?choosePhraseWith=\{phraseCode\}/);
+    // Locking forgets the code.
+    expect(app).toMatch(/const onLocked = \(\) => \{\s*setPhraseCode\(null\);/);
+    const lock = client("src/components/LockScreen.tsx");
+    expect(lock).toMatch(/useState<View>\(choosePhraseWith \? "newPhrase" : "phrase"\)/);
+    expect(lock).toMatch(/useState\(choosePhraseWith \?\? ""\)/);
   });
 
   it("a reloaded locked page reports locked, never a first run, so the gate opens on the lock screen", async () => {
@@ -306,7 +332,35 @@ describe("the words (spec §4)", () => {
     expect(copy.CONFIRM_BUTTON).toBe("Turn on App lock");
     expect(copy.CONFIRM_WRONG).toBe("That's not the end of your code. Check the copy you saved.");
     expect(copy.DONE_TITLE).toBe("App lock is on.");
-    expect(copy.DONE_BODY).toBe("Backups you saved before today aren't locked. Save a new one, then delete the old ones.");
+    expect(copy.DONE_BODY).toBe(
+      "Backups you saved before turning on App lock aren't locked. Anyone can open them. Save a locked backup now, " +
+      "then delete the old ones (their names don't end in \"-locked\").",
+    );
+    expect(copy.lockedBackupSavedLine("ikid-backup-2026-12-27-locked.json")).toBe(
+      "Locked backup saved: ikid-backup-2026-12-27-locked.json. Now delete the older backup files in your Downloads.",
+    );
+    expect(copy.CODE_LOSE_BOTH).toBe(
+      "If you lose both your phrase and this code, nobody can open your data or your locked backups — not even the " +
+      "people who make Ikid. That's what keeps it private.",
+    );
+    expect(copy.FORGOT_BODY).toBe(
+      "Your recovery code is on the paper you printed or in ikid-recovery-code.txt. No code? A backup file brings back what was in it.",
+    );
+    expect(copy.RESTORED_LOCKED_TAIL).toBe("App lock is on, with the same unlock phrase as this backup.");
+    expect(copy.restoredLockedLine("Restored 15 transactions from ikid-backup-2026-12-22-locked.json.")).toBe(
+      "Restored 15 transactions from ikid-backup-2026-12-22-locked.json. App lock is on, with the same unlock phrase as this backup.",
+    );
+    expect(copy.NEW_PHRASE_SAVED).toBe(
+      "New unlock phrase saved. Your recovery code hasn't changed. Locked backups you saved before open with your old phrase or this code.",
+    );
+    expect(copy.CODE_VIEW_TITLE).toBe("Use your recovery code");
+    expect(copy.CODE_HINT).toBe("Dashes, spaces and capitals don't matter.");
+    expect(copy.codeSavedLine(true)).toBe(
+      "Saved in the Files app, in Downloads. Write it on paper or put it in your password manager, then delete the file.",
+    );
+    expect(copy.CONFIRM_TITLE).toBe("Check your recovery code");
+    expect(copy.NEW_PHRASE_LABEL).toBe("New unlock phrase");
+    expect(copy.START_OVER_BUTTON_HINT).toBe("Type erase above to turn this on.");
     expect(copy.LOCKED_TITLE).toBe("Ikid is locked");
     expect(copy.PHRASE_LABEL).toBe("Unlock phrase");
     expect(copy.UNLOCK).toBe("Unlock");
@@ -323,7 +377,10 @@ describe("the words (spec §4)", () => {
       if (name === "FORBIDDEN_WORDS") continue;
       expect([name, copy.forbiddenWordIn(text)]).toEqual([name, null]);
     }
-    for (const fn of [copy.lockStatusLine(true, 5), copy.codeSavedLine(true), copy.codeSavedLine(false), copy.codeFileText("X")]) {
+    for (const fn of [
+      copy.lockStatusLine(true, 5), copy.codeSavedLine(true), copy.codeSavedLine(false), copy.codeFileText("X"),
+      copy.lockedBackupSavedLine("x.json"), copy.codeMadeOnLine(new Date()),
+    ]) {
       expect(copy.forbiddenWordIn(fn)).toBeNull();
     }
     // The check itself catches them.
@@ -363,6 +420,9 @@ describe("what App lock doesn't do (spec §5), and the Done screen's warning", (
       /tell that you use Ikid, and roughly how much data you have/,
     ]) expect(all).toMatch(gap);
     expect(lines).toHaveLength(8);
+    // The things to do something about first; whoever serves the site fourth.
+    expect(lines.slice(0, 3)).toEqual([copy.NOT_COVERED_SCREEN, copy.NOT_COVERED_STATEMENTS, copy.NOT_COVERED_OLD_BACKUPS]);
+    expect(lines[3]).toBe(copy.notCoveredSiteLine("www.moneychecked.com"));
     for (const line of [...lines, copy.notCoveredSiteLine("")]) expect([line, copy.forbiddenWordIn(line)]).toEqual([line, null]);
     expect(copy.notCoveredSiteLine("")).toMatch(/^Whoever runs the site Ikid comes from/);
   });
@@ -377,7 +437,37 @@ describe("what App lock doesn't do (spec §5), and the Done screen's warning", (
     expect(done).toContain("{DONE_TITLE}");
     expect(done).toContain("{DONE_BODY}");
     expect(done).toContain("SAVE_LOCKED_BACKUP");
+    expect(done).toContain("{lockedBackupSavedLine(backupSaved)}");
     expect(copy.SAVE_LOCKED_BACKUP).toBe("Save a locked backup");
+  });
+});
+
+describe("dark mode before any screen (the lock screen comes before the shell)", () => {
+  it("dark, light, or the device's choice", () => {
+    expect(isDarkTheme("dark", false)).toBe(true);
+    expect(isDarkTheme("light", true)).toBe(false);
+    expect(isDarkTheme("system", true)).toBe(true);
+    expect(isDarkTheme("system", false)).toBe(false);
+    expect(isDarkTheme(null, true)).toBe(true);
+  });
+
+  it("main.tsx applies the kept theme before the first render; the shell uses the same", () => {
+    const main = client("src/main.tsx");
+    const applied = main.indexOf("applyTheme(storedTheme());");
+    expect(applied).toBeGreaterThan(0);
+    expect(applied).toBeLessThan(main.indexOf("ReactDOM.createRoot"));
+    const app = client("src/App.tsx");
+    expect(app).not.toMatch(/function applyTheme/);
+    expect(app).toMatch(/useState<string>\(storedTheme\)/);
+  });
+});
+
+describe("the message after a restore", () => {
+  it("goes after 8 seconds or on moving to another screen, and its timer isn't restarted by every render", () => {
+    const app = client("src/App.tsx");
+    expect(app).toMatch(/const dismissFlash = useCallback\(\(\) => setFlash\(null\), \[\]\);/);
+    expect(app).toMatch(/<Toast message=\{flash\} onDismiss=\{dismissFlash\} ms=\{8000\} \/>/);
+    expect(app).toMatch(/if \(location\.pathname !== flashPath\.current\) setFlash\(null\);/);
   });
 });
 
@@ -407,10 +497,80 @@ describe("keyboard, screen reader and the page's rules", () => {
     }
   });
 
-  it("the Keep it safe step offers the lock in one quiet line, only while it's off", () => {
+  it("the Keep it safe step offers the lock in one quiet line with a link to the card, only while it's off, and keeps it after saving", () => {
     const keep = client("src/components/KeepItSafe.tsx");
-    expect(keep).toMatch(/storage\.lock === "off" && <p[^>]*>\{KEEP_IT_SAFE_LOCK_LINE\}<\/p>/);
-    expect(copy.KEEP_IT_SAFE_LOCK_LINE).toBe("Sharing this device? You can turn on App lock in Settings.");
+    expect(keep).toMatch(/if \(storage\.lock !== "off"\) return null;/);
+    expect(keep).toMatch(/\{KEEP_IT_SAFE_LOCK_LINE\}\{" "\}\s*<Link\s+to=\{LOCK_CARD_PATH\}/);
+    expect(keep).toContain("{KEEP_IT_SAFE_LOCK_LINK}");
+    // Once in the offer, and again beside "✓ Saved".
+    expect(keep.match(/<LockOffer storage=\{storage\} onLeave=\{onLeave\} \/>/g)).toHaveLength(2);
+    expect(client("src/components/ImportDialog.tsx")).toMatch(/<KeepItSafe [^\n]*onLeave=\{onClose\} \/>/);
+    expect(copy.KEEP_IT_SAFE_LOCK_LINE).toBe("Sharing this device?");
+    expect(copy.KEEP_IT_SAFE_LOCK_LINK).toBe("Turn on App lock");
+    expect(copy.LOCK_CARD_PATH).toBe("/settings#app-lock");
+    // The card has the id, and the link brings it into view.
+    const settings = client("src/pages/Settings.tsx");
+    expect(settings).toMatch(/<Card title=\{LOCK_TITLE\} id=\{LOCK_CARD_ID\}/);
+    expect(settings).toMatch(/hash !== `#\$\{LOCK_CARD_ID\}`/);
+    expect(settings).toMatch(/scrollIntoView/);
+  });
+
+  it("Settings is named in the header on a wider screen, not only behind the menu", () => {
+    const app = client("src/App.tsx");
+    expect(app).toMatch(/<NavLink\s+to="\/settings"\s+className="[^"]*hidden[^"]*md:inline-flex[^"]*"[\s\S]*?<span aria-hidden="true">⚙️<\/span> Settings/);
+  });
+
+  it("a wrong phrase or code leaves focus in the field: fields go read-only while busy, never disabled", () => {
+    // A disabled input drops focus to the page, and focus() on it does nothing.
+    expect(fields).toMatch(/readOnly=\{disabled\}/);
+    expect(fields).not.toMatch(/\sdisabled=\{disabled\}/);
+    expect(lock).toMatch(/setError\(wrong\);\s*field\.current\?\.focus/);
+    const dialog = client("src/components/LockedBackupDialog.tsx");
+    expect(dialog).toMatch(/setError\(problem\);\s*field\.current\?\.focus/);
+    // The erase field too.
+    expect(lock).toMatch(/id="start-over-erase"[\s\S]*?readOnly=\{busy\}/);
+  });
+
+  it("cancelling the locked-backup dialog puts focus back on what opened it", () => {
+    const start = client("src/pages/Start.tsx");
+    expect(start).toMatch(/ref=\{o\.key === "backup" \? backupButton : undefined\}/);
+    expect(start).toMatch(/onCancel=\{\(\) => \{ setLockedFile\(null\); setDialogClosed\(\(n\) => n \+ 1\); \}\}/);
+    expect(start).toMatch(/if \(dialogClosed\) backupButton\.current\?\.focus/);
+    expect(lock).toMatch(/onCancel=\{\(\) => \{ setAsking\(null\); setDialogClosed\(\(n\) => n \+ 1\); \}\}/);
+    expect(lock).toMatch(/if \(dialogClosed\) fileInput\.current\?\.focus/);
+  });
+
+  it("the lock screen: logo on the left, no footer under Erase, 24 px links with a mouse, and why Erase is off", () => {
+    expect(lock).toMatch(/<IkidLogo height=\{36\} className="self-start" \/>/);
+    expect(lock).toMatch(/\{view !== "startOver" && <footer[^>]*>\{LOCKED_FOOTER\}<\/footer>\}/);
+    expect(lock).toMatch(/const linkCls =\s*"tap-size inline-flex min-h-\[24px\] items-center py-1 /);
+    expect(lock).toMatch(/\{!confirmed && <p id="start-over-hint"[^>]*>\{START_OVER_BUTTON_HINT\}<\/p>\}/);
+    expect(lock).toMatch(/aria-describedby=\{confirmed \? undefined : "start-over-hint"\}/);
+    expect(lock).toContain("<p className=\"text-sm text-slate-700 dark:text-slate-300\">{FORGOT_BODY}</p>");
+    expect(lock).toMatch(/code: CODE_VIEW_TITLE,/);
+  });
+
+  it("the recovery code: never a dash at the start of a line, the end that's typed back stands out, and the printout says how to use it", () => {
+    expect(copy.codeGroups("ABCD-EFGH-JKMN-PQRS-TVWX-YZ01")).toEqual(["ABCD", "EFGH", "JKMN", "PQRS", "TVWX", "YZ01"]);
+    expect(card).not.toMatch(/break-all/);
+    expect(card).toMatch(/codeGroups\(code\)\.map/);
+    expect(card).toMatch(/whitespace-nowrap \$\{i === all\.length - 1 \? "font-extrabold" : ""\}/);
+    expect(card).toMatch(/<wbr \/>/);
+    const text = copy.codeFileText("ABCD-EFGH", new Date(2026, 11, 27));
+    expect(text.split("\n").slice(0, 2)).toEqual(["Ikid recovery code", "Made on December 27, 2026."]);
+    expect(text).toContain("ABCD-EFGH");
+    expect(text).toContain("To use it: open Ikid, choose Forgot it?, then Use my recovery code.");
+    // The printout carries the same.
+    expect(card).toMatch(/print-only[^>]*>\{CODE_FILE_TITLE\}/);
+    expect(card).toMatch(/print-only[^>]*>\{codeMadeOnLine\(madeAt\)\}/);
+    expect(card).toMatch(/print-only[^>]*>\{CODE_HOW_TO_USE\}/);
+    // Said before the lock is on: losing both means nobody can open it.
+    const codeStep = card.slice(card.indexOf('step === "code" && code'), card.indexOf('step === "confirm"'));
+    expect(codeStep).toContain("{CODE_LOSE_BOTH}");
+    const confirmStep = card.slice(card.indexOf('step === "confirm"'), card.indexOf("// Done:"));
+    expect(confirmStep).toContain("<StepHeading>{CONFIRM_TITLE}</StepHeading>");
+    const change = card.slice(card.indexOf("function ChangePhrase"), card.indexOf("function TurnOff"));
+    expect(change).toMatch(/<PhraseField label=\{NEW_PHRASE_LABEL\}/);
   });
 
   it("Lock now is in the menu while App lock is on", () => {

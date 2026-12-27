@@ -61,7 +61,7 @@ export default function LockedBackupDialog({ onOpen, onCancel }: {
   }
 
   const linkCls =
-    "tap-size inline-flex items-center text-sm font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400";
+    "tap-size inline-flex min-h-[24px] items-center py-1 text-sm font-semibold text-brand-700 underline underline-offset-2 dark:text-brand-400";
 
   return (
     <Modal title={LOCKED_FILE_TITLE} onClose={onCancel} dismissible={!busy}>

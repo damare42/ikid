@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { HashRouter, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { api, IS_DEMO } from "./lib/api";
 import { IS_HOSTED_DEMO, STORAGE } from "./lib/build";
@@ -37,6 +37,8 @@ import { LOCK_CHANGED_EVENT, LOCKED_EVENT } from "./lib/appEvents";
 import { lockApi } from "./lib/appLock";
 import { LOCK_NOW, LOCK_NOW_UNSAVED } from "./lib/lockCopy";
 import { useAutoLock } from "./hooks/useAutoLock";
+import { THEME_KEY, applyTheme, storedTheme } from "./lib/theme";
+import { RESTORED_EVENT, type RestoredDetail } from "./lib/openRestored";
 
 interface ProfilesInfo {
   active: string;
@@ -375,17 +377,10 @@ function AvatarMenu({ auth, lockOn }: { auth: AuthStatus | null; lockOn: boolean
   );
 }
 
-function applyTheme(theme: string) {
-  const dark =
-    theme === "dark" ||
-    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.classList.toggle("dark", dark);
-}
-
 function Shell({ auth, lockOn }: { auth: AuthStatus | null; lockOn: boolean }) {
   const [importOpen, setImportOpen] = useState(false);
   const [importAccount, setImportAccount] = useState<number | null>(null);
-  const [theme, setTheme] = useState<string>(localStorage.getItem(STORAGE.key("theme")) ?? "system");
+  const [theme, setTheme] = useState<string>(storedTheme);
   const [refreshKey, setRefreshKey] = useState(0);
   const [search, setSearch] = useState("");
   const navigate = useNavigate();
@@ -416,9 +411,17 @@ function Shell({ auth, lockOn }: { auth: AuthStatus | null; lockOn: boolean }) {
     });
   }
   const [menuOpen, setMenuOpen] = useState(false);
-  // A success message left by whatever reloaded the page (a restored backup,
-  // say). Taken once, on mount, so it shows once.
+  // A success message left by whatever reloaded or reopened the page (a
+  // restored backup, say). Taken once, on mount, so it shows once.
   const [flash, setFlash] = useState<string | null>(() => takeFlash());
+  // Stable, so the toast's timer isn't restarted by every render of the shell.
+  const dismissFlash = useCallback(() => setFlash(null), []);
+  // Gone on moving to another screen: it was about the one it came with.
+  const flashPath = useRef(location.pathname);
+  useEffect(() => {
+    if (location.pathname !== flashPath.current) setFlash(null);
+    flashPath.current = location.pathname;
+  }, [location.pathname]);
   const sectionLabel = ROUTE_LABELS[location.pathname] ?? "";
 
   // Belt and braces: NavItem closes the drawer on tap, but anything else that
@@ -444,7 +447,7 @@ function Shell({ auth, lockOn }: { auth: AuthStatus | null; lockOn: boolean }) {
 
   useEffect(() => {
     applyTheme(theme);
-    localStorage.setItem(STORAGE.key("theme"), theme);
+    localStorage.setItem(THEME_KEY, theme);
   }, [theme]);
 
   useEffect(() => {
@@ -572,6 +575,14 @@ function Shell({ auth, lockOn }: { auth: AuthStatus | null; lockOn: boolean }) {
           </form>
           <div className="ml-auto flex items-center gap-2">
             <button className="btn-primary whitespace-nowrap" onClick={() => setImportOpen(true)}>↑ Import</button>
+            {/* On a phone Settings is in the menu; with room, it's named here too. */}
+            <NavLink
+              to="/settings"
+              className="btn-ghost tap-size hidden items-center gap-1.5 !px-2 md:inline-flex"
+              title="Settings"
+            >
+              <span aria-hidden="true">⚙️</span> Settings
+            </NavLink>
             <button className="btn-ghost tap-size !px-2" onClick={toggleTheme} title="Toggle dark mode">
               {document.documentElement.classList.contains("dark") ? "☀️" : "🌙"}
             </button>
@@ -604,7 +615,7 @@ function Shell({ auth, lockOn }: { auth: AuthStatus | null; lockOn: boolean }) {
         </main>
       </div>
 
-      {flash && <Toast message={flash} onDismiss={() => setFlash(null)} />}
+      {flash && <Toast message={flash} onDismiss={dismissFlash} ms={8000} />}
 
       {importOpen && (
         <ImportDialog
@@ -624,6 +635,12 @@ export default function App() {
   // before anything renders, so a first visit never flashes the dashboard.
   const [storage, setStorage] = useState<DemoStatusDTO["browserStorage"] | null>(null);
   const [storageChecked, setStorageChecked] = useState(!IS_DEMO);
+  // A backup was just restored (lib/openRestored.ts): every screen is taken
+  // down, then put back on "/" with the restored data — a reload's fresh
+  // start, but the store keeps the key it was saved under.
+  const [reopening, setReopening] = useState(false);
+  // …and opened with a locked backup's recovery code: a new phrase first.
+  const [phraseCode, setPhraseCode] = useState<string | null>(null);
 
   const checkAuth = () =>
     api
@@ -646,18 +663,33 @@ export default function App() {
       // fetched — before the status even comes back. Turned on, off or
       // unlocked: ask again what to show.
       const onLocked = () => {
+        setPhraseCode(null);
         setStorage((s) => (s ? { ...s, lock: "locked" } : { enabled: true, lastSavedAt: null, error: null, lastExportAt: null, lock: "locked" }));
         void checkStorage();
       };
       const onLockChanged = () => void checkStorage();
+      const onRestored = (e: Event) => {
+        setPhraseCode((e as CustomEvent<RestoredDetail>).detail?.recoveryCode ?? null);
+        setReopening(true);
+      };
       window.addEventListener(LOCKED_EVENT, onLocked);
       window.addEventListener(LOCK_CHANGED_EVENT, onLockChanged);
+      window.addEventListener(RESTORED_EVENT, onRestored);
       return () => {
         window.removeEventListener(LOCKED_EVENT, onLocked);
         window.removeEventListener(LOCK_CHANGED_EVENT, onLockChanged);
+        window.removeEventListener(RESTORED_EVENT, onRestored);
       };
     }
   }, []);
+
+  // Runs once every screen is down (the gate is "wait"), so nothing still
+  // mounted sees the address change: the app comes back on the dashboard.
+  useEffect(() => {
+    if (!reopening) return;
+    window.location.hash = "#/";
+    void checkStorage().finally(() => setReopening(false));
+  }, [reopening]);
 
   useEffect(() => {
     checkAuth();
@@ -667,7 +699,9 @@ export default function App() {
     return () => window.removeEventListener("ikid:unauthorized", onUnauthorized);
   }, []);
 
-  const gate = appGate({ isDemo: IS_DEMO, checked: checked && storageChecked, storage });
+  const gate = appGate({
+    isDemo: IS_DEMO, checked: checked && storageChecked && !reopening, storage, choosingPhrase: phraseCode != null,
+  });
   const lockOn = IS_DEMO && storage?.lock === "unlocked";
   useAutoLock(gate === "app" && lockOn);
 
@@ -680,8 +714,28 @@ export default function App() {
       <>
         <UpdateNotice />
         <LockScreen
+          key="lock"
           notice={storage?.otherTab?.lostChange ? storage.otherTab.message : null}
           onOpened={() => void checkStorage()}
+        />
+      </>
+    );
+  }
+  // A locked backup restored with its recovery code: Ikid is open with the
+  // file's lock, and a new unlock phrase comes first, as after "Use my
+  // recovery code" on the lock screen.
+  if (gate === "newPhrase") {
+    return (
+      <>
+        <UpdateNotice />
+        <LockScreen
+          key="newPhrase"
+          notice={null}
+          choosePhraseWith={phraseCode}
+          onOpened={() => {
+            setPhraseCode(null);
+            void checkStorage();
+          }}
         />
       </>
     );

@@ -15,6 +15,8 @@
  *
  * A "reload" is `setPersistBackend(sameBackend)`: a fresh page, no key.
  */
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { slow } from "./timeouts.js";
 import {
@@ -301,6 +303,105 @@ describe("restoring a locked backup in the browser app", () => {
     expect((err as DemoHttpError).message).toBe(LOCKED_FILE_REFUSED);
     expect(() => parseExportDocument(file)).toThrow(ImportFormatError);
   }, slow(30_000));
+});
+
+describe("a locked backup restored in this tab opens without asking again", () => {
+  type Goal = { name: string };
+  const goals = async () => ((await handle("GET", "/api/goals", undefined)) as Goal[]).map((g) => g.name);
+
+  it("with the phrase: a fresh browser ends unlocked, the key held — data readable, backups locked — and nothing plain stored", async () => {
+    const { file, plain } = await lockedBackup();
+    const other = memoryBackend();
+    await openPage(other);
+    const out = await restoreLockedBackup(file, { phrase: PHRASE }, "replace");
+    expect(out).toMatchObject({ ok: true, adopted: true, choosePhrase: false });
+
+    // No reload, no unlock: this page holds the data, open.
+    expect(persistStatus()).toMatchObject({ firstRun: false, lock: "unlocked" });
+    expect(await goals()).toEqual(["Roof"]);
+    // The key is held: a backup saved now is locked, with the same phrase and code.
+    const again = await exportFile();
+    expect((again as { format: string }).format).toBe(LOCKED_EXPORT_FORMAT);
+    expect(comparable(await opened(again, { phrase: PHRASE })).data).toEqual(comparable(plain).data);
+    // A change is saved locked, like any other while unlocked.
+    await handle("POST", "/api/goals", { name: "Holiday", targetAmount: 900 });
+    await flush();
+    const stored = await other.load();
+    expect(isLockedEnvelope(stored)).toBe(true);
+    expect(JSON.stringify(stored)).not.toContain("Holiday");
+  }, slow(60_000));
+
+  it("with the recovery code: open too, and a new phrase is asked for first; afterwards the code still opens it, the file's phrase doesn't", async () => {
+    const { file, recoveryCode } = await lockedBackup();
+    const other = memoryBackend();
+    await openPage(other);
+    const out = await restoreLockedBackup(file, { recoveryCode }, "replace");
+    expect(out).toMatchObject({ ok: true, adopted: true, choosePhrase: true });
+    expect(lockState()).toBe("unlocked");
+    expect(await goals()).toEqual(["Roof"]);
+
+    // The new-phrase step, with the code just typed — no unlock in between.
+    expect(await changeLockPhrase({ recoveryCode }, NEW_PHRASE)).toEqual({ ok: true });
+    reload(other);
+    await handle("GET", "/api/demo/status", undefined);
+    expect(await unlock({ phrase: PHRASE })).toEqual({ ok: false, reason: "wrongSecret" });
+    expect(await unlock({ phrase: NEW_PHRASE })).toEqual({ ok: true });
+    reload(other);
+    await handle("GET", "/api/demo/status", undefined);
+    expect(await unlock({ recoveryCode })).toEqual({ ok: true });
+  }, slow(60_000));
+
+  it("only a lock taken on from the file asks for a new phrase: where this device's lock stays, its phrase does too", async () => {
+    const { file, recoveryCode } = await lockedBackup();
+    const other = memoryBackend();
+    reload(other);
+    await startEmpty();
+    await turnOn(OTHER_PHRASE);
+    const out = await restoreLockedBackup(file, { recoveryCode }, "replace");
+    expect(out).toMatchObject({ ok: true, adopted: false, choosePhrase: false });
+    expect(lockState()).toBe("unlocked");
+  }, slow(60_000));
+
+  it("from the lock screen: open with the file's lock and key, the forgotten record kept aside; with the code, a new phrase first", async () => {
+    const { file, recoveryCode } = await lockedBackup();
+    for (const [secret, choosePhrase] of [[{ phrase: PHRASE }, false], [{ recoveryCode }, true]] as const) {
+      const other = memoryBackend();
+      reload(other);
+      await startEmpty();
+      await turnOn(OTHER_PHRASE);
+      const forgotten = await other.load();
+      reload(other);
+      await handle("GET", "/api/demo/status", undefined);
+      expect(lockState()).toBe("locked");
+
+      const out = await restoreOverLocked(file, secret);
+      expect(out).toMatchObject({ ok: true, adopted: true, choosePhrase });
+      expect(lockState()).toBe("unlocked");
+      expect(await goals()).toEqual(["Roof"]);
+      expect((await other.keptAside())?.record).toEqual(forgotten);
+      expect(isLockedEnvelope(await other.load())).toBe(true);
+      expect(JSON.stringify(await other.load())).not.toContain("Roof");
+    }
+  }, slow(90_000));
+
+  it("the screens open it in place: no reload after a locked restore, and the code goes only to the new-phrase step", () => {
+    const client = (p: string) => readFileSync(path.resolve(__dirname, "../../../client/src", p), "utf8");
+    for (const [file, fn] of [
+      ["pages/Start.tsx", "async function openLocked"],
+      ["pages/Settings.tsx", "async function openLocked"],
+      ["components/LockScreen.tsx", "async function openLocked"],
+    ] as const) {
+      const src = client(file);
+      const body = src.slice(src.indexOf(fn), src.indexOf("\n  }\n", src.indexOf(fn)));
+      expect([file, body]).not.toEqual([file, expect.stringMatching(/reload|openFresh|openDashboard/)]);
+      expect([file, body]).toEqual([file, expect.stringMatching(
+        /if \(out\.choosePhrase && "recoveryCode" in secret\) openRestored\w*\(line, secret\.recoveryCode\);\s*else openRestored\w*\(out\.adopted \? restoredLockedLine\(line\) : line\);/,
+      )]);
+    }
+    const open = client("lib/openRestored.ts").replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(open).toMatch(/setFlash\(message\)/);
+    expect(open).not.toMatch(/sessionStorage|localStorage|reload/);
+  });
 });
 
 describe("opening a locked backup in the page (the installed app's import)", () => {
