@@ -107,6 +107,7 @@ boot — a quick sanity check that it's using the right volume.
 | `IKID_TRUST_PROXY` | `1` | Trust Caddy/Fly `X-Forwarded-*` (cookies, client IP) |
 | `IKID_ORIGIN` | `https://your-domain` | Restrict CORS to your site |
 | `PORT` | `3001` (default) | App port behind the proxy |
+| `HOST` | `0.0.0.0` (set by the Docker image) | Listen on the network. Without it Ikid listens on `127.0.0.1`, this computer only, and answers only to local names or `IKID_ORIGIN` |
 
 ## Limits of Phase 1 (what Phase 2 adds)
 

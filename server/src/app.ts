@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { errorHandler } from "./lib/errors.js";
 import { logger } from "./lib/logger.js";
+import { corsOrigin, hostGuard } from "./lib/network.js";
 import {
   API_MAX, API_WINDOW_MS, AUTH_MAX, AUTH_WINDOW_MS, RateLimiter, rateLimit,
 } from "./lib/rateLimit.js";
@@ -37,12 +38,13 @@ export function createApp() {
   const trust = process.env.IKID_TRUST_PROXY;
   if (trust) app.set("trust proxy", /^\d+$/.test(trust) ? Number(trust) : 1);
 
-  // Same-origin in production (the server serves the built client), so CORS
-  // normally isn't exercised. When it is, restrict to configured origins:
-  // IKID_ORIGIN="https://money.example.com" (comma-separated for several).
-  const origins = (process.env.IKID_ORIGIN ?? "")
-    .split(",").map((s) => s.trim()).filter(Boolean);
-  app.use(cors({ origin: origins.length ? origins : /localhost/, credentials: true }));
+  // Answer only to local Host names while listening locally (DNS rebinding),
+  // and allow cross-origin calls only from an exact localhost origin or the
+  // configured IKID_ORIGIN="https://money.example.com" (comma-separated for
+  // several). Same-origin in production: the server serves the built client.
+  // See lib/network.ts.
+  app.use(hostGuard());
+  app.use(cors({ origin: corsOrigin(), credentials: true }));
 
   app.use(express.json({ limit: "50mb" }));
 

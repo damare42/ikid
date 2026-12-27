@@ -12,7 +12,9 @@ docker compose up -d
 
 First visit: click **Sign up** and create your account. The Docker image runs
 with `IKID_REQUIRE_AUTH=1`, so a networked instance always requires sign-in —
-open (no-login) mode is disabled by design.
+open (no-login) mode is disabled by design. It also sets `HOST=0.0.0.0` so the
+published port reaches the server; outside Docker, Ikid listens on this
+computer only.
 
 Each household member signs up once and gets a fully isolated database.
 
