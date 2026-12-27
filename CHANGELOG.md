@@ -24,6 +24,10 @@
   stays off, and data saved by a newer version of Ikid is still never
   replaced.
 
+**Restoring a database file can no longer lose your data**
+
+- Settings' database restore wrote any uploaded file straight over your data and kept a single `.pre-restore` copy. A wrong file broke the app at once, and trying again replaced that copy with the broken file, so the original was gone. Now the file is checked first, on a temporary copy: it must be an intact SQLite database with Ikid's tables, or you're told so and nothing changes. Each restore first saves your current data as its own dated backup (`<profile>-before-restore-<time>.db`), which is never overwritten and is listed with your other backups, so you can restore it to undo. The database connection is closed before the file is replaced, so nothing stale is written back into it.
+
 **App lock: a locked backup opens straight away, and other fixes**
 
 - Restoring a locked backup no longer asks for the unlock phrase a second

@@ -5,7 +5,9 @@ import multer from "multer";
 import { z } from "zod";
 import { asyncHandler, parse, ApiError } from "../lib/errors.js";
 import { settingRepo } from "../repositories/index.js";
-import { createBackup, listBackups, restoreBackup, dbPath } from "../services/backupService.js";
+import {
+  createBackup, dbPath, listBackups, restoreBackup, restoreUploadedDatabase, restoredNote,
+} from "../services/backupService.js";
 import { buildExport, importExport } from "../services/backupRestore.js";
 import { ImportFormatError } from "../services/exportService.js";
 import { currentProfile } from "../lib/prisma.js";
@@ -48,8 +50,8 @@ settingsRouter.post(
   "/restore",
   asyncHandler(async (req, res) => {
     const body = parse(z.object({ file: z.string() }), req.body);
-    restoreBackup(body.file);
-    res.json({ ok: true, note: "Restored. Restart the app (npm run dev) to load the restored data." });
+    const { safetyCopy } = await restoreBackup(body.file);
+    res.json({ ok: true, safetyCopy, note: restoredNote(safetyCopy) });
   }),
 );
 
@@ -59,10 +61,8 @@ settingsRouter.post(
   upload.single("file"),
   asyncHandler(async (req, res) => {
     if (!req.file) throw new ApiError(400, "No file uploaded");
-    const target = dbPath();
-    fs.copyFileSync(target, target + ".pre-restore");
-    fs.writeFileSync(target, req.file.buffer);
-    res.json({ ok: true, note: "Restored. Restart the app to load the restored data." });
+    const { safetyCopy } = await restoreUploadedDatabase(req.file.buffer);
+    res.json({ ok: true, safetyCopy, note: restoredNote(safetyCopy) });
   }),
 );
 

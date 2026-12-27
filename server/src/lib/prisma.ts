@@ -139,6 +139,18 @@ function clientFor(name: string): PrismaClient {
   return client;
 }
 
+/**
+ * Close a profile's database client, releasing its file handle. The next query
+ * opens a fresh one. Needed before replacing or renaming the file: a client
+ * left open keeps the old file's pages in memory and can write them back.
+ */
+export async function closeProfileClient(name: string): Promise<void> {
+  const client = clients.get(name);
+  if (!client) return;
+  clients.delete(name);
+  await client.$disconnect().catch(() => {});
+}
+
 /** Always delegates to the current request's profile (or the active one). */
 export const prisma: PrismaClient = new Proxy({} as PrismaClient, {
   get(_target, prop) {
@@ -161,11 +173,7 @@ export async function renameProfile(oldName: string, rawNewName: string): Promis
   if (fs.existsSync(dst)) throw new Error(`A profile named "${newName}" already exists`);
 
   // Release the SQLite file handle before renaming (required on Windows).
-  const client = clients.get(oldName);
-  if (client) {
-    await client.$disconnect().catch(() => {});
-    clients.delete(oldName);
-  }
+  await closeProfileClient(oldName);
   fs.renameSync(src, dst);
 
   // The account ID follows the rename — identity is the ID, not the name.
