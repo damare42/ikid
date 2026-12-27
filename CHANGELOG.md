@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+**App lock: what it doesn't do**
+
+- Settings → **App lock** has **What App lock doesn't do**, also shown before
+  you turn it on. It says plainly that the lock doesn't hide what's on screen
+  while Ikid is open, can't stop whoever runs the site from changing its
+  code to catch the phrase, and doesn't cover malware, browser extensions,
+  statement files in Downloads, backups saved before the lock, pieces of old
+  data the browser may keep for a while, your theme and install choices, or
+  the fact that you use Ikid.
+- [docs/USER-TEST.md](docs/USER-TEST.md) has a script for testing App lock
+  with 5 people: turn it on, unlock the next day, get back in with the
+  recovery code, and restore a locked backup on a second device.
+
 **App lock: locked backups**
 
 - With App lock on, every backup Ikid saves (Settings, the "Keep it safe"

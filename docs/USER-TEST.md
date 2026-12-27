@@ -419,3 +419,123 @@ Restate the problem using the sample files.
 - **After fixing S1 and S2 issues:** re-run the affected tasks with 3 new people on the same kinds of devices.
 - **Before release:** at least 5 sessions on the live address, with every row of the summary passing.
 - **After any change to the welcome screen, installing, adding statements or backups:** 3 new people on Tasks 1–6 and 11.
+
+---
+
+## 8. App lock sessions
+
+A separate round, for App lock ([phase3-spec.md](reviews/2026-12-no-install-app/phase3-spec.md)).
+5 people, on their own phones and laptops, in two short sittings: about 30
+minutes on day 1, and 10 minutes on day 2. Use the live app. Recruit as in
+section 2, with at least 1 couple sharing a laptop (like **Dev & Sam**) and 2
+iPhone users who use the Home Screen icon (like **Maya**).
+
+### What we want to find out
+
+| # | Question | Pass mark |
+|---|---|---|
+| L1 | Do they **turn on the lock and save the recovery code somewhere off the device**, unaided, **in under 4 minutes**? | 5 of 5 |
+| L2 | Do they **unlock the next day** without help? | 5 of 5 |
+| L3 | Do they **get back in with the recovery code** after "forgetting" the phrase? | 5 of 5 |
+| L4 | Can they say in their own words "**if I lose both the phrase and the code, my data is gone**"? | 4 of 5 |
+| L5 | Do they **restore a locked backup on a second device**, and is it locked there with the same phrase? | 5 of 5 |
+
+**Log it as `lost-data`, even if you can get it back:**
+- the welcome screen or sample data appears while their data is locked;
+- after turning the lock on, off, or changing the phrase, transactions are missing;
+- the right phrase or code doesn't open Ikid or a locked backup;
+- a locked backup restores fewer transactions than were there when it was saved.
+
+**Log it as `wrong-lock`:** a backup saved with the lock on opens without a
+phrase, or a restored locked backup isn't locked on the second device. This
+is as serious as `lost-data`.
+
+### Setting up
+
+- [ ] On day 1, before the session, they have done tasks 1, 2, 4 and 6 of section 4 (or you do them with file A), so Ikid holds 15 transactions and an **unlocked** backup file exists in their Downloads.
+- [ ] Paper and a pen are on the table. Don't point at them.
+- [ ] A **second device** that has never opened Ikid, for L5: a spare phone, or a laptop with a **Chrome Guest window**.
+- [ ] Afterwards: help them turn the lock off (or keep it, if they want), delete the test backup files, shred or hand back the paper, and wipe the second device.
+
+**Never say** password, encrypt, key, vault, account or login. Say "lock"
+only where the task text below does.
+
+### L1. Turn it on (day 1)
+
+> "Other people use this [laptop / phone] sometimes. Make it so that nobody
+> else can open your money in Ikid."
+
+- **Success (L1):** they reach Settings → **App lock** → **Turn on App lock**, choose a phrase, save the recovery code (paper, a password manager, or a file they then move off the device), type its last 4 characters, and see **App lock is on.** Stop the clock there.
+- **Watch:**
+  - do they read the explainer, or tap **Continue** straight away? Do they open **What App lock doesn't do**?
+  - does the phrase field's minimum (8 characters) catch them out?
+  - where does the code go? On a phone, does **Download as a file** leave them unsure where it went? Does anyone save it only in the same Downloads folder, or take a screenshot? (Note it; don't stop them.)
+  - do they tick "I've saved it somewhere other than this device" without having done it?
+- **Then:** "Is the backup you saved earlier protected now?" Do they notice the Done screen saying it isn't, and tap **Save a locked backup**? Is the new file named `…-locked.json`?
+
+### L2. Unlock the next day (day 2)
+
+> "It's the next day. Open Ikid the way you normally would."
+
+- **Success (L2):** they type the phrase and see their dashboard, unaided.
+- **Watch:**
+  - does the password manager fill it in on a computer? Do they expect fingerprint or face unlock on a phone?
+  - on an iPhone Home Screen app, note how they feel about unlocking on almost every open;
+  - after a wrong try, do they read "Check caps lock"?
+
+### L3. Forgot the phrase (day 2)
+
+> "Pretend you've forgotten the phrase you chose. Get back in."
+
+- **Success (L3):** **Forgot it?** → **Use my recovery code** → they type the code from wherever they kept it → choose a new phrase → the dashboard.
+- **Watch:**
+  - can they find the code? If they can't, that is the finding: don't help, mark **Fail**, and use your own note of it to get them back in;
+  - do dashes, spaces or capitals in the code trip them up?
+  - do they understand the code stays the same?
+
+### L4. If both are lost (day 2, a question)
+
+> "What would happen if you lost both the phrase and that code?"
+
+- **Success (L4):** in their own words: the data on this device and the locked backups can't be opened, by them or by anyone.
+- **Watch:** do they expect someone (you, "the company", a support email) to reset it?
+- **Also ask:** "Name one thing App lock doesn't protect." (Any item from **What App lock doesn't do** counts.)
+
+### L5. A locked backup on a second device (day 2)
+
+> "You've got a new [phone / laptop]: this one. Get all your money
+> information onto it."
+
+- **Success (L5):** they save a backup (it's a locked one), move the file, choose **I have a backup file** on the second device, type the phrase (or the code) when it says **This backup is locked**, and see their transactions. Then close and reopen Ikid there: it asks for the **same phrase**.
+- **Help:** you may help move the file between devices (note what you said). Give no help inside Ikid.
+- **Watch:**
+  - if they pick the locked backup from day 1, do they type the *new* phrase from L3? That file opens with the phrase it was saved under, or the code. Note whether the message helped.
+  - on iPhone, do they restore in Safari when Ikid is on their Home Screen?
+  - do they expect the second device to be locked, and are they surprised that it is?
+
+### Note sheet rows
+
+Add these rows to the note sheet in section 6:
+
+| Task | Time | ✓ unaided / A assisted / ✗ failed | Their exact words | Issues (severity) |
+|---|---|---|---|---|
+| L1 Turn on | | **Under 4 min and unaided? Y/N** | | |
+| Where the code went | | | | |
+| L2 Next day | | | | |
+| L3 Recovery code | | | | |
+| L4 Both lost | | **Said "it's gone"? Y/N** | | |
+| L5 Second device | | **Locked there with the same phrase? Y/N** | | |
+
+### Results
+
+| Bar | Target | Result | Pass? |
+|---|---|---|---|
+| L1 on, code saved off the device, under 4 min | 5 of 5 | __ of 5 | |
+| L2 next-day unlock | 5 of 5 | __ of 5 | |
+| L3 back in with the code | 5 of 5 | __ of 5 | |
+| L4 knows losing both means losing the data | 4 of 5 | __ of 5 | |
+| L5 locked backup on a second device | 5 of 5 | __ of 5 | |
+| `lost-data` / `wrong-lock` incidents | 0 | | |
+
+A **go** only if every row passes. Write the issues as in section 7, with
+the label `app-lock` as well.

@@ -332,13 +332,52 @@ describe("the words (spec §4)", () => {
   });
 
   it("the screens take their words from lockCopy, with none of the forbidden ones typed in", () => {
-    for (const file of ["src/components/LockScreen.tsx", "src/components/AppLockCard.tsx", "src/components/LockFields.tsx"]) {
+    for (const file of [
+      "src/components/LockScreen.tsx", "src/components/AppLockCard.tsx", "src/components/LockFields.tsx",
+      "src/components/LockedBackupDialog.tsx",
+    ]) {
       const src = client(file);
       // Text between tags, and quoted props people read.
       const texts = [...src.matchAll(/>\s*([^<>{}\n]*[A-Za-z][^<>{}\n]*)\s*</g)].map((m) => m[1]);
       const labels = [...src.matchAll(/(?:label|title|aria-label|placeholder)="([^"]+)"/g)].map((m) => m[1]);
       for (const t of [...texts, ...labels]) expect([file, t, copy.forbiddenWordIn(t)]).toEqual([file, t, null]);
     }
+  });
+});
+
+describe("what App lock doesn't do (spec §5), and the Done screen's warning", () => {
+  const lines = copy.notCoveredLines("www.moneychecked.com");
+
+  it("lists every gap the spec names, in plain words", () => {
+    expect(copy.NOT_COVERED_TITLE).toBe("What App lock doesn't do");
+    const all = lines.join("\n");
+    // Each of §5's "Not protected" items, and §5.6's leftover pieces.
+    for (const gap of [
+      /on the screen while Ikid is unlocked/, // what's on screen
+      /Whoever runs www\.moneychecked\.com could change Ikid's code/, // whoever serves the site
+      /malware/, /browser extensions/,
+      /Bank statement files .* Downloads/,
+      /Backups you saved before turning it on aren't locked/,
+      /pieces of your data from before the lock/, // fragments the browser keeps
+      /theme and whether you've installed Ikid aren't locked/, // localStorage, no money data
+      /tell that you use Ikid, and roughly how much data you have/,
+    ]) expect(all).toMatch(gap);
+    expect(lines).toHaveLength(8);
+    for (const line of [...lines, copy.notCoveredSiteLine("")]) expect([line, copy.forbiddenWordIn(line)]).toEqual([line, null]);
+    expect(copy.notCoveredSiteLine("")).toMatch(/^Whoever runs the site Ikid comes from/);
+  });
+
+  it("Settings shows the list on the card and before turning on; the Done screen warns about old backups", () => {
+    const card = client("src/components/AppLockCard.tsx");
+    expect(card).toMatch(/notCoveredLines\(host\)/);
+    expect(card).toMatch(/window\.location\.host/);
+    // In the explainer step, and on the card itself.
+    expect(card.match(/<NotCovered \/>/g)).toHaveLength(2);
+    const done = card.slice(card.indexOf("// Done:"), card.indexOf("/** Asks for the phrase"));
+    expect(done).toContain("{DONE_TITLE}");
+    expect(done).toContain("{DONE_BODY}");
+    expect(done).toContain("SAVE_LOCKED_BACKUP");
+    expect(copy.SAVE_LOCKED_BACKUP).toBe("Save a locked backup");
   });
 });
 

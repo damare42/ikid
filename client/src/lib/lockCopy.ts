@@ -167,6 +167,35 @@ export function lockFailedLine(error: string): string {
 }
 export const OTHER_TAB_SAVED = "Ikid was changed in another tab just now, so nothing was changed here. Try again.";
 
+// What it doesn't cover (spec §5) -------------------------------------------
+
+export const NOT_COVERED_TITLE = "What App lock doesn't do";
+/** Shown on screen while Ikid is unlocked. */
+export const NOT_COVERED_SCREEN = "It doesn't hide what's on the screen while Ikid is unlocked. Use Lock now when you step away.";
+/**
+ * The one risk the page can't rule out: whoever serves it. Named by the
+ * address the person is actually on, so it stays true wherever Ikid is served.
+ */
+export function notCoveredSiteLine(host: string): string {
+  return `Whoever runs ${host || "the site Ikid comes from"} could change Ikid's code so that it catches your unlock phrase the next time you type it.`;
+}
+export const NOT_COVERED_MALWARE = "It can't protect you from malware on this device, or from browser extensions that can read the page.";
+export const NOT_COVERED_STATEMENTS =
+  "Bank statement files you downloaded are still in your Downloads, readable. Delete them once they're in Ikid.";
+export const NOT_COVERED_OLD_BACKUPS = "Backups you saved before turning it on aren't locked. Delete them once you have a locked one.";
+export const NOT_COVERED_FRAGMENTS =
+  "For a while, the browser may keep pieces of your data from before the lock in its own files.";
+export const NOT_COVERED_PREFERENCES = "Your theme and whether you've installed Ikid aren't locked. Neither holds any money data.";
+export const NOT_COVERED_USE =
+  "Someone using this device can still tell that you use Ikid, and roughly how much data you have.";
+/** The list, in the order Settings shows it. */
+export function notCoveredLines(host: string): string[] {
+  return [
+    NOT_COVERED_SCREEN, notCoveredSiteLine(host), NOT_COVERED_MALWARE, NOT_COVERED_STATEMENTS, NOT_COVERED_OLD_BACKUPS,
+    NOT_COVERED_FRAGMENTS, NOT_COVERED_PREFERENCES, NOT_COVERED_USE,
+  ];
+}
+
 /** The "Keep it safe" step's one quiet line (spec §2: offered after the first import). */
 export const KEEP_IT_SAFE_LOCK_LINE = "Sharing this device? You can turn on App lock in Settings.";
 

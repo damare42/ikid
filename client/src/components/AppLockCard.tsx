@@ -29,7 +29,7 @@ import {
   LOCK_NOW_UNSAVED, LOCK_UNAVAILABLE_NO_STORAGE, LOCK_UNAVAILABLE_READ_ONLY, NOT_NOW, OTHER_TAB_SAVED,
   PHRASE_AGAIN_LABEL, PHRASE_CHANGED, PHRASE_LABEL, PHRASE_MIN, PHRASE_MISMATCH, PREPARING, SHOW_CODE_AGAIN, TURN_OFF, TURNED_OFF,
   TURNING_ON, USE_CODE_INSTEAD, USE_PHRASE_INSTEAD, WRONG_CODE, WRONG_PHRASE, autoLockChoice, codeFileText,
-  codeSavedLine, lockFailedLine, lockStatusLine,
+  codeSavedLine, lockFailedLine, lockStatusLine, NOT_COVERED_TITLE, notCoveredLines,
 } from "../lib/lockCopy";
 import { CodeField, FieldError, PhraseField } from "./LockFields";
 import { saveBackupFile } from "../lib/browserBackup";
@@ -90,6 +90,22 @@ function printCode(): void {
   window.print();
   // Browsers that print synchronously have finished by now.
   setTimeout(done, 1_000);
+}
+
+/**
+ * "What App lock doesn't do" (spec §5): the honest list, folded away so the
+ * card stays short, on the card and in the explainer before turning it on.
+ */
+function NotCovered() {
+  const host = typeof window !== "undefined" ? window.location.host : "";
+  return (
+    <details className="text-sm">
+      <summary className="tap-size cursor-pointer py-2 font-semibold text-slate-700 dark:text-slate-200">{NOT_COVERED_TITLE}</summary>
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-700 dark:text-slate-300">
+        {notCoveredLines(host).map((line) => <li key={line}>{line}</li>)}
+      </ul>
+    </details>
+  );
 }
 
 function TurnOn({ onFinished }: { onFinished: () => void }) {
@@ -187,6 +203,7 @@ function TurnOn({ onFinished }: { onFinished: () => void }) {
       <div className="space-y-3">
         <StepHeading>{EXPLAIN_TITLE}</StepHeading>
         <p className="text-sm text-slate-700 dark:text-slate-300">{EXPLAIN_BODY}</p>
+        <NotCovered />
         <div className="flex flex-wrap justify-end gap-2">
           <button type="button" className="btn-ghost tap-size" onClick={cancel}>{NOT_NOW}</button>
           <button type="button" className="btn-primary tap-size" onClick={() => setStep("choose")}>{CONTINUE}</button>
@@ -453,6 +470,7 @@ export default function AppLockCard({ storage }: { storage: BrowserStorageStatus
           </div>
         </>
       )}
+      {mode === "view" && <NotCovered />}
     </div>
   );
 }
