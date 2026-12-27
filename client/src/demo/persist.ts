@@ -83,7 +83,7 @@ export type SaveOutcome = { ok: true } | { ok: false; storedGeneration: number |
 export type StoredRecord = Snapshot | LockedEnvelope;
 
 /**
- * The record kept aside before "Start over" or a restore replaced locked
+ * A record kept aside before "Start over" or a restore replaced locked
  * data (phase3-spec §3 J5), exactly as it was stored. No screen opens it in
  * this version; it is kept so a later one can, if the phrase turns up.
  * Wrapped, so it has no `generation` of its own: it is never mistaken for
@@ -92,6 +92,35 @@ export type StoredRecord = Snapshot | LockedEnvelope;
 export interface KeptAside {
   keptAt: string;
   record: StoredRecord;
+}
+
+/**
+ * How many copies are kept aside. A second "Start over" (or restore over
+ * locked data) used to replace the first copy; now the last few are kept,
+ * so locking afresh, forgetting again and starting over again doesn't lose
+ * the first data for good.
+ */
+export const KEPT_ASIDE_COPIES = 3;
+
+const isKeptAside = (v: unknown): v is KeptAside =>
+  isObject(v) && typeof v.keptAt === "string" && "record" in v && v.record != null;
+
+/**
+ * The copies kept aside, newest first and at most `KEPT_ASIDE_COPIES`:
+ * `list` as stored, plus `legacy` — the one copy a build from before the
+ * list kept under its own key — merged in by when it was kept. Anything
+ * that isn't a copy is dropped. Pure; both backends use it.
+ */
+export function keptAsideList(list: unknown, legacy?: unknown): KeptAside[] {
+  const copies = (Array.isArray(list) ? list : []).filter(isKeptAside);
+  if (isKeptAside(legacy)) copies.push(legacy);
+  // ISO times sort as strings; the sort is stable, so equal times keep their order.
+  return copies.sort((a, b) => (a.keptAt < b.keptAt ? 1 : a.keptAt > b.keptAt ? -1 : 0)).slice(0, KEPT_ASIDE_COPIES);
+}
+
+/** `record` kept aside now, in front of `copies` (newest first), the oldest past the limit dropped. */
+export function withKeptAside(copies: KeptAside[], record: StoredRecord): KeptAside[] {
+  return [{ keptAt: new Date().toISOString(), record }, ...copies].slice(0, KEPT_ASIDE_COPIES);
 }
 
 export interface PersistBackend {
@@ -111,12 +140,13 @@ export interface PersistBackend {
   generation(): Promise<number | null>;
   clear(): Promise<void>;
   /**
-   * The second record: put `record` aside, under its own key, replacing
-   * whatever was kept aside before. The current record is untouched.
+   * The second record: put `record` aside, under its own key, in front of
+   * the copies kept before; past `KEPT_ASIDE_COPIES`, the oldest goes. The
+   * current record is untouched.
    */
   keepAside(record: StoredRecord): Promise<void>;
-  /** What was last kept aside, or `null`. */
-  keptAside(): Promise<KeptAside | null>;
+  /** The copies kept aside, newest first; empty when there are none. */
+  keptAside(): Promise<KeptAside[]>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -567,8 +597,18 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
 const DB_NAME = STORAGE.database;
 const OBJECT_STORE = "snapshots";
 const KEY = "current";
-/** The second record: what "Start over" or a restore kept aside (see `KeptAside`). */
-const ASIDE_KEY = "keptAside";
+/**
+ * The second record: the copies "Start over" or a restore kept aside, as a
+ * list (see `KeptAside`). An array, so it has no `generation` and is never
+ * in the generation index.
+ */
+const ASIDE_KEY = "keptAsideCopies";
+/**
+ * Where a build from before the list kept its one copy. Read into the list,
+ * and deleted once the list is written; an older cached page that writes it
+ * again is merged in the same way next time.
+ */
+const LEGACY_ASIDE_KEY = "keptAside";
 /**
  * Index on the snapshot's `generation`, so the cheap check before a change —
  * and the check inside a save — reads one number rather than structured-
@@ -645,6 +685,15 @@ function readGeneration(s: IDBObjectStore, done: (g: number | null) => void): vo
   };
 }
 
+/** The copies kept aside, read inside an open transaction: the list and any single copy from an older build. */
+function readKeptAside(s: IDBObjectStore, done: (copies: KeptAside[]) => void): void {
+  const list = s.get(ASIDE_KEY);
+  list.onsuccess = () => {
+    const legacy = s.get(LEGACY_ASIDE_KEY);
+    legacy.onsuccess = () => done(keptAsideList(list.result, legacy.result));
+  };
+}
+
 /**
  * Hold the cross-tab write lock while `run` does its work, where the browser
  * has Web Locks. Where it doesn't, run anyway: the compare-and-set inside the
@@ -680,13 +729,14 @@ export const indexedDbBackend: PersistBackend = {
   clear: () => tx<void>("readwrite", (s) => void s.delete(KEY)),
   keepAside: (record) =>
     withWriteLock(() =>
-      tx<void>("readwrite", (s) => void s.put({ keptAt: new Date().toISOString(), record } satisfies KeptAside, ASIDE_KEY)),
+      tx<void>("readwrite", (s) =>
+        readKeptAside(s, (copies) => {
+          s.put(withKeptAside(copies, record), ASIDE_KEY);
+          s.delete(LEGACY_ASIDE_KEY);
+        }),
+      ),
     ),
-  keptAside: () =>
-    tx<KeptAside | null>("readonly", (s, done) => {
-      const req = s.get(ASIDE_KEY);
-      req.onsuccess = () => done((req.result as KeptAside | undefined) ?? null);
-    }),
+  keptAside: () => tx<KeptAside[]>("readonly", readKeptAside),
 };
 
 /**
@@ -706,7 +756,7 @@ export function memoryBackend(): Omit<PersistBackend, "load"> & {
   load(): Promise<Snapshot | null>;
 } {
   let saved: StoredRecord | null = null;
-  let aside: KeptAside | null = null;
+  let aside: KeptAside[] = [];
   return {
     saves: 0,
     async load() {
@@ -729,10 +779,10 @@ export function memoryBackend(): Omit<PersistBackend, "load"> & {
       saved = null;
     },
     async keepAside(record) {
-      aside = structuredClone({ keptAt: new Date().toISOString(), record });
+      aside = withKeptAside(aside, structuredClone(record));
     },
     async keptAside() {
-      return aside ? structuredClone(aside) : null;
+      return structuredClone(aside);
     },
   };
 }

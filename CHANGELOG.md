@@ -7,6 +7,9 @@
 - In Settings, cancelling "This backup is locked" (or pressing Escape) puts
   the cursor back on the restore button you used, as on the welcome screen
   and the lock screen.
+- "Start over" and restoring over locked data keep the last three locked
+  copies aside, not just the latest. Starting over a second time no longer
+  replaces the first copy. A copy kept by an earlier version is kept too.
 
 **App lock: a locked backup opens straight away, and other fixes**
 

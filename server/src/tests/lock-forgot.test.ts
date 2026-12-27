@@ -118,7 +118,7 @@ describe("Start over on this device", () => {
     expect(lockState()).toBe("locked");
     expect(backend.saves).toBe(saves);
     expect(await stored()).toEqual(envelope);
-    expect(await backend.keptAside()).toBeNull();
+    expect(await backend.keptAside()).toEqual([]);
     // Spaces either side and capitals are fine.
     expect(confirmsErase(" Erase ")).toBe(true);
     expect(confirmsErase("erase")).toBe(true);
@@ -129,7 +129,7 @@ describe("Start over on this device", () => {
     const before = JSON.stringify(await stored());
 
     expect(await startOver("erase")).toEqual({ ok: true });
-    const kept = await backend.keptAside();
+    const [kept] = await backend.keptAside();
     expect(kept).not.toBeNull();
     expect(JSON.stringify(kept!.record)).toBe(before);
     expect(kept!.record).toEqual(envelope);
@@ -150,7 +150,7 @@ describe("Start over on this device", () => {
     expect(await goalNames()).toEqual([]);
     expect(lockState()).toBe("off");
     // Kept aside still.
-    expect(JSON.stringify((await backend.keptAside())!.record)).toBe(before);
+    expect(JSON.stringify((await backend.keptAside())[0].record)).toBe(before);
   }, slow(30_000));
 
   it("is the only way past the lock: startEmpty still refuses while locked, and start over refuses unless locked", async () => {
@@ -159,7 +159,7 @@ describe("Start over on this device", () => {
     expect(await unlock({ phrase: PHRASE })).toEqual({ ok: true });
     expect(await startOver("erase")).toEqual({ ok: false, reason: "notLocked" });
     expect(await goalNames()).toEqual(["MY REAL GOAL"]);
-    expect(await backend.keptAside()).toBeNull();
+    expect(await backend.keptAside()).toEqual([]);
   }, slow(30_000));
 
   it("another tab saving meanwhile: nothing replaced, its record stays, the page is locked again", async () => {
@@ -225,8 +225,8 @@ describe("Restore from a backup file, while locked", () => {
 
     const out = await restoreOverLocked(doc);
     expect(out).toMatchObject({ ok: true });
-    expect(JSON.stringify((await backend.keptAside())!.record)).toBe(before);
-    expect((await backend.keptAside())!.record).toEqual(envelope);
+    expect(JSON.stringify((await backend.keptAside())[0].record)).toBe(before);
+    expect((await backend.keptAside())[0].record).toEqual(envelope);
     expect(lockState()).toBe("off");
     expect(await goalNames()).toEqual(["FROM BACKUP 1", "FROM BACKUP 2", "FROM BACKUP 3"]);
 
@@ -240,7 +240,7 @@ describe("Restore from a backup file, while locked", () => {
     const out = await restoreOverLocked({ hello: "a bank statement" });
     expect(out).toMatchObject({ ok: false, reason: "notBackup" });
     expect(await stored()).toEqual(envelope);
-    expect(await backend.keptAside()).toBeNull();
+    expect(await backend.keptAside()).toEqual([]);
     expect(lockState()).toBe("locked");
   }, slow(30_000));
 });

@@ -279,11 +279,11 @@ describe("restoring a locked backup in the browser app", () => {
 
     expect(await restoreOverLocked(file, { phrase: "not it at all" })).toEqual({ ok: false, reason: "wrongSecret" });
     expect(await other.load()).toEqual(forgotten);
-    expect(await other.keptAside()).toBeNull();
+    expect(await other.keptAside()).toEqual([]);
 
     const out = await restoreOverLocked(file, { phrase: PHRASE });
     expect(out).toMatchObject({ ok: true, adopted: true, summary: { transactions: 3 } });
-    expect((await other.keptAside())?.record).toEqual(forgotten);
+    expect((await other.keptAside())[0]?.record).toEqual(forgotten);
     expect(isLockedEnvelope(await other.load())).toBe(true);
 
     reload(other);
@@ -378,7 +378,7 @@ describe("a locked backup restored in this tab opens without asking again", () =
       expect(out).toMatchObject({ ok: true, adopted: true, choosePhrase });
       expect(lockState()).toBe("unlocked");
       expect(await goals()).toEqual(["Roof"]);
-      expect((await other.keptAside())?.record).toEqual(forgotten);
+      expect((await other.keptAside())[0]?.record).toEqual(forgotten);
       expect(isLockedEnvelope(await other.load())).toBe(true);
       expect(JSON.stringify(await other.load())).not.toContain("Roof");
     }

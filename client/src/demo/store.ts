@@ -1361,7 +1361,8 @@ export type ReplaceLockedResult =
  *
  *  1. Any change kept from locking is saved first, so what's kept aside is
  *     the latest.
- *  2. The locked record, exactly as stored, goes to the second record key,
+ *  2. The locked record, exactly as stored, goes in front of the copies kept
+ *     aside (the last three are kept; see `KEPT_ASIDE_COPIES`),
  *     and is read back and compared. If that fails, nothing else happens.
  *  3. The page lets go of the lock (`forget`): no key, nothing locked held.
  *     `fill` builds the new store in memory.
@@ -1395,7 +1396,7 @@ export async function replaceLockedData(fill: () => void, adoptKey?: LockKey): P
     }
     try {
       await backend.keepAside(raw as LockedEnvelope);
-      const kept = await backend.keptAside();
+      const [kept] = await backend.keptAside();
       if (!kept || toTaggedJson(kept.record) !== toTaggedJson(raw)) throw new Error("The copy kept aside didn't match.");
     } catch (e) {
       return { ok: false, reason: "failed", error: (e as Error)?.message || "Couldn't keep the locked data aside." };

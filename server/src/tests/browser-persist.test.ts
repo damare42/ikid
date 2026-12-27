@@ -114,7 +114,7 @@ describe("browser persistence", () => {
       generation: async () => null,
       clear: async () => {},
       keepAside: async () => {},
-      keptAside: async () => null,
+      keptAside: async () => [],
     };
     setPersistBackend(failing);
     await startEmpty();
