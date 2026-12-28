@@ -19,7 +19,7 @@ import {
   addDays, addMonths, daysInMonth, endOfDay, monthEnd, monthKey, monthStart, yearMonthOf, ymdOf,
 } from "@engine/calendar.js";
 import { num, route, str } from "./router.js";
-import { allTxns, asDate, categoryDTO, latestDate, merchantDTO, txnDTO, ymd } from "./data.js";
+import { allTxns, asDate, categoryDTO, clockNow, latestDate, merchantDTO, txnDTO, ymd } from "./data.js";
 import { handle } from "./router.js";
 
 /** The store's rows, flattened into what every aggregation below consumes. */
@@ -67,7 +67,7 @@ function monthActivity(): MonthActivity[] {
 // ---------------------------------------------------------------------------
 
 export function monthlySeries(months = 12): MonthlyPoint[] {
-  const now = latestDate();
+  const now = clockNow();
   const from = addMonths(now, -(months - 1));
   const txns = slim(from);
   const map = new Map<string, MonthlyPoint>();
@@ -96,7 +96,7 @@ route("GET /api/analytics/monthly", ({ query }) => monthlySeries(num(query, "mon
 
 route("GET /api/analytics/weekly", ({ query }) => {
   const weeks = num(query, "weeks") ?? 12;
-  const from = addDays(latestDate(), -weeks * 7);
+  const from = addDays(clockNow(), -weeks * 7);
   const map = new Map<string, { week: string; spending: number }>();
   for (const t of slim(from)) {
     if (!isExpense(t)) continue;
@@ -207,7 +207,7 @@ route("GET /api/analytics/largest", ({ query }) => {
 });
 
 route("GET /api/analytics/heatmap", ({ query }) => {
-  const year = num(query, "year") ?? latestDate().getUTCFullYear();
+  const year = num(query, "year") ?? clockNow().getUTCFullYear();
   const map = new Map<string, number>();
   for (const t of slim(monthStart(year, 1), monthEnd(year, 12))) {
     if (!isExpense(t)) continue;
@@ -237,7 +237,7 @@ route("GET /api/analytics/recurring", () => recurringPayments());
 
 route("GET /api/analytics/csp", ({ query }) => {
   const ytd = str(query, "range") === "ytd";
-  const now = latestDate();
+  const now = clockNow();
   // Same default as the dashboard summary — see the note there.
   const month = ytd ? undefined : resolveMonth(str(query, "month"), monthActivity(), monthKeyOf(now));
   const [y, m] = month ? month.split("-").map(Number) : yearMonthOf(now);
@@ -286,12 +286,12 @@ route("GET /api/analytics/csp", ({ query }) => {
     unallocated: round2(income - allocated),
     buckets,
     // See the note on the server's cspBreakdown.
-    complete: to.getTime() < latestDate().getTime(),
+    complete: to.getTime() < clockNow().getTime(),
   };
 });
 
 route("GET /api/analytics/month-breakdown", ({ query }) => {
-  const now = latestDate();
+  const now = clockNow();
   const ym = str(query, "month") ?? monthKeyOf(now);
   const [y, m] = ym.split("-").map(Number);
   const income = new Map<string, CatRow>();
@@ -347,7 +347,7 @@ route("GET /api/analytics/savings", () => {
 // ---------------------------------------------------------------------------
 
 route("GET /api/analytics/summary", async ({ query }) => {
-  const now = latestDate();
+  const now = clockNow();
   const ytd = str(query, "range") === "ytd";
   // Same rule as the server: with no month asked for, open on one that has
   // something in it. The generated dataset stops at the day it was built, so on
@@ -443,7 +443,7 @@ route("GET /api/analytics/summary", async ({ query }) => {
  * Same two complete months the server uses, same thresholds, same code.
  */
 route("GET /api/analytics/insights", () => {
-  const now = latestDate();
+  const now = clockNow();
   const [y, m] = yearMonthOf(now);
   const curFrom = monthStart(y, m - 1);
   const curTo = monthEnd(y, m - 1);

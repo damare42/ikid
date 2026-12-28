@@ -17,7 +17,7 @@ import { daysInMonth as monthDays, monthKey, monthKeyOf, today, yearMonthOf } fr
 import { DemoHttpError, bool, num, route, str } from "./router.js";
 import { db, find, insert, remove, type Row } from "./store.js";
 import {
-  accountDTO, allTxns, asDate, categoryDTO, isExpense, latestDate, merchantDTO,
+  accountDTO, allTxns, asDate, categoryDTO, clockNow, isExpense, merchantDTO,
   queryTxns, round2, sumAmount, txnDTO, ymd,
 } from "./data.js";
 
@@ -373,7 +373,7 @@ route("DELETE /api/rules/:id", ({ params }) => {
 // ---------------------------------------------------------------------------
 
 route("GET /api/budgets", ({ query }) => {
-  const [latestYear, latestMonth] = yearMonthOf(latestDate());
+  const [latestYear, latestMonth] = yearMonthOf(clockNow());
   const year = num(query, "year") ?? latestYear;
   const month = num(query, "month") ?? latestMonth;
   const from = `${year}-${String(month).padStart(2, "0")}-01`;

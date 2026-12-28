@@ -16,7 +16,7 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { slow } from "./timeouts.js";
 import type { DashboardSummary, ImportPreview } from "@shared/types";
 import type { Snapshot } from "../../../client/src/demo/persist.js";
@@ -335,6 +335,15 @@ beforeEach(() => {
 });
 
 describe("the Planner after a first import (browser build)", () => {
+  // The Planner averages the months up to today, as the installed app does,
+  // so this statement (November 2026) only counts while it is recent: pin
+  // today to just after it, or the test starts failing a year from now.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-26T15:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
   it("plans on the imported month, not on $0", async () => {
     await startOwn();
     await bCommit(await bPreview(STMT));
