@@ -24,7 +24,7 @@ import {
 } from "@engine/quarterCore.js";
 import { DemoHttpError, num, route, str } from "./router.js";
 import { db, find, insert, remove, type Row } from "./store.js";
-import { allTxns, asDate, categoryDTO, latestDate, merchantDTO, round2, ymd } from "./data.js";
+import { allTxns, asDate, categoryDTO, clockNow, latestDate, merchantDTO, round2, ymd } from "./data.js";
 import { categoryBreakdown, monthlySeries } from "./analytics.js";
 import { addMonths, endOfDay, monthKeyOf, today as todayDate, ymdOf } from "@engine/calendar.js";
 
@@ -391,7 +391,7 @@ const OLLAMA_REASON =
 function demoProfile(windowMonths = 12): Profile {
   const series = monthlySeries(Math.min(25, windowMonths + 1));
   const averages = profileAverages(series);
-  const now = latestDate();
+  const now = clockNow();
   const from = addMonths(now, -averages.monthsOfData);
   const housing = categoryBreakdown(from, endOfDay(now))
     .filter((c) => ["housing", "rent", "mortgage"].includes(c.name.toLowerCase()))

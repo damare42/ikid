@@ -25,6 +25,10 @@
   replaced.
 - A plain (unlocked) backup restored over locked or damaged locked data now says that App lock is off, and that it can be turned on again in Settings.
 
+**Ikid in a browser knows what today is**
+
+- Ikid in a browser took the date of your newest transaction as "today". Import November's statement in December and the dashboard still said "November 2026, month to date", the spending plan held back its verdict for November, the year to date stopped at your last import, and Budgets opened on November. It now uses today's date, as the installed app always has, so a finished month reads as finished. "Observed through" on Bills, recurring charges and the reconcile date still go by your newest transaction, and the hosted demo still treats its newest sample day as today.
+
 **Restoring a database file can no longer lose your data**
 
 - Settings' database restore wrote any uploaded file straight over your data and kept a single `.pre-restore` copy. A wrong file broke the app at once, and trying again replaced that copy with the broken file, so the original was gone. Now the file is checked first, on a temporary copy: it must be an intact SQLite database with Ikid's tables, or you're told so and nothing changes. Each restore first saves your current data as its own dated backup (`<profile>-before-restore-<time>.db`), which is never overwritten and is listed with your other backups, so you can restore it to undo. The database connection is closed before the file is replaced, so nothing stale is written back into it.

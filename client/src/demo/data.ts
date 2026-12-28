@@ -9,6 +9,7 @@ import type {
   AccountDTO, CategoryDTO, MerchantDTO, TransactionDTO, TransactionQuery,
 } from "@shared/types";
 import { today } from "@engine/calendar.js";
+import { IS_HOSTED_DEMO } from "../lib/build.js";
 import { db, type Row } from "./store.js";
 
 export const round2 = (n: number): number => Math.round(n * 100) / 100;
@@ -144,10 +145,24 @@ export const sumAmount = (rows: Row[]): number =>
 
 export const monthKey = (d: unknown): string => ymd(d).slice(0, 7);
 
-/** The newest transaction date in the dataset, which the demo treats as "now"
- *  for month-based screens so they're never looking at an empty current month. */
+/** The newest transaction date in the dataset ("observed through"). Use
+ *  `clockNow()` for "now": this is the newest data, not today. */
 export function latestDate(): Date {
   let max = 0;
   for (const t of allTxns()) max = Math.max(max, asDate(t.date).getTime());
   return max ? new Date(max) : today();
+}
+
+/**
+ * "Now", for anything that asks what month it is or whether a period is over.
+ *
+ *  - The browser app (someone's own statements): today, as on the server. Its
+ *    newest transaction is usually days or weeks old, so taking that as "now"
+ *    labelled a finished month "month to date", held back its spending-plan
+ *    verdict and ended the year to date at the last import.
+ *  - The hosted demo: its newest sample transaction, so its screens are never
+ *    looking at an empty current month.
+ */
+export function clockNow(): Date {
+  return IS_HOSTED_DEMO ? latestDate() : today();
 }
