@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Average savings count the months you have, not empty ones**
+
+- Analytics and Reports worked out "Avg monthly savings", the savings rate, yearly savings and the emergency-fund target over the last eleven months, empty ones included. After a first statement, Ikid in a browser showed "Avg monthly savings $0.00, savings rate 0%" next to a dashboard saying 63%, and the installed app showed a month's savings divided by eleven ($373.82 instead of $4,112.01). They now average over the finished months that have data, the same rule the Planner already used, shared by both versions.
+
 **Ikid in a browser knows what today is**
 
 - Ikid in a browser took the date of your newest transaction as "today". Import November's statement in December and the dashboard still said "November 2026, month to date", the spending plan held back its verdict for November, the year to date stopped at your last import, and Budgets opened on November. It now uses today's date, as the installed app always has, so a finished month reads as finished. "Observed through" on Bills, recurring charges and the reconcile date still go by your newest transaction, and the hosted demo still treats its newest sample day as today.

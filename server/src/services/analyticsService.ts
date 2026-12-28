@@ -4,6 +4,7 @@
  *   income   = amount > 0 and not a transfer
  * Transfers (savings moves, card autopay) never count as income or spending.
  */
+import { savingsSummary } from "./scenarios.js";
 import { prisma } from "../lib/prisma.js";
 import { toTransactionDTO } from "../lib/dto.js";
 import {
@@ -328,28 +329,7 @@ export async function monthBreakdown(ym: string) {
 }
 
 export async function savingsAnalysis() {
-  const series = await monthlySeries(12);
-  const complete = series.slice(0, -1); // exclude current partial month for averages
-  const src = complete.length > 0 ? complete : series;
-  const savings = src.map((p) => p.savings);
-  const avg = savings.length ? savings.reduce((s, v) => s + v, 0) / savings.length : 0;
-  const totalIncome = src.reduce((s, p) => s + p.income, 0);
-  const totalSavings = src.reduce((s, p) => s + p.savings, 0);
-  const avgMonthlyExpenses = src.length
-    ? src.reduce((s, p) => s + p.expenses, 0) / src.length
-    : 0;
-  const best = src.reduce((a, b) => (b.savings > a.savings ? b : a), src[0] ?? { month: "-", savings: 0 });
-  const worst = src.reduce((a, b) => (b.savings < a.savings ? b : a), src[0] ?? { month: "-", savings: 0 });
-  return {
-    series,
-    averageMonthlySavings: round2(avg),
-    savingsRate: totalIncome > 0 ? round2((totalSavings / totalIncome) * 100) / 100 : 0,
-    highestMonth: best,
-    lowestMonth: worst,
-    estimatedYearlySavings: round2(avg * 12),
-    emergencyFundTarget: round2(avgMonthlyExpenses * 6),
-    avgMonthlyExpenses: round2(avgMonthlyExpenses),
-  };
+  return savingsSummary(await monthlySeries(12), monthKeyOf(today()));
 }
 
 /**
