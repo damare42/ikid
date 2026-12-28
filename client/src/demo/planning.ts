@@ -172,8 +172,10 @@ route("DELETE /api/networth/assets/:id", ({ params }) => {
 // Bills — the real engine, fed from the store instead of SQLite
 // ---------------------------------------------------------------------------
 
-route("GET /api/bills", ({ query }) => {
-  const horizon = (num(query, "horizon") ?? 30) as 30 | 60 | 90;
+route("GET /api/bills", ({ query }) => billsSummary((num(query, "horizon") ?? 30) as 30 | 60 | 90));
+
+/** Bills, from the store: also what Insights quotes for "…/month in bills". */
+export function billsSummary(horizon: 30 | 60 | 90 = 30) {
   const byMerchant = new Map<string, MerchantCharges>();
   for (const t of allTxns()) {
     if ((t.amount as number) >= 0 || t.isTransfer) continue;
@@ -216,7 +218,7 @@ route("GET /api/bills", ({ query }) => {
     horizonDays: horizon,
     monthly,
   });
-});
+}
 
 // ---------------------------------------------------------------------------
 // Reconcile — likewise the real engine

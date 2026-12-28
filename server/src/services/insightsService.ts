@@ -7,6 +7,7 @@
  * version of its own — see the note there.
  */
 import { categoryBreakdown, merchantBreakdown, monthlySeries, recurringPayments } from "./analyticsService.js";
+import { billsSummary } from "./billsService.js";
 import { buildInsights } from "./insightsCore.js";
 import { monthEnd, monthStart, today, yearMonthOf } from "./calendar.js";
 import type { InsightDTO } from "../../../shared/types.js";
@@ -18,7 +19,7 @@ export async function generateInsights(): Promise<InsightDTO[]> {
   const prevFrom = monthStart(y, m - 2);
   const prevTo = monthEnd(y, m - 2);
 
-  const [currentCategories, previousCategories, currentMerchants, previousMerchants, series, recurring] =
+  const [currentCategories, previousCategories, currentMerchants, previousMerchants, series, recurring, bills] =
     await Promise.all([
       categoryBreakdown(curFrom, curTo),
       categoryBreakdown(prevFrom, prevTo),
@@ -26,9 +27,11 @@ export async function generateInsights(): Promise<InsightDTO[]> {
       merchantBreakdown(prevFrom, prevTo, 50),
       monthlySeries(12),
       recurringPayments(),
+      billsSummary(30),
     ]);
 
   return buildInsights({
     currentCategories, previousCategories, currentMerchants, previousMerchants, series, recurring,
+    bills: { monthlyCommitted: bills.monthlyCommitted, count: bills.bills.length },
   });
 }

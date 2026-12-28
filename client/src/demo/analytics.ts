@@ -7,6 +7,7 @@
  * the ones that would make the demo quietly lie if they drifted.
  */
 import { savingsSummary } from "@engine/scenarios.js";
+import { billsSummary } from "./planning.js";
 import type { DashboardSummary, MonthlyPoint, TransactionDTO } from "@shared/types";
 import {
   isExpense, isIncome, isInvestment, monthKeyOf, round2, type SlimTxn,
@@ -436,6 +437,10 @@ route("GET /api/analytics/insights", () => {
     previousMerchants: merchantBreakdown(prevFrom, prevTo, 50),
     series: monthlySeries(12),
     recurring: recurringPayments(),
+    bills: (() => {
+      const b = billsSummary(30);
+      return { monthlyCommitted: b.monthlyCommitted, count: b.bills.length };
+    })(),
   });
 });
 

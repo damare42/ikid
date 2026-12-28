@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import {
   Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart,
   Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
@@ -11,13 +11,17 @@ import { Badge, Card, ProgressBar, Spinner } from "../components/ui";
 import { MonthBreakdownModal } from "../components/MonthBreakdownModal";
 import { legendLabel, useChartColors } from "../lib/chartColors";
 
-type Tab = "trends" | "breakdown" | "recurring" | "insights";
+type Tab = "trends" | "breakdown" | "insights";
 
 export default function Analytics() {
   // Tab lives in the URL so browser Back returns to the exact view.
   const [params, setParams] = useSearchParams();
   const raw = params.get("tab");
-  const tab: Tab = raw === "breakdown" || raw === "recurring" || raw === "insights" ? raw : "trends";
+  // Repeating charges live on Bills: the tab that listed them here used a
+  // second detector and gave a different monthly total for the same charges.
+  // An old link to it goes there.
+  if (raw === "recurring") return <Navigate to="/bills" replace />;
+  const tab: Tab = raw === "breakdown" || raw === "insights" ? raw : "trends";
   function setTab(t: Tab) {
     const next = new URLSearchParams(params);
     next.set("tab", t);
@@ -28,7 +32,7 @@ export default function Analytics() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-heading text-2xl font-extrabold tracking-tight">Analytics</h1>
         <div className="flex gap-1 rounded-lg bg-slate-200 p-1 dark:bg-slate-800">
-          {(["trends", "breakdown", "recurring", "insights"] as Tab[]).map((t) => (
+          {(["trends", "breakdown", "insights"] as Tab[]).map((t) => (
             <button
               key={t}
               className={`rounded-md px-3 py-1 text-sm capitalize ${tab === t ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-500"}`}
@@ -41,8 +45,11 @@ export default function Analytics() {
       </div>
       {tab === "trends" && <Trends />}
       {tab === "breakdown" && <Breakdown />}
-      {tab === "recurring" && <Recurring />}
       {tab === "insights" && <Insights />}
+      <p className="text-sm text-slate-500 dark:text-slate-400">
+        Repeating charges and what they cost a month are on{" "}
+        <Link to="/bills" className="font-medium text-brand-700 underline dark:text-brand-300">Bills →</Link>
+      </p>
     </div>
   );
 }
@@ -393,44 +400,6 @@ function TopMerchantsByCategory({ from, to }: { from: string; to: string }) {
           </div>
         </div>
       )}
-    </Card>
-  );
-}
-
-function Recurring() {
-  const { data } = useFetch<{ merchant: string; avgAmount: number; count: number; lastDate: string; active: boolean; monthlyEstimate: number }[]>("/api/analytics/recurring");
-  if (!data) return <Spinner />;
-  const total = data.filter((r) => r.active).reduce((s, r) => s + r.monthlyEstimate, 0);
-  return (
-    <Card title={`Recurring Payments — ~${fmtMoney(total)}/month active`}>
-      <div className="overflow-x-auto">
-        {/* Scrolls sideways rather than squashing. On a phone these columns are
-            wider than the screen, and a table that drags the whole page into
-            horizontal scrolling is the worse of the two failures. */}
-        <table className="w-full">
-          <thead>
-            <tr className="border-b border-slate-200 dark:border-slate-800">
-              <th className="th">Merchant</th><th className="th text-right">Avg amount</th>
-              <th className="th text-right">Times seen</th><th className="th">Last charge</th><th className="th">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {data.map((r) => (
-              <tr key={r.merchant}>
-                <td className="td font-medium">{r.merchant}</td>
-                <td className="td text-right tabular-nums">{fmtMoney(r.avgAmount)}</td>
-                <td className="td text-right">{r.count}</td>
-                <td className="td">{fmtDate(r.lastDate)}</td>
-                <td className="td">
-                  {r.active
-                    ? <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300">active</span>
-                    : <span className="rounded-full bg-slate-200 px-2 py-0.5 text-xs text-slate-600 dark:bg-slate-700 dark:text-slate-300">inactive</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </Card>
   );
 }

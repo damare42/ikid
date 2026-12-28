@@ -141,3 +141,31 @@ describe("how a page names the months", () => {
     expect(averageOf(null)).toBe("");
   });
 });
+
+describe("one figure for what bills cost a month", () => {
+  it("Insights quotes Bills' monthly total, in the browser build", async () => {
+    vi.resetModules();
+    const d = await import("../../../client/src/demo/index.js");
+    d.setPersistBackend(d.memoryBackend());
+    await d.handle("POST", "/api/demo/start-own", undefined);
+    const form = new FormData();
+    form.append("file", new File([statement()], "household.csv", { type: "text/csv" }));
+    const bp = (await d.handle("POST", "/api/imports/preview", form)) as {
+      filename: string; fileType: string;
+      rows: { date: string; description: string; amount: number; balance: number | null; merchant: string; suggestedCategoryId: number | null }[];
+    };
+    await d.handle("POST", "/api/imports/commit", {
+      filename: bp.filename, fileType: bp.fileType, accountId: null,
+      rows: bp.rows.map((r) => ({
+        date: r.date, description: r.description, amount: r.amount, balance: r.balance,
+        merchant: r.merchant, categoryId: r.suggestedCategoryId,
+      })),
+    });
+    const bills = (await d.handle("GET", "/api/bills?horizon=30", undefined)) as { monthlyCommitted: number; bills: unknown[] };
+    const insights = (await d.handle("GET", "/api/analytics/insights", undefined)) as { id: string; title: string; detail: string }[];
+    const total = insights.find((i) => i.id === "recurring-total");
+    expect(bills.monthlyCommitted).toBeGreaterThan(0);
+    expect(total?.title).toBe(`$${Math.round(bills.monthlyCommitted).toLocaleString("en-US")}/month in bills`);
+    expect(total?.detail).toContain(`${bills.bills.length} repeating`);
+  }, slow(60_000));
+});

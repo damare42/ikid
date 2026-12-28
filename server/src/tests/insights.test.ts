@@ -23,7 +23,7 @@ import { THRESHOLDS, buildInsights, type InsightInputs } from "../services/insig
 const empty: InsightInputs = {
   currentCategories: [], previousCategories: [],
   currentMerchants: [], previousMerchants: [],
-  series: [], recurring: [],
+  series: [], recurring: [], bills: { monthlyCommitted: 0, count: 0 },
 };
 const ids = (i: ReturnType<typeof buildInsights>) => i.map((x) => x.id);
 
@@ -100,17 +100,19 @@ describe("buildInsights", () => {
     expect(out.find((i) => i.id === "stale-Ghost Gym")!.kind).toBe("warning");
   });
 
-  it("totals active recurring spend as an opportunity, not a warning", () => {
+  it("quotes Bills' monthly total as an opportunity, not a warning", () => {
     const out = buildInsights({
       ...empty,
+      // A different total from the old detector: Bills' figure is the one quoted.
       recurring: [
         { merchant: "A", avgAmount: 10, lastDate: "2026-08-01", active: true, monthlyEstimate: 10 },
-        { merchant: "B", avgAmount: 15, lastDate: "2026-08-02", active: true, monthlyEstimate: 15 },
       ],
+      bills: { monthlyCommitted: 25, count: 2 },
     });
     const rec = out.find((i) => i.id === "recurring-total")!;
     expect(rec.kind).toBe("opportunity");
-    expect(rec.title).toContain("$25");
+    expect(rec.title).toBe("$25/month in bills");
+    expect(rec.detail).toContain("2 repeating charges");
     expect(rec.detail).toContain("$300/year"); // 25 × 12
   });
 
