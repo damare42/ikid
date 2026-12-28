@@ -159,6 +159,14 @@ export default function Retirement() {
   const [fillBracket, setFillBracket] = useState<"0" | "10" | "12" | "22">("12");
   const [rmdAge, setRmdAge] = useState<"73" | "75">("75");
 
+  // Whether the balances are the person's own: typed in, loaded from a saved
+  // plan, or taken from Net Worth. Until then they're the sample numbers above
+  // ($425k invested), and a green "The plan works" built on them would read as
+  // a verdict on someone's real retirement. So no verdict until then.
+  const [ownNumbers, setOwnNumbers] = useState(false);
+  const [showExample, setShowExample] = useState(false);
+  const own = (set: (v: string) => void) => (v: string) => { setOwnNumbers(true); set(v); };
+
   const [result, setResult] = useState<SimResult | null>(null);
   // Balances rolled up from the accounts tagged in Net Worth. Null until
   // fetched; `available` false when nothing is tagged.
@@ -194,6 +202,7 @@ export default function Retirement() {
   function loadPlan(c: SavedCalcDTO) {
     const i = c.inputs;
     const s = (k: string, set: (v: string) => void) => { if (i[k] != null) set(String(i[k])); };
+    setOwnNumbers(true);
     s("currentAge", setCurrentAge); s("retireAge", setRetireAge); s("endAge", setEndAge);
     setFiling(i.married === 1 ? "married" : "single");
     s("annualSpending", setSpending); s("ratePct", setRatePct);
@@ -337,7 +346,10 @@ export default function Retirement() {
 
         <FoldingCard
           title="🏦 Accounts"
-          summary={`${fmtMoney(Number(tradBal) + Number(rothBal) + Number(brokBal) + Number(hsaBal))} invested · ${fmtMoney(Number(tradCon) + Number(rothCon) + Number(brokCon) + Number(hsaCon))}/yr going in`}
+          // Open until the balances are someone's own: shut, the sample
+          // numbers were out of sight behind a verdict built on them.
+          defaultOpen
+          summary={`${ownNumbers ? "" : "Sample: "}${fmtMoney(Number(tradBal) + Number(rothBal) + Number(brokBal) + Number(hsaBal))} invested · ${fmtMoney(Number(tradCon) + Number(rothCon) + Number(brokCon) + Number(hsaCon))}/yr going in`}
         >
           <div className="space-y-2 text-sm">
             {/* Offered, not applied automatically.
@@ -358,6 +370,7 @@ export default function Retirement() {
                   className="btn-ghost !py-0.5 ml-auto text-xs"
                   onClick={() => {
                     const b = prefill.balances;
+                    setOwnNumbers(true);
                     setTradBal(String(b.trad));
                     setRothBal(String(b.roth));
                     setRothBasis(String(b.rothBasis));
@@ -370,23 +383,23 @@ export default function Retirement() {
               </div>
             )}
             <div className="grid grid-cols-2 gap-2">
-              <Num label="401k + Trad IRA" value={tradBal} onChange={setTradBal} />
-              <Num label="Contribution /yr" value={tradCon} onChange={setTradCon} hint="incl. employer match" />
+              <Num label="401k + Trad IRA" value={tradBal} onChange={own(setTradBal)} />
+              <Num label="Contribution /yr" value={tradCon} onChange={own(setTradCon)} hint="incl. employer match" />
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <Num label="Roth balance" value={rothBal} onChange={setRothBal} />
-              <Num label="…of which basis" value={rothBasis} onChange={setRothBasis} hint="your contributions" />
-              <Num label="Contribution /yr" value={rothCon} onChange={setRothCon} />
+              <Num label="Roth balance" value={rothBal} onChange={own(setRothBal)} />
+              <Num label="…of which basis" value={rothBasis} onChange={own(setRothBasis)} hint="your contributions" />
+              <Num label="Contribution /yr" value={rothCon} onChange={own(setRothCon)} />
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <Num label="Brokerage" value={brokBal} onChange={setBrokBal} />
-              <Num label="Cost basis %" value={brokBasisPct} onChange={setBrokBasisPct} hint="unrealized-gain share" />
-              <Num label="Contribution /yr" value={brokCon} onChange={setBrokCon} />
+              <Num label="Brokerage" value={brokBal} onChange={own(setBrokBal)} />
+              <Num label="Cost basis %" value={brokBasisPct} onChange={own(setBrokBasisPct)} hint="unrealized-gain share" />
+              <Num label="Contribution /yr" value={brokCon} onChange={own(setBrokCon)} />
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              <Num label="HSA" value={hsaBal} onChange={setHsaBal} />
-              <Num label="Contribution /yr" value={hsaCon} onChange={setHsaCon} />
-              <Num label="Medical $/yr" value={hsaMed} onChange={setHsaMed} hint="qualified expenses" />
+              <Num label="HSA" value={hsaBal} onChange={own(setHsaBal)} />
+              <Num label="Contribution /yr" value={hsaCon} onChange={own(setHsaCon)} />
+              <Num label="Medical $/yr" value={hsaMed} onChange={own(setHsaMed)} hint="qualified expenses" />
             </div>
           </div>
         </FoldingCard>
@@ -456,8 +469,27 @@ export default function Retirement() {
       )}
       {error && <ErrorNote message={error} />}
 
-      {result && valid && (
+      {result && valid && !ownNumbers && !showExample && (
+        <div className="rounded-surface border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+          <p>
+            <b>Enter your balances to see whether your plan works.</b> The account balances
+            in <b>Accounts</b> are sample numbers ({fmtMoney(Number(tradBal) + Number(rothBal) + Number(brokBal) + Number(hsaBal))} invested),
+            not yours, so Ikid won't say whether they'd last.
+            {prefill?.available ? " You can also use the balances from Net Worth." : ""}
+          </p>
+          <button className="btn-ghost mt-2 !px-0 text-xs" onClick={() => setShowExample(true)}>
+            Show the example plan
+          </button>
+        </div>
+      )}
+
+      {result && valid && (ownNumbers || showExample) && (
         <>
+          {!ownNumbers && (
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+              Example plan, on sample balances: not yours
+            </p>
+          )}
           {/* Verdict */}
           <div
             className={`rounded-surface border p-4 text-sm ${

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Retirement no longer says your plan works before you've entered it**
+
+- The Retirement planner opened with sample balances ($425,000 across a 401k, Roth, brokerage and HSA) in a folded-away Accounts card, put your real spending next to them, and announced "✅ The plan works… $6,472,384 left". Now Accounts opens with the sample balances in view, and instead of a verdict it says: "Enter your balances to see whether your plan works." The verdict appears once you type a balance or contribution, load a saved plan, or use your balances from Net Worth. **Show the example plan** still shows the sample, labelled as one.
+
 **Average savings count the months you have, not empty ones**
 
 - Analytics and Reports worked out "Avg monthly savings", the savings rate, yearly savings and the emergency-fund target over the last eleven months, empty ones included. After a first statement, Ikid in a browser showed "Avg monthly savings $0.00, savings rate 0%" next to a dashboard saying 63%, and the installed app showed a month's savings divided by eleven ($373.82 instead of $4,112.01). They now average over the finished months that have data, the same rule the Planner already used, shared by both versions.
