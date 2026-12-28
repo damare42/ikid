@@ -12,6 +12,7 @@ import { fmtDate, fmtMoney, fmtMonth, fmtMonthLong, fmtSigned, fmtSignedCompact,
 import { Badge, Card, ErrorNote, Modal, ProgressBar, Spinner, StatCard } from "../components/ui";
 import { MonthBreakdownModal } from "../components/MonthBreakdownModal";
 import { legendLabel, useChartColors } from "../lib/chartColors";
+import { txnCardAccount, txnCardTitle } from "../lib/phoneUi";
 
 interface CspBucket {
   key: string;
@@ -616,10 +617,37 @@ export default function Dashboard() {
 
       {/* Recent transactions */}
       <Card title="Recent Transactions">
-        <div className="overflow-x-auto">
-          {/* Scrolls sideways rather than squashing. On a phone these columns are
-              wider than the screen, and a table that drags the whole page into
-              horizontal scrolling is the worse of the two failures. */}
+        {/* Phones get the same rows as Transactions: merchant and amount on one
+            line, the rest underneath. The table below was 560px in a 316px
+            scroller, so the amount, the one thing you came to read, was off
+            screen. */}
+        <ul className="-mx-4 divide-y divide-slate-100 border-t border-slate-100 sm:hidden dark:divide-slate-800 dark:border-slate-800">
+          {s.recentTransactions.map((t) => {
+            const acct = txnCardAccount(t);
+            return (
+              <li key={t.id} className="px-4 py-2.5">
+                <span className="flex items-baseline gap-3">
+                  <span className="min-w-0 flex-1 truncate font-semibold" title={t.description}>{txnCardTitle(t)}</span>
+                  <span className={`shrink-0 font-semibold tabular-nums ${t.amount > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
+                    {fmtSigned(t.amount)}
+                  </span>
+                </span>
+                <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[13px] text-slate-600 dark:text-slate-400">
+                  <span className="whitespace-nowrap">{fmtDate(t.date)}</span>
+                  {t.category && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span aria-hidden="true">·</span><Badge color={t.category.color}>{t.category.name}</Badge>
+                    </span>
+                  )}
+                  <span className={`min-w-0 ${acct.unassigned ? "text-amber-600 dark:text-amber-400" : ""}`}>
+                    <span aria-hidden="true">· </span>{acct.label}
+                  </span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="hidden overflow-x-auto sm:block">
           <table className="w-full">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800">
@@ -633,7 +661,9 @@ export default function Dashboard() {
                   <td className="td whitespace-nowrap">{fmtDate(t.date)}</td>
                   <td className="td">{t.merchant?.name ?? t.description}</td>
                   <td className="td">{t.category && <Badge color={t.category.color}>{t.category.name}</Badge>}</td>
-                  <td className="td text-slate-500">{t.account?.name ?? "—"}</td>
+                  <td className="td text-slate-500">
+                    <span className="block max-w-[11rem] truncate" title={t.account?.name}>{t.account?.name ?? "—"}</span>
+                  </td>
                   <td className={`td text-right tabular-nums ${t.amount > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}`}>
                     {fmtSigned(t.amount)}
                   </td>
