@@ -6,6 +6,7 @@
  * are imported from `analyticsTypes.ts` rather than restated, because those are
  * the ones that would make the demo quietly lie if they drifted.
  */
+import { savingsSummary } from "@engine/scenarios.js";
 import type { DashboardSummary, MonthlyPoint, TransactionDTO } from "@shared/types";
 import {
   isExpense, isIncome, isInvestment, monthKeyOf, round2, type SlimTxn,
@@ -319,28 +320,7 @@ route("GET /api/analytics/month-breakdown", ({ query }) => {
   };
 });
 
-route("GET /api/analytics/savings", () => {
-  const series = monthlySeries(12);
-  const complete = series.slice(0, -1);
-  const src = complete.length > 0 ? complete : series;
-  const savings = src.map((p) => p.savings);
-  const avg = savings.length ? savings.reduce((s, v) => s + v, 0) / savings.length : 0;
-  const totalIncome = src.reduce((s, p) => s + p.income, 0);
-  const totalSavings = src.reduce((s, p) => s + p.savings, 0);
-  const avgMonthlyExpenses = src.length ? src.reduce((s, p) => s + p.expenses, 0) / src.length : 0;
-  const best = src.reduce((a, b) => (b.savings > a.savings ? b : a), src[0]);
-  const worst = src.reduce((a, b) => (b.savings < a.savings ? b : a), src[0]);
-  return {
-    series,
-    averageMonthlySavings: round2(avg),
-    savingsRate: totalIncome > 0 ? round2((totalSavings / totalIncome) * 100) / 100 : 0,
-    highestMonth: best,
-    lowestMonth: worst,
-    estimatedYearlySavings: round2(avg * 12),
-    emergencyFundTarget: round2(avgMonthlyExpenses * 6),
-    avgMonthlyExpenses: round2(avgMonthlyExpenses),
-  };
-});
+route("GET /api/analytics/savings", () => savingsSummary(monthlySeries(12), monthKeyOf(clockNow())));
 
 // ---------------------------------------------------------------------------
 // Dashboard

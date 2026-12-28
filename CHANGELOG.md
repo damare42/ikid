@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Average savings count the months you have, not empty ones**
+
+- Analytics and Reports worked out "Avg monthly savings", the savings rate, yearly savings and the emergency-fund target over the last eleven months, empty ones included. After a first statement, Ikid in a browser showed "Avg monthly savings $0.00, savings rate 0%" next to a dashboard saying 63%, and the installed app showed a month's savings divided by eleven ($373.82 instead of $4,112.01). They now average over the finished months that have data, the same rule the Planner already used, shared by both versions.
+
 **App lock: loose ends**
 
 - In Settings, cancelling "This backup is locked" (or pressing Escape) puts

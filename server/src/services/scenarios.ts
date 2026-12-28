@@ -491,6 +491,56 @@ export function statsFromSeries(text: string, series: MonthTotals[]): ScenarioRe
 }
 
 /**
+ * The months a "per month" average is taken over, for the Planner, Analytics
+ * and Reports alike.
+ *
+ *  - Not the month we're in: it isn't finished. (Only that one: the server's
+ *    series ends on it, the browser's used to end on the newest data, and
+ *    dropping the last month unconditionally threw away someone's only
+ *    imported month.)
+ *  - Not months with no income or spending: months before someone's data
+ *    starts would drag every average toward $0.
+ *  - Nothing finished yet (only this month has data): what there is, rather
+ *    than an average of empty months.
+ */
+export function averagingMonths<T extends MonthTotals>(
+  series: T[],
+  currentMonth: string = new Date().toISOString().slice(0, 7),
+): T[] {
+  const lastIsPartial = series.length > 0 && series[series.length - 1].month === currentMonth;
+  const complete = lastIsPartial ? series.slice(0, -1) : series;
+  const isActive = (p: MonthTotals) => p.income > 0 || p.expenses > 0;
+  const active = complete.filter(isActive);
+  const activeAny = series.filter(isActive);
+  return active.length > 0 ? active : activeAny.length > 0 ? activeAny : complete.length > 0 ? complete : series;
+}
+
+/** Analytics' and Reports' savings figures, over `averagingMonths`. */
+export function savingsSummary<T extends MonthTotals>(series: T[], currentMonth?: string) {
+  const src = averagingMonths(series, currentMonth);
+  const n = src.length;
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  const total = (k: "income" | "expenses" | "savings") => src.reduce((s, p) => s + p[k], 0);
+  const avg = n ? total("savings") / n : 0;
+  const avgMonthlyExpenses = n ? total("expenses") / n : 0;
+  const none = { month: "-", income: 0, expenses: 0, savings: 0 } as MonthTotals;
+  const best = src.reduce<MonthTotals>((a, b) => (b.savings > a.savings ? b : a), src[0] ?? none);
+  const worst = src.reduce<MonthTotals>((a, b) => (b.savings < a.savings ? b : a), src[0] ?? none);
+  return {
+    series,
+    /** How many months the averages cover, so a page can say so. */
+    monthsAveraged: n,
+    averageMonthlySavings: r2(avg),
+    savingsRate: total("income") > 0 ? r2((total("savings") / total("income")) * 100) / 100 : 0,
+    highestMonth: best,
+    lowestMonth: worst,
+    estimatedYearlySavings: r2(avg * 12),
+    emergencyFundTarget: r2(avgMonthlyExpenses * 6),
+    avgMonthlyExpenses: r2(avgMonthlyExpenses),
+  };
+}
+
+/**
  * Averages from a month series — the arithmetic half of `buildProfile`.
  *
  * Split out for the same reason as `runScenario`: the demo has its own series
@@ -503,19 +553,7 @@ export function profileAverages(
   avgMonthlyIncome: number; avgMonthlyExpenses: number; avgMonthlySavings: number;
   savingsRate: number; monthsOfData: number;
 } {
-  // Only the month we're in is unfinished. The server's series ends there, but
-  // the browser's ends at the latest month with data — dropping that one
-  // unconditionally threw away someone's only imported month and planned on $0.
-  const lastIsPartial = series.length > 0 && series[series.length - 1].month === currentMonth;
-  const complete = lastIsPartial ? series.slice(0, -1) : series;
-  // Months before the user's data starts have no activity and would drag the
-  // averages toward zero.
-  const isActive = (p: MonthTotals) => p.income > 0 || p.expenses > 0;
-  const active = complete.filter(isActive);
-  // Nothing finished yet (only this month has data): use what there is rather
-  // than an average of empty months.
-  const activeAny = series.filter(isActive);
-  const src = active.length > 0 ? active : activeAny.length > 0 ? activeAny : complete.length > 0 ? complete : series;
+  const src = averagingMonths(series, currentMonth);
   const n = Math.max(1, src.length);
   const avgIncome = src.reduce((s, p) => s + p.income, 0) / n;
   const avgExpenses = src.reduce((s, p) => s + p.expenses, 0) / n;
