@@ -7,7 +7,7 @@
 import { prisma } from "../lib/prisma.js";
 import { logger } from "../lib/logger.js";
 import { monthlySeries, categoryBreakdown } from "./analyticsService.js";
-import { addMonths, endOfDay, today } from "./calendar.js";
+import { addMonths, endOfDay, monthKeyOf, today } from "./calendar.js";
 import {
   parseStatsIntent, profileAverages, statsFromSeries, type Profile, type ScenarioResult,
 } from "./scenarios.js";
@@ -26,7 +26,7 @@ export async function buildProfile(windowMonths = 12): Promise<Profile> {
   const series = await monthlySeries(Math.min(25, windowMonths + 1));
   // Dropping the partial month and ignoring inactive ones is arithmetic the
   // demo has to do identically, so it lives in the engine.
-  const averages = profileAverages(series);
+  const averages = profileAverages(series, monthKeyOf(today()));
   const n = averages.monthsOfData;
 
   // Current housing cost: average Housing/Rent/Mortgage spend over the window

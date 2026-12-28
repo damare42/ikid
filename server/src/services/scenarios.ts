@@ -14,7 +14,25 @@ export interface Profile {
   avgHousingCost: number; // current rent/housing spend per month
   liquidSavings: number; // proxy: sum of goal balances (user can override in chat)
   monthsOfData: number;
+  /** The months the averages cover (see `averagingMonths`), or null with no data. */
+  window?: AverageWindow | null;
 }
+
+/** First and last month ("YYYY-MM") an average covers, and how many months. */
+export interface AverageWindow {
+  from: string;
+  to: string;
+  months: number;
+}
+
+/**
+ * How many finished months "a usual month" looks back over, everywhere: the
+ * Planner, Analytics, Reports and Bills. Long enough to absorb one lumpy month
+ * (an annual renewal, December), short enough that last quarter's pay rise
+ * isn't averaged away by the year before. One number, so the pages can't
+ * disagree about what someone saves in a month.
+ */
+export const USUAL_MONTHS = 6;
 
 export interface ScenarioResult {
   title: string;
@@ -491,17 +509,19 @@ export function statsFromSeries(text: string, series: MonthTotals[]): ScenarioRe
 }
 
 /**
- * The months a "per month" average is taken over, for the Planner, Analytics
- * and Reports alike.
+ * The months a "per month" average is taken over, for the Planner, Analytics,
+ * Reports and Bills alike ("a usual month").
  *
  *  - Not the month we're in: it isn't finished. (Only that one: the server's
  *    series ends on it, the browser's used to end on the newest data, and
  *    dropping the last month unconditionally threw away someone's only
  *    imported month.)
+ *  - Only the last USUAL_MONTHS finished calendar months, the months Bills
+ *    always used, so every page answers "what do I save a month" alike.
  *  - Not months with no income or spending: months before someone's data
  *    starts would drag every average toward $0.
- *  - Nothing finished yet (only this month has data): what there is, rather
- *    than an average of empty months.
+ *  - Nothing in that window (data stopped a while ago, or only this month has
+ *    data): the newest months there are, rather than an average of empty ones.
  */
 export function averagingMonths<T extends MonthTotals>(
   series: T[],
@@ -510,15 +530,29 @@ export function averagingMonths<T extends MonthTotals>(
   const lastIsPartial = series.length > 0 && series[series.length - 1].month === currentMonth;
   const complete = lastIsPartial ? series.slice(0, -1) : series;
   const isActive = (p: MonthTotals) => p.income > 0 || p.expenses > 0;
-  const active = complete.filter(isActive);
-  const activeAny = series.filter(isActive);
-  return active.length > 0 ? active : activeAny.length > 0 ? activeAny : complete.length > 0 ? complete : series;
+  const recent = complete.filter((p) => monthsBetween(p.month, currentMonth) <= USUAL_MONTHS);
+  const active = recent.filter(isActive);
+  const activeAny = series.filter(isActive).slice(-USUAL_MONTHS);
+  return active.length > 0 ? active : activeAny.length > 0 ? activeAny : complete.length > 0 ? complete.slice(-USUAL_MONTHS) : series;
+}
+
+/** Whole months from `a` to `b` ("YYYY-MM"): "2026-06" to "2026-12" is 6. */
+function monthsBetween(a: string, b: string): number {
+  const n = (k: string) => Number(k.slice(0, 4)) * 12 + Number(k.slice(5, 7));
+  return n(b) - n(a);
+}
+
+/** The window an average covers, for a page to print ("Jun–Nov 2026"). */
+export function averageWindow(months: readonly { month: string }[]): AverageWindow | null {
+  if (months.length === 0) return null;
+  return { from: months[0].month, to: months[months.length - 1].month, months: months.length };
 }
 
 /** Analytics' and Reports' savings figures, over `averagingMonths`. */
 export function savingsSummary<T extends MonthTotals>(series: T[], currentMonth?: string) {
   const src = averagingMonths(series, currentMonth);
   const n = src.length;
+  const active = src.filter((p) => p.income > 0 || p.expenses > 0);
   const r2 = (x: number) => Math.round(x * 100) / 100;
   const total = (k: "income" | "expenses" | "savings") => src.reduce((s, p) => s + p[k], 0);
   const avg = n ? total("savings") / n : 0;
@@ -530,6 +564,7 @@ export function savingsSummary<T extends MonthTotals>(series: T[], currentMonth?
     series,
     /** How many months the averages cover, so a page can say so. */
     monthsAveraged: n,
+    window: averageWindow(active),
     averageMonthlySavings: r2(avg),
     savingsRate: total("income") > 0 ? r2((total("savings") / total("income")) * 100) / 100 : 0,
     highestMonth: best,
@@ -551,7 +586,7 @@ export function profileAverages(
   currentMonth: string = new Date().toISOString().slice(0, 7),
 ): {
   avgMonthlyIncome: number; avgMonthlyExpenses: number; avgMonthlySavings: number;
-  savingsRate: number; monthsOfData: number;
+  savingsRate: number; monthsOfData: number; window: AverageWindow | null;
 } {
   const src = averagingMonths(series, currentMonth);
   const n = Math.max(1, src.length);
@@ -564,6 +599,7 @@ export function profileAverages(
     avgMonthlySavings: r2(avgIncome - avgExpenses),
     savingsRate: avgIncome > 0 ? r2((avgIncome - avgExpenses) / avgIncome) : 0,
     monthsOfData: n,
+    window: averageWindow(src.filter((p) => p.income > 0 || p.expenses > 0)),
   };
 }
 

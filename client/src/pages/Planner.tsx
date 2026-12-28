@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../lib/api";
-import { fmtMoney, fmtMonth } from "../lib/format";
+import { averageOf, fmtMoney, fmtMonth } from "../lib/format";
 import { Card } from "../components/ui";
 import { legendLabel, useChartColors } from "../lib/chartColors";
 
@@ -27,6 +27,7 @@ interface PlannerStatus {
     savingsRate: number;
     liquidSavings: number;
     monthsOfData: number;
+    window?: { from: string; to: string; months: number } | null;
   };
   ollama: { available: boolean; model: string; reason?: string };
 }
@@ -237,7 +238,8 @@ export default function Planner() {
                   Planner, with the actual fault three layers away in an
                   endpoint. One bad field should cost one sentence. */}
               {profileNumbers &&
-                ` — ${fmtMoney(profileNumbers.avgMonthlyIncome)}/mo income, ${fmtMoney(profileNumbers.avgMonthlyExpenses)}/mo expenses, ${fmtMoney(profileNumbers.avgMonthlySavings)}/mo saved`}
+                ` — ${fmtMoney(profileNumbers.avgMonthlyIncome)}/mo income, ${fmtMoney(profileNumbers.avgMonthlyExpenses)}/mo expenses, ${fmtMoney(profileNumbers.avgMonthlySavings)}/mo saved` +
+                  (profileNumbers.window ? ` (${averageOf(profileNumbers.window)})` : "")}
               . Ask about a house, car, wedding, moving, a career break, or income/expense changes.
             </p>
             <div className="flex max-w-lg flex-wrap justify-center gap-2">

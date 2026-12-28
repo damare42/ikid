@@ -7,6 +7,7 @@
  * queries and delegates here, so there is one implementation of the maths.
  */
 import { round2, subMoney, sumBy, sumMoney, toCents } from "./money.js";
+import { USUAL_MONTHS } from "./scenarios.js";
 import type {
   BillCadence,
   BillConfidence,
@@ -648,12 +649,16 @@ export interface MonthlyNetPoint {
  */
 export function averageMonthlySurplus(
   points: readonly MonthlyNetPoint[],
-  months = 6,
-): { average: number; monthsUsed: number } {
+  months = USUAL_MONTHS,
+): { average: number; monthsUsed: number; window: { from: string; to: string } | null } {
   const used = points.slice(-months);
-  if (used.length === 0) return { average: 0, monthsUsed: 0 };
+  if (used.length === 0) return { average: 0, monthsUsed: 0, window: null };
   const total = sumMoney(used.map((p) => subMoney(p.income, p.expenses)));
-  return { average: round2(total / used.length), monthsUsed: used.length };
+  return {
+    average: round2(total / used.length),
+    monthsUsed: used.length,
+    window: { from: used[0].month, to: used[used.length - 1].month },
+  };
 }
 
 // ---------------------------------------------------------------- summary
@@ -697,7 +702,7 @@ export function buildBillsSummary(
     bills.flatMap((b) => b.upcoming.filter((o) => o.overdue).map((o) => o.amount)),
   );
 
-  const { average, monthsUsed } = averageMonthlySurplus(opts.monthly);
+  const { average, monthsUsed, window } = averageMonthlySurplus(opts.monthly);
   const surplusForHorizon =
     monthsUsed > 0 ? round2((average * opts.horizonDays) / (365.25 / 12)) : null;
   const pctOfSurplus =
@@ -721,6 +726,7 @@ export function buildBillsSummary(
     overdueTotal,
     avgMonthlySurplus: average,
     surplusMonths: monthsUsed,
+    surplusWindow: window,
     surplusForHorizon,
     pctOfSurplus,
     monthlyCommitted: sumBy(bills, (b) => b.monthlyEquivalent),
