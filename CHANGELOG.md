@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+**App lock: loose ends**
+
+- In Settings, cancelling "This backup is locked" (or pressing Escape) puts
+  the cursor back on the restore button you used, as on the welcome screen
+  and the lock screen.
+- "Start over" and restoring over locked data keep the last three locked
+  copies aside, not just the latest. Starting over a second time no longer
+  replaces the first copy. A copy kept by an earlier version is kept too.
+- If turning App lock on or off, or changing the phrase, fails and putting
+  things back fails too, Ikid now checks what's saved straight away instead
+  of carrying on as if nothing happened. If the change was saved intact
+  after all, Ikid carries on with it. If not, Ikid goes read-only, says the
+  saved data is damaged and to restore a backup file, and never saves over
+  it.
+- When Ikid can't read the data saved in this browser, the read-only notice
+  now has a **Restore a backup file** button, and the restore works: before,
+  the message said to restore a backup but every change was refused. The
+  damaged data is kept aside first, exactly as it was. A locked backup asks
+  for its phrase or code and keeps its lock. Adding a backup to what's there
+  stays off, and data saved by a newer version of Ikid is still never
+  replaced.
+- A plain (unlocked) backup restored over locked or damaged locked data now says that App lock is off, and that it can be turned on again in Settings.
+
 **Ikid in a browser knows what today is**
 
 - Ikid in a browser took the date of your newest transaction as "today". Import November's statement in December and the dashboard still said "November 2026, month to date", the spending plan held back its verdict for November, the year to date stopped at your last import, and Budgets opened on November. It now uses today's date, as the installed app always has, so a finished month reads as finished. "Observed through" on Bills, recurring charges and the reconcile date still go by your newest transaction, and the hosted demo still treats its newest sample day as today.

@@ -129,6 +129,11 @@ export const LOCKED_FILE_NEWER =
 /** Restored into the browser app with the file's lock taken on (spec §4). */
 export const RESTORED_LOCKED_TAIL = "App lock is on, with the same unlock phrase as this backup.";
 export const RESTORED_LOCKED = `Restored. ${RESTORED_LOCKED_TAIL}`;
+/** A plain (unlocked) backup restored over locked data: the lock went with it. */
+export const RESTORED_LOCK_OFF_TAIL = "This backup wasn't locked, so App lock is now off. You can turn it on again in Settings.";
+export function restoredLockOffLine(restoredLine: string): string {
+  return `${restoredLine} ${RESTORED_LOCK_OFF_TAIL}`;
+}
 /** The message once the restored data opens: what was restored (settingsCopy `restoredLine`), then the lock. */
 export function restoredLockedLine(restoredLine: string): string {
   return `${restoredLine} ${RESTORED_LOCKED_TAIL}`;

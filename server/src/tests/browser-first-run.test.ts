@@ -198,7 +198,7 @@ describe("saved data this page can't use still wins", () => {
       generation: async () => { throw new Error("UnknownError"); },
       clear: async () => { throw new Error("must not clear"); },
       keepAside: async () => { throw new Error("must not write"); },
-      keptAside: async () => null,
+      keptAside: async () => [],
     };
     setPersistBackend(broken);
     await ready();

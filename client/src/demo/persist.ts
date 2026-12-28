@@ -83,7 +83,7 @@ export type SaveOutcome = { ok: true } | { ok: false; storedGeneration: number |
 export type StoredRecord = Snapshot | LockedEnvelope;
 
 /**
- * The record kept aside before "Start over" or a restore replaced locked
+ * A record kept aside before "Start over" or a restore replaced locked
  * data (phase3-spec §3 J5), exactly as it was stored. No screen opens it in
  * this version; it is kept so a later one can, if the phrase turns up.
  * Wrapped, so it has no `generation` of its own: it is never mistaken for
@@ -92,6 +92,35 @@ export type StoredRecord = Snapshot | LockedEnvelope;
 export interface KeptAside {
   keptAt: string;
   record: StoredRecord;
+}
+
+/**
+ * How many copies are kept aside. A second "Start over" (or restore over
+ * locked data) used to replace the first copy; now the last few are kept,
+ * so locking afresh, forgetting again and starting over again doesn't lose
+ * the first data for good.
+ */
+export const KEPT_ASIDE_COPIES = 3;
+
+const isKeptAside = (v: unknown): v is KeptAside =>
+  isObject(v) && typeof v.keptAt === "string" && "record" in v && v.record != null;
+
+/**
+ * The copies kept aside, newest first and at most `KEPT_ASIDE_COPIES`:
+ * `list` as stored, plus `legacy` — the one copy a build from before the
+ * list kept under its own key — merged in by when it was kept. Anything
+ * that isn't a copy is dropped. Pure; both backends use it.
+ */
+export function keptAsideList(list: unknown, legacy?: unknown): KeptAside[] {
+  const copies = (Array.isArray(list) ? list : []).filter(isKeptAside);
+  if (isKeptAside(legacy)) copies.push(legacy);
+  // ISO times sort as strings; the sort is stable, so equal times keep their order.
+  return copies.sort((a, b) => (a.keptAt < b.keptAt ? 1 : a.keptAt > b.keptAt ? -1 : 0)).slice(0, KEPT_ASIDE_COPIES);
+}
+
+/** `record` kept aside now, in front of `copies` (newest first), the oldest past the limit dropped. */
+export function withKeptAside(copies: KeptAside[], record: StoredRecord): KeptAside[] {
+  return [{ keptAt: new Date().toISOString(), record }, ...copies].slice(0, KEPT_ASIDE_COPIES);
 }
 
 export interface PersistBackend {
@@ -111,12 +140,13 @@ export interface PersistBackend {
   generation(): Promise<number | null>;
   clear(): Promise<void>;
   /**
-   * The second record: put `record` aside, under its own key, replacing
-   * whatever was kept aside before. The current record is untouched.
+   * The second record: put `record` aside, under its own key, in front of
+   * the copies kept before; past `KEPT_ASIDE_COPIES`, the oldest goes. The
+   * current record is untouched.
    */
   keepAside(record: StoredRecord): Promise<void>;
-  /** What was last kept aside, or `null`. */
-  keptAside(): Promise<KeptAside | null>;
+  /** The copies kept aside, newest first; empty when there are none. */
+  keptAside(): Promise<KeptAside[]>;
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -301,7 +331,9 @@ export type LockState = "off" | "locked" | "unlocked";
  *                stored again. `generation` is the one holding this page's
  *                data now (the one it had, or the restored copy's), `null`
  *                when that can't be said (another tab wrote meanwhile, or
- *                the restore failed too).
+ *                the restore failed too). After `null`, what's stored is
+ *                checked on the next `load` before anything is written
+ *                over it: see `encryptedBackend`.
  */
 export type ChangeLockOutcome =
   | { ok: true; generation: number }
@@ -323,8 +355,9 @@ export interface EncryptedBackend extends PersistBackend {
    * Give up on what's stored being locked: drop the key and stop refusing
    * plain saves, so the next save can replace the locked record (still
    * through the compare-and-set). Only for "Start over" and a restore over
-   * locked data, once the locked record is safely kept aside. A read that
-   * finds it still locked turns the lock back on.
+   * locked data, or a restore over data that can't be read, once the
+   * record is safely kept aside. A read that finds it still locked turns
+   * the lock back on.
    */
   forget(): void;
   /**
@@ -380,11 +413,23 @@ export interface EncryptedBackend extends PersistBackend {
  *
  * Which mode it is in follows what it last read: a locked record turns it
  * on, a plain snapshot (another tab turned the lock off) turns it off.
+ *
+ * After a change of lock that couldn't be vouched for (`failed` with
+ * `generation: null`: the new form was written, or may have been, and
+ * putting the old one back failed too), nothing stored is trusted until
+ * it is checked. Until the next `load` succeeds, saves are refused; that
+ * `load` takes the record only if it round-trips — the new form or the old
+ * one, exactly this page's data at its generation; or a record of another
+ * tab's, plain or opening with either key. Anything else throws
+ * `LockedDataDamagedError`: the page goes read-only and the record is
+ * never written over.
  */
 export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
   let key: LockKey | null = null;
   /** The stored record is locked (as of the last read or the last unlock). */
   let lockOn = false;
+  /** A change of lock neither landed nor was undone, as far as it could tell: check what's stored before using it. */
+  let unverified: { snapshot: Snapshot; g: number; from: LockKey | null; to: LockKey | null } | null = null;
 
   /** `snapshot` at generation `g`, as stored with `k` (plain when `null`). */
   const recordFor = async (k: LockKey | null, snapshot: Snapshot, g: number): Promise<StoredRecord> =>
@@ -409,6 +454,9 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
 
   /** The verified migration behind `turnOn`, `rekey` and `turnOff`: from the key held to `to`. */
   async function changeLock(to: LockKey | null, snapshot: Snapshot, expected: number | null): Promise<ChangeLockOutcome> {
+    if (unverified) {
+      return { ok: false, reason: "failed", error: "The saved data hasn't been checked yet.", generation: null };
+    }
     const from = key;
     const g = (expected ?? 0) + 1;
     let record: StoredRecord;
@@ -432,14 +480,18 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
       error = message(e, "Couldn't save to browser storage.");
     }
     // Put back what was there, from memory: plain, or locked with the old key.
+    const unknown = (): ChangeLockOutcome => {
+      unverified = { snapshot, g, from, to };
+      return { ok: false, reason: "failed", error, generation: null };
+    };
     let stored: number | null;
     try {
       stored = await inner.generation();
     } catch {
-      return { ok: false, reason: "failed", error, generation: null };
+      return unknown();
     }
     if (stored === expected) return { ok: false, reason: "failed", error, generation: expected };
-    if (stored !== g) return { ok: false, reason: "failed", error, generation: null };
+    if (stored !== g) return unknown();
     try {
       const back = await recordFor(from, snapshot, g + 1);
       const out = await inner.save(back, g);
@@ -449,7 +501,38 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     } catch {
       // Fall through: what's stored now can't be vouched for.
     }
-    return { ok: false, reason: "failed", error, generation: null };
+    return unknown();
+  }
+
+  /**
+   * After `unknown()` above: whether `raw` can be used, and with which key.
+   * This page's own generations must be exactly its data in the form
+   * written there — the new form at `g`, the old one at `g + 1`. Any other
+   * generation is another tab's: plain, or opening with one of the two keys
+   * (the envelope's header is authenticated, so its slots are checked too).
+   * Throws rather than say what the record holds.
+   */
+  async function checkUnverified(raw: unknown): Promise<void> {
+    const u = unverified!;
+    const take = (k: LockKey | null) => {
+      unverified = null;
+      key = k;
+      lockOn = k != null;
+    };
+    if (raw == null) return take(u.from);
+    const at = generationOf(raw);
+    if (at === u.g) {
+      if (await holds(raw, u.to, u.snapshot, u.g)) return take(u.to);
+    } else if (at === u.g + 1) {
+      if (await holds(raw, u.from, u.snapshot, u.g + 1)) return take(u.from);
+    } else if (!isLockedEnvelope(raw)) {
+      return take(null);
+    } else {
+      for (const k of [u.to, u.from]) {
+        if (k && (raw as LockedEnvelope).keyId === k.keyId && (await openWithKey(k, raw)).ok) return take(k);
+      }
+    }
+    throw new LockedDataDamagedError("Changing App lock failed, and the saved data couldn't be checked afterwards.");
   }
 
   return {
@@ -461,6 +544,8 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     forget() {
       key = null;
       lockOn = false;
+      // Given up on, so nothing left to check either (see `checkUnverified`).
+      unverified = null;
     },
     adopt(next) {
       if (key || lockOn) throw new Error("App lock is already on.");
@@ -485,6 +570,7 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
     },
     async load() {
       const raw = await inner.load();
+      if (unverified) await checkUnverified(raw);
       if (raw == null) return null;
       if (!isLockedEnvelope(raw)) {
         // A plain snapshot: the lock is off (turned off in another tab, if
@@ -513,6 +599,8 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
       throw new LockedDataDamagedError("error" in out ? out.error : "The locked data is damaged.");
     },
     async save(record, expectedGeneration) {
+      // Nothing goes over a record that hasn't been checked (see `checkUnverified`).
+      if (unverified) throw new LockedSaveError("Ikid is checking the saved data, so nothing was saved.");
       if (isLockedEnvelope(record)) return inner.save(record, expectedGeneration);
       if (!key) {
         if (lockOn) throw new LockedSaveError("Ikid is locked, so nothing was saved.");
@@ -550,6 +638,7 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
       await inner.clear();
       key = null;
       lockOn = false;
+      unverified = null;
     },
     keepAside: (record) => inner.keepAside(record),
     keptAside: () => inner.keptAside(),
@@ -567,8 +656,18 @@ export function encryptedBackend(inner: PersistBackend): EncryptedBackend {
 const DB_NAME = STORAGE.database;
 const OBJECT_STORE = "snapshots";
 const KEY = "current";
-/** The second record: what "Start over" or a restore kept aside (see `KeptAside`). */
-const ASIDE_KEY = "keptAside";
+/**
+ * The second record: the copies "Start over" or a restore kept aside, as a
+ * list (see `KeptAside`). An array, so it has no `generation` and is never
+ * in the generation index.
+ */
+const ASIDE_KEY = "keptAsideCopies";
+/**
+ * Where a build from before the list kept its one copy. Read into the list,
+ * and deleted once the list is written; an older cached page that writes it
+ * again is merged in the same way next time.
+ */
+const LEGACY_ASIDE_KEY = "keptAside";
 /**
  * Index on the snapshot's `generation`, so the cheap check before a change —
  * and the check inside a save — reads one number rather than structured-
@@ -645,6 +744,15 @@ function readGeneration(s: IDBObjectStore, done: (g: number | null) => void): vo
   };
 }
 
+/** The copies kept aside, read inside an open transaction: the list and any single copy from an older build. */
+function readKeptAside(s: IDBObjectStore, done: (copies: KeptAside[]) => void): void {
+  const list = s.get(ASIDE_KEY);
+  list.onsuccess = () => {
+    const legacy = s.get(LEGACY_ASIDE_KEY);
+    legacy.onsuccess = () => done(keptAsideList(list.result, legacy.result));
+  };
+}
+
 /**
  * Hold the cross-tab write lock while `run` does its work, where the browser
  * has Web Locks. Where it doesn't, run anyway: the compare-and-set inside the
@@ -680,13 +788,14 @@ export const indexedDbBackend: PersistBackend = {
   clear: () => tx<void>("readwrite", (s) => void s.delete(KEY)),
   keepAside: (record) =>
     withWriteLock(() =>
-      tx<void>("readwrite", (s) => void s.put({ keptAt: new Date().toISOString(), record } satisfies KeptAside, ASIDE_KEY)),
+      tx<void>("readwrite", (s) =>
+        readKeptAside(s, (copies) => {
+          s.put(withKeptAside(copies, record), ASIDE_KEY);
+          s.delete(LEGACY_ASIDE_KEY);
+        }),
+      ),
     ),
-  keptAside: () =>
-    tx<KeptAside | null>("readonly", (s, done) => {
-      const req = s.get(ASIDE_KEY);
-      req.onsuccess = () => done((req.result as KeptAside | undefined) ?? null);
-    }),
+  keptAside: () => tx<KeptAside[]>("readonly", readKeptAside),
 };
 
 /**
@@ -706,7 +815,7 @@ export function memoryBackend(): Omit<PersistBackend, "load"> & {
   load(): Promise<Snapshot | null>;
 } {
   let saved: StoredRecord | null = null;
-  let aside: KeptAside | null = null;
+  let aside: KeptAside[] = [];
   return {
     saves: 0,
     async load() {
@@ -729,10 +838,10 @@ export function memoryBackend(): Omit<PersistBackend, "load"> & {
       saved = null;
     },
     async keepAside(record) {
-      aside = structuredClone({ keptAt: new Date().toISOString(), record });
+      aside = withKeptAside(aside, structuredClone(record));
     },
     async keptAside() {
-      return aside ? structuredClone(aside) : null;
+      return structuredClone(aside);
     },
   };
 }
