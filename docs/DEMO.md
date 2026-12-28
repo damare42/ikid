@@ -1,7 +1,7 @@
 # The hosted demo, and Ikid in a browser
 
-**Live at [damare42.github.io/ikid/demo/](https://damare42.github.io/ikid/demo/)**
-(the demo) **and `…/ikid/app/`** (the app)
+**Live at [www.moneychecked.com/demo/](https://www.moneychecked.com/demo/)**
+(the demo) **and [www.moneychecked.com/app/](https://www.moneychecked.com/app/)** (the app)
 
 Nobody installs a personal finance app to evaluate it. The demo is the real
 application, running on two years of invented data, entirely inside the

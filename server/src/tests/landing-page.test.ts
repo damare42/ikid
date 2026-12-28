@@ -24,7 +24,21 @@ describe("landing page", () => {
   });
 
   it("the way to the installed Ikid says it's the advanced route", () => {
-    expect(html).toContain("Install the desktop version (advanced)");
+    expect(html).toContain("Install it yourself (advanced)");
     expect(html).not.toContain("Install it on your computer");
+    // No desktop installer is published yet, so the button can't promise one.
+    expect(html).not.toContain("Install the desktop version");
+  });
+
+  it("a card can shrink, so the install commands scroll inside it on a phone", () => {
+    // A grid item won't go below its content's width without this, and the
+    // clone command's <pre> pushed the page 74px wider than a 390px phone.
+    expect(css).toMatch(/\.card\{[^}]*min-width:0/);
+  });
+
+  it("doesn't tell people to sign up where nothing asks them to", () => {
+    // A local install and the browser app open straight away; only Docker asks.
+    expect(html).not.toMatch(/<li[^>]*>Sign up/);
+    expect(html).toContain("Node.js 20.19+");
   });
 });

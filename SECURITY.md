@@ -28,8 +28,11 @@ Only the latest released version receives security fixes.
 ## Threat model — what ikid is and isn't
 
 ikid is **local-first**: it runs on your machine (or a server you control) and
-stores everything in SQLite files on that machine. There is no ikid-operated
-backend, no cloud account, and no third-party analytics. See `docs/PRINCIPLES.md`.
+stores everything in SQLite files on that machine. **Ikid in a browser**
+(`/app/` on the project site) keeps everything in that browser's storage on
+that device instead; the site serves only the app's code. There is no
+ikid-operated backend holding data, no cloud account, and no third-party
+analytics. See `docs/PRINCIPLES.md`.
 
 **In scope**
 
@@ -39,7 +42,12 @@ backend, no cloud account, and no third-party analytics. See `docs/PRINCIPLES.md
 - Privilege escalation (a `user` gaining `admin` capability)
 - Injection, path traversal, or SSRF in the import pipeline (CSV/PDF parsing)
 - XSS in any rendered transaction/merchant/notes field
-- Anything that causes user financial data to leave the machine
+- Anything that causes user financial data to leave the machine (or, in the
+  browser app, the browser)
+- Reaching a local install from another device or website (it should answer
+  on this computer only unless `HOST` is set)
+- App lock in the browser app: reading locked data or a locked backup without
+  the unlock phrase or recovery code
 - Supply-chain issues in shipped dependencies
 
 **Out of scope**
@@ -50,6 +58,9 @@ backend, no cloud account, and no third-party analytics. See `docs/PRINCIPLES.md
 - Physical access to an unlocked machine
 - Denial of service against your own single-user instance
 - Vulnerabilities in Ollama (optional, user-installed, runs locally)
+- What App lock says on screen it doesn't cover (Settings → App lock → "What
+  App lock doesn't do"), such as someone who controls the site changing its
+  code, or malware and extensions in your browser
 - Missing hardening in a deployment that ignores `docs/DEPLOY-ONLINE.md` (for
   example, exposing the app to the internet without HTTPS or without
   `IKID_REQUIRE_AUTH=1`)
@@ -76,14 +87,24 @@ backend, no cloud account, and no third-party analytics. See `docs/PRINCIPLES.md
   every request is bound to the signed-in account, so a query cannot cross
   accounts. Admins can manage accounts but cannot read another account's
   financial data.
+- **Network:** a local install listens on `127.0.0.1` only. It refuses
+  requests whose `Host` isn't a local name or `IKID_ORIGIN` (blocking DNS
+  rebinding), and CORS allows only exact localhost origins or `IKID_ORIGIN`.
+  Docker sets `HOST=0.0.0.0` together with `IKID_REQUIRE_AUTH=1`.
+- **Restoring a database file** first checks that it's a sound Ikid database
+  (SQLite header, `integrity_check`, the expected tables), and keeps a
+  never-overwritten safety copy of the current one before replacing it.
 - **Errors** never leak stack traces, file paths, or credentials to the client
   (covered by tests in `server/src/tests/errors.test.ts`).
 - **Analytics**, when enabled, record feature events only — never amounts,
   merchants, categories, or any transaction content. Event names are validated
   against a strict slug pattern, so arbitrary text can't be smuggled in.
-- **Uploads** are parsed in memory. A statement's filename is stored as a label
-  and never used to build a filesystem path, so a crafted filename cannot
-  traverse directories or overwrite files. Uploads are capped at 25 MB.
+- **Uploads:** statements are parsed in memory. A database file being
+  restored is written to a temporary file whose name Ikid makes up, checked,
+  and always deleted. An uploaded filename is only ever a label, never part of
+  a filesystem path, so a crafted name cannot traverse directories or
+  overwrite files. Statements are capped at 25 MB and
+  database files at 200 MB.
 - **Rendering** goes through React's default escaping — there is no
   `dangerouslySetInnerHTML`, `innerHTML`, or `eval` anywhere in the codebase,
   so a malicious merchant name or memo in a statement cannot execute.
@@ -100,6 +121,8 @@ These properties aren't just claims — the suite fails if they regress:
 | Session cookie is HttpOnly + SameSite=Strict | `auth.test.ts` |
 | Analytics reject non-slug event names | `usage.test.ts` |
 | Admin can't demote/disable the last admin | `accounts.test.ts` |
+| A local install answers on this computer only; rebinding and foreign origins refused | `network.test.ts` |
+| A bad database file is refused and a safety copy is kept | `db-restore.test.ts` |
 
 Run them with `npm test`.
 

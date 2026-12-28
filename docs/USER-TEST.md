@@ -328,7 +328,7 @@ On the wiped second device:
 - **Success:** they choose **Try with sample data**, see "SAMPLE DATA", and find **Start with my own data**.
 - **Watch:**
   - do they think the sample numbers are theirs?
-  - in the Planner, does "Engine mode (no AI installed)" confuse them?
+  - in the Planner, does the "🧮 Built-in calculator" badge confuse them?
 
 ---
 

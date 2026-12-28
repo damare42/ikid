@@ -12,6 +12,7 @@ npm run db:setup       # generate client + push schema + seed
 npm test               # server suite
 npm run lint           # eslint, client + server
 npm run build          # generate -> server typecheck -> client production build
+npm run build:site     # browser app + demo into site/, each with its verifier
 ```
 
 | Gate | 0.7.0 result |
@@ -41,10 +42,16 @@ Run `npm run dev`, then walk:
    importer preselected.
 5. **Net Worth / Budgets / Goals** — add, edit, delete one of each.
 6. **Planner** — ask a scenario question; **Calculators** — each tab computes and
-   saves; **Retirement** — simulation runs, bridge plan renders.
-7. **Settings** — change theme (light/dark/system), currency; backup runs.
-8. **Admin** (admin account only) — user list, toggle sign-ups.
+   saves; **Retirement** — shows no verdict until balances are entered (or
+   "Show the example plan"); then the simulation runs and the bridge plan renders.
+7. **Settings** — change theme (light/dark/system), currency; backup runs;
+   restoring a non-database file is refused and changes nothing.
+8. Set a password (Settings → Security & Accounts), then **Admin** — user
+   list, toggle sign-ups.
 9. Sign out → sign back in.
+10. **Ikid in a browser** — `npm run preview:site`, open `/app/`: choose your
+    own data, import a statement, reload and it's still there; Settings →
+    Backup & restore saves a file.
 
 ## Accessibility gates
 

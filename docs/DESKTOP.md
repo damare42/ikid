@@ -1,7 +1,8 @@
 # ikid Desktop
 
 The desktop app wraps the same local server + web UI in an Electron shell:
-double-click, sign in, done — no terminal, no npm, no Docker. Your data lives
+double-click and it opens — no terminal, no npm, no Docker. Like any local
+install there's nothing to sign in to until you set a password in Settings. Your data lives
 in the OS's per-user application folder:
 
 - **macOS:** `~/Library/Application Support/ikid/data/`

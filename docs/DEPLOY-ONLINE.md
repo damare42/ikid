@@ -41,10 +41,9 @@ open **https://your-domain**.
 ### 6. Become the admin, then lock it down
 - **Sign up** — the first account is automatically the admin.
 - Go to the **🛡️ Admin** page → turn **Allow new sign-ups** OFF.
-- Invite others by having them... actually, with sign-ups off you create their
-  accounts: temporarily toggle sign-ups on, have them register, toggle off —
-  or add per-user sign-up back in Phase 2. For a handful of trusted people the
-  toggle-on/off dance is fine.
+- To add someone later, turn sign-ups on, have them create their account,
+  then turn sign-ups off again. There are no invitations yet (see Phase 2);
+  for a handful of trusted people this is fine.
 
 ### 7. Turn on backups
 ```bash

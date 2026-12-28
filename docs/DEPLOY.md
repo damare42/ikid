@@ -73,6 +73,9 @@ change), applies the schema, and seeds defaults — no manual steps.
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `3001` | HTTP port inside the container |
+| `HOST` | `0.0.0.0` (in Docker) | Listen on the network. Outside Docker the default is `127.0.0.1`, this computer only |
+| `IKID_ORIGIN` | unset | Your site's address, e.g. `https://money.example.com`: allowed for CORS and, on a local-only server, as a Host name |
+| `IKID_TRUST_PROXY` | unset | Trust a reverse proxy's `X-Forwarded-*` headers (set behind Caddy) |
 | `IKID_REQUIRE_AUTH` | `1` (in Docker) | Force sign-in even before any password exists |
 | `IKID_SECURE_COOKIES` | unset | Add `Secure` to session cookies (set with HTTPS) |
 | `OLLAMA_URL` | `http://localhost:11434` | Where the Planner looks for Ollama |

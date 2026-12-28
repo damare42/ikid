@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**The website and docs describe Ikid as it is now**
+
+- The landing page's **Get started** now starts with Ikid in a browser, then the two ways to install it. It no longer tells you to "sign up" on a local install, which opens straight away, or says everything lives in a SQLite file (in the browser it's that browser's storage). The button reads **Install it yourself (advanced)**, since no desktop installer is published yet. On a phone, the install commands scroll inside their card instead of making the whole page scroll sideways.
+- The README covers Ikid in a browser, the demo and App lock, uses www.moneychecked.com, drops the Analytics Recurring tab, and names the Settings sections as they appear.
+- SECURITY.md covers the browser app, the local-only server and the checked database restore, with their tests. DEPLOY.md lists `HOST`, `IKID_ORIGIN` and `IKID_TRUST_PROXY`. DESKTOP.md, DEPLOY-ONLINE.md, CONTRIBUTING.md, the release checklist and the user-test script are corrected where they had drifted.
+
 **Amounts stay on screen**
 
 - On a phone, the Dashboard's Recent Transactions was a table wider than the screen, so the amounts sat off to the right and had to be scrolled to. It now uses the same rows as Transactions: merchant and amount on one line, the date, category and account underneath.
