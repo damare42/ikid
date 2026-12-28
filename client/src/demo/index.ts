@@ -24,6 +24,6 @@ export {
   LOCK_MESSAGE,
 } from "./store.js";
 export { pdfTextWith, setPdfTextExtractor } from "./imports.js";
-export { restore, restoreLockedBackup, restoreOverLocked, rawSnapshot, LAST_EXPORT_KEY } from "./backup.js";
+export { restore, restoreLockedBackup, restoreOverLocked, restoreOverUnreadable, rawSnapshot, LAST_EXPORT_KEY } from "./backup.js";
 // "Forgot it?" (phase3-spec §3 J5): the locked record is kept aside first.
-export { replaceLockedData, startOver } from "./store.js";
+export { replaceLockedData, replaceUnreadableData, startOver } from "./store.js";

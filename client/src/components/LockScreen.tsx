@@ -44,7 +44,7 @@ import {
   LOCKED_FOOTER, LOCKED_TITLE, NEW_PHRASE_BODY, NEW_PHRASE_SAVED, NEW_PHRASE_TITLE, OTHER_TAB_SAVED, PHRASE_AGAIN_LABEL,
   PHRASE_LABEL, PHRASE_MIN, PHRASE_MISMATCH, PREPARING, RESTORE_FILE, SAVE_NEW_PHRASE, START_OVER_BODY,
   START_OVER_BUTTON, START_OVER_BUTTON_HINT, START_OVER_FIELD, START_OVER_LINK, START_OVER_TITLE, UNLOCK, UNLOCKING,
-  USE_CODE, WRONG_CODE, WRONG_PHRASE, confirmsErase, lockFailedLine, restoredLockedLine,
+  USE_CODE, WRONG_CODE, WRONG_PHRASE, confirmsErase, lockFailedLine, restoredLockedLine, restoredLockOffLine,
 } from "../lib/lockCopy";
 
 type View = "phrase" | "forgot" | "code" | "newPhrase" | "startOver";
@@ -268,7 +268,8 @@ export default function LockScreen({ notice, onOpened, choosePhraseWith = null }
     try {
       const out = await (await lockApi()).restoreOverLocked(doc);
       if (out.ok) {
-        setFlash(restoredLine(out.summary.transactions ?? 0, name));
+        const line = restoredLine(out.summary.transactions ?? 0, name);
+        setFlash(out.lockOff ? restoredLockOffLine(line) : line);
         return openFresh();
       }
       if (out.reason === "wrongSecret" || out.reason === "damaged" || out.reason === "newer") {

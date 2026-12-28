@@ -21,9 +21,9 @@ import { unlockExport, type LockSecret } from "@engine/lockCore.js";
 import { aliasKey } from "@engine/merchantCore.js";
 import { DemoHttpError, route } from "./router.js";
 import {
-  LAST_EXPORT_KEY, LockedError, ReadOnlyError, backupFileFor, db, endFirstRun, insert, refuseIfReadOnly,
-  replaceLockedData, saveReplacementNow, saveRestoredWithLock,
-  type DemoStore, type ReplaceLockedResult, type RestoreWithLockResult, type Row,
+  LAST_EXPORT_KEY, LockedError, REPLACEMENT_NOT_SAVED_MESSAGE, ReadOnlyError, backupFileFor, db, endFirstRun, insert,
+  readOnlyState, refuseIfReadOnly, replaceLockedData, replaceUnreadableData, saveReplacementNow, saveRestoredWithLock,
+  type DemoStore, type ReplaceLockedResult, type ReplaceUnreadableResult, type RestoreWithLockResult, type Row,
 } from "./store.js";
 import { asDate } from "./data.js";
 import { isDemoData } from "./imports.js";
@@ -401,7 +401,7 @@ export async function restoreOverLocked(
   input: unknown,
   secret?: LockSecret,
 ): Promise<
-  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean }
+  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean; lockOff: boolean }
   | { ok: false; reason: "notBackup"; message: string }
   | LockedFileRefusal
   | Exclude<ReplaceLockedResult, { ok: true }>
@@ -426,7 +426,52 @@ export async function restoreOverLocked(
     summary = restore(doc, "replace");
   }, key);
   if (!out.ok) return out;
-  return { ok: true, summary: summary!, adopted: key != null, choosePhrase: key != null && choosesPhrase(secret) };
+  // A plain backup over locked data: the data is no longer locked.
+  return { ok: true, summary: summary!, adopted: key != null, choosePhrase: key != null && choosesPhrase(secret), lockOff: key == null };
+}
+
+/**
+ * Restore a backup file over saved data this page can't read (read-only,
+ * `unreadable`): what the damaged wording's "Restore a backup file" leads
+ * to. Replace only — there is nothing readable to add to — and never over
+ * data from a newer build. The damaged record is kept aside first, exactly
+ * as stored (see `replaceUnreadableData`).
+ *
+ * A locked backup file needs its phrase or recovery code (`secret`); Ikid
+ * then holds the data unlocked, saved locked with the file's lock, as after
+ * `restoreOverLocked`.
+ */
+export async function restoreOverUnreadable(
+  input: unknown,
+  secret?: LockSecret,
+): Promise<
+  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean; lockOff: boolean }
+  | { ok: false; reason: "notBackup"; message: string }
+  | LockedFileRefusal
+  | Exclude<ReplaceUnreadableResult, { ok: true }>
+> {
+  if (IS_HOSTED_DEMO) return { ok: false, reason: "notBackup", message: DEMO_KEEPS_NOTHING };
+  let doc = input;
+  let key = undefined as Parameters<typeof replaceUnreadableData>[1];
+  if (isLockedFile(input)) {
+    if (!secret) return { ok: false, reason: "notBackup", message: "This backup is locked: open it with its unlock phrase or recovery code." };
+    const opened = await openLockedFile(input, secret);
+    if (!opened.ok) return opened;
+    doc = opened.payload;
+    key = opened.key;
+  }
+  try {
+    parseExportDocument(doc);
+  } catch (e) {
+    if (e instanceof ImportFormatError) return { ok: false, reason: "notBackup", message: e.message };
+    throw e;
+  }
+  let summary: ImportSummary | null = null;
+  const out = await replaceUnreadableData(() => {
+    summary = restore(doc, "replace");
+  }, key);
+  if (!out.ok) return out;
+  return { ok: true, summary: summary!, adopted: key != null, choosePhrase: key != null && choosesPhrase(secret), lockOff: key == null && out.wasLocked };
 }
 
 /**
@@ -470,6 +515,15 @@ export async function restoreLockedBackup(
   | Exclude<RestoreWithLockResult, { ok: true }>
 > {
   if (IS_HOSTED_DEMO) return { ok: false, reason: "refused", message: DEMO_KEEPS_NOTHING };
+  // Over damaged data: replace only, with the damaged record kept aside.
+  if (mode === "replace" && readOnlyState()?.reason === "unreadable") {
+    const out = await restoreOverUnreadable(raw, secret);
+    if (out.ok) return out;
+    // Opened, but not a backup inside: the file is damaged.
+    if (out.reason === "notBackup") return { ok: false, reason: "damaged", message: LOCKED_FILE_DAMAGED };
+    if (out.reason === "notUnreadable") return { ok: false, reason: "refused", message: readOnlyState()?.message ?? "" };
+    return out;
+  }
   const opened = await openLockedFile(raw, secret);
   if (!opened.ok) return opened;
   const doc = opened.payload;
@@ -496,7 +550,7 @@ export async function restoreLockedBackup(
 const NO_MERGE_INTO_SAMPLE =
   "Ikid is showing sample data. Use “Restore from a backup file” to put your backup in its place.";
 
-route("POST /api/settings/import.json", async ({ body, query }) => {
+route("POST /api/settings/import.json", async ({ body, query, overDamaged }) => {
   const mode: Mode = query.get("mode") === "replace" ? "replace" : "merge";
   // Restoring puts someone's real data in; the demo keeps nothing and never
   // holds it. Refused here as well as never being offered.
@@ -520,6 +574,18 @@ route("POST /api/settings/import.json", async ({ body, query }) => {
     throw new DemoHttpError(400, "No export file uploaded (field name: file).");
   }
 
+  if (overDamaged) {
+    // The saved data is damaged: the one change allowed is putting a backup
+    // in its place, with the damaged record kept aside (see the router).
+    const out = await restoreOverUnreadable(payload);
+    if (out.ok) return { ok: true, mode, summary: out.summary, lockOff: out.lockOff };
+    if (out.reason === "notBackup") throw new DemoHttpError(400, out.message);
+    if (out.reason === "otherTab") throw new DemoHttpError(409, "Ikid was changed in another tab just now, so nothing was restored. Try again.");
+    if (out.reason === "failed") throw new DemoHttpError(507, `${REPLACEMENT_NOT_SAVED_MESSAGE} (${out.error})`);
+    // No longer damaged by the time it ran (another tab, or a reload): ask again.
+    throw new DemoHttpError(409, readOnlyState()?.message ?? "Ikid's saved data changed just now, so nothing was restored. Try again.");
+  }
+
   try {
     const summary = restore(payload, mode);
     if (mode === "replace") {
@@ -534,4 +600,4 @@ route("POST /api/settings/import.json", async ({ body, query }) => {
     if (e instanceof ImportFormatError) throw new DemoHttpError(400, e.message);
     throw e;
   }
-});
+}, { whileUnreadable: (query) => query.get("mode") === "replace" });

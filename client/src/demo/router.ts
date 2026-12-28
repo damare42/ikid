@@ -16,6 +16,8 @@ export interface DemoRequest {
   query: URLSearchParams;
   params: Record<string, string>;
   body: unknown;
+  /** Let through while the saved data is damaged (see `whileUnreadable`): the handler must not write the usual way. */
+  overDamaged?: boolean;
 }
 
 export type DemoHandler = (req: DemoRequest) => unknown | Promise<unknown>;
@@ -38,6 +40,12 @@ interface Route {
   saves: boolean;
   /** Answers while App lock is locked: it reads nothing of the person's data. */
   whileLocked: boolean;
+  /**
+   * Runs while read-only because the saved data is damaged (`unreadable`,
+   * never `newer`), when this says so: restoring a backup over it. The
+   * handler does its own write, keeping the damaged record aside first.
+   */
+  whileUnreadable?: (query: URLSearchParams) => boolean;
 }
 
 const routes: Route[] = [];
@@ -45,16 +53,18 @@ const routes: Route[] = [];
 export function route(
   spec: string,
   handler: DemoHandler,
-  opts: { saves?: boolean; whileLocked?: boolean } = {},
+  opts: { saves?: boolean; whileLocked?: boolean; whileUnreadable?: (query: URLSearchParams) => boolean } = {},
 ): void {
   const [method, path] = spec.split(" ");
   routes.push({
     method, segments: path.split("/").filter(Boolean), handler,
-    saves: opts.saves ?? method !== "GET", whileLocked: opts.whileLocked ?? false,
+    saves: opts.saves ?? method !== "GET", whileLocked: opts.whileLocked ?? false, whileUnreadable: opts.whileUnreadable,
   });
 }
 
-function match(method: string, path: string): Pick<Route, "handler" | "saves" | "whileLocked"> & { params: Record<string, string> } | null {
+function match(
+  method: string, path: string,
+): Pick<Route, "handler" | "saves" | "whileLocked" | "whileUnreadable"> & { params: Record<string, string> } | null {
   const parts = path.split("/").filter(Boolean);
   for (const r of routes) {
     if (r.method !== method || r.segments.length !== parts.length) continue;
@@ -65,7 +75,7 @@ function match(method: string, path: string): Pick<Route, "handler" | "saves" | 
       if (seg.startsWith(":")) params[seg.slice(1)] = decodeURIComponent(parts[i]);
       else if (seg !== parts[i]) { ok = false; break; }
     }
-    if (ok) return { handler: r.handler, params, saves: r.saves, whileLocked: r.whileLocked };
+    if (ok) return { handler: r.handler, params, saves: r.saves, whileLocked: r.whileLocked, whileUnreadable: r.whileUnreadable };
   }
   return null;
 }
@@ -91,9 +101,12 @@ export async function handle(method: string, url: string, body: unknown): Promis
   if (lockState() === "locked" && !found.whileLocked) throw new DemoHttpError(423, new LockedError().message);
 
   // Saved data this page can't use is kept by refusing every change — reset,
-  // start-own, load-demo and restore included — before a handler runs.
+  // start-own, load-demo and restore included — before a handler runs. The
+  // one exception: a replace restore over damaged data, which keeps the
+  // damaged record aside before writing (`whileUnreadable`).
   const locked = readOnlyState();
-  if (locked && found.saves) throw new DemoHttpError(409, locked.message);
+  const overDamaged = locked?.reason === "unreadable" && !!found.whileUnreadable?.(query);
+  if (locked && found.saves && !overDamaged) throw new DemoHttpError(409, locked.message);
 
   await new Promise((r) => setTimeout(r, 60));
   const req: DemoRequest = { method, path, query, params: found.params, body };
@@ -103,6 +116,7 @@ export async function handle(method: string, url: string, body: unknown): Promis
     // is saved (soon, debounced) — on a failed request too: a handler can
     // mutate and then throw, and the store should be persisted as it
     // actually is, not as it was.
+    if (overDamaged) return await found.handler({ ...req, overDamaged: true });
     if (found.saves) return await runChange(() => found.handler(req));
     await catchUpWithOtherTabs();
     return await found.handler(req);
