@@ -13,7 +13,7 @@ against it. The three non-negotiable rules:
 ## Getting started
 
 ```bash
-nvm use            # Node 22 (>=20 works)
+nvm use            # Node 22 (>=20.19 works)
 npm install        # installs root + server + client
 npm run dev        # SQLite setup/seed + API :3001 + Vite :5173
 ```
@@ -23,6 +23,9 @@ npm run dev        # SQLite setup/seed + API :3001 + Vite :5173
 - `server/` — Express + TypeScript. Routes are thin and zod-validated,
   services hold all business logic, repositories are the only DB access.
 - `client/` — React 18 + Vite + Tailwind + Recharts.
+- `client/src/demo/` — the API re-implemented in the browser, for Ikid in a
+  browser (`/app/`) and the demo. It reuses the server's pure engines, so a
+  change to `server/src/services/` usually reaches both; see `docs/DEMO.md`.
 - `shared/types.ts` — DTOs shared across the wire.
 - `database/` — one SQLite file per profile (never committed).
 
@@ -32,6 +35,7 @@ npm run dev        # SQLite setup/seed + API :3001 + Vite :5173
 npm test           # vitest — pure logic must stay covered
 npm run build      # typechecks server + builds client
 npm run lint
+npm run build:site # the browser builds (app + demo), with their checks
 ```
 
 Add or update unit tests for anything in `server/src/services/` — parsers,

@@ -8,8 +8,8 @@
 > the owner's: steps 2, 3 and 5 below (verify the domain with GitHub, the DNS
 > records, the Pages custom-domain setting and Enforce HTTPS).
 
-Today the site and demo live at `https://damare42.github.io/ikid/`. This moves
-them to a domain you own, keeping GitHub Pages as the host.
+Before the move, the site and demo lived at `https://damare42.github.io/ikid/`.
+This guide moves them to a domain you own, keeping GitHub Pages as the host.
 
 Nothing about the app changes. This is the site and the demo only — the hosted
 app is a separate decision, deliberately deferred (see `docs/ONLINE-PLAN.md`).

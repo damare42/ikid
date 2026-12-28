@@ -77,7 +77,7 @@ development, where a stale cache is just a way to doubt your own edits.
 
 ## The demo is not installable, on purpose
 
-The [live demo](https://damare42.github.io/ikid/demo/) runs the real app
+The [live demo](https://www.moneychecked.com/demo/) runs the real app
 against fake data in your browser. It deliberately ships no manifest, so no
 browser will offer to install it.
 
