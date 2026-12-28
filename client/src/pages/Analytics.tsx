@@ -6,7 +6,7 @@ import {
 } from "recharts";
 import type { CategoryDTO, InsightDTO, MonthlyPoint, TransactionDTO } from "@shared/types";
 import { useFetch } from "../hooks/useFetch";
-import { fmtDate, fmtMoney, fmtMonth } from "../lib/format";
+import { averageOf, fmtDate, fmtMoney, fmtMonth } from "../lib/format";
 import { Badge, Card, ProgressBar, Spinner } from "../components/ui";
 import { MonthBreakdownModal } from "../components/MonthBreakdownModal";
 import { legendLabel, useChartColors } from "../lib/chartColors";
@@ -123,6 +123,11 @@ function Trends() {
 
       {savings && (
         <Card title="Savings Analysis">
+          {savings.window && (
+            <p className="-mt-1 mb-3 text-xs text-slate-500 dark:text-slate-400">
+              A usual month: {averageOf(savings.window)}, the same months the Planner and Bills use.
+            </p>
+          )}
           <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-3">
             <Metric label="Avg monthly savings" value={fmtMoney(savings.averageMonthlySavings)} />
             <Metric label="Savings rate" value={`${Math.round(savings.savingsRate * 100)}%`} />

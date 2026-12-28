@@ -57,6 +57,27 @@ export function fmtMonthLong(ym: string): string {
   return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
 }
 
+/**
+ * The months an average covers, for a label: "Nov 2026", "Apr–Sep 2026",
+ * "Nov 2025–Apr 2026". Says which months, so two pages can be compared.
+ */
+export function fmtMonthRange(from: string, to: string): string {
+  const [fy, fm] = from.split("-").map(Number);
+  const [ty, tm] = to.split("-").map(Number);
+  if (!fm || !tm) return from === to ? from : `${from}–${to}`;
+  const mon = (y: number, m: number) => new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "short" });
+  if (from === to) return `${mon(fy, fm)} ${fy}`;
+  if (fy === ty) return `${mon(fy, fm)}–${mon(ty, tm)} ${ty}`;
+  return `${mon(fy, fm)} ${fy}–${mon(ty, tm)} ${ty}`;
+}
+
+/** "average of Apr–Sep 2026, 6 months", or "" without a window. */
+export function averageOf(w: { from: string; to: string; months?: number } | null | undefined): string {
+  if (!w) return "";
+  const n = w.months;
+  return `average of ${fmtMonthRange(w.from, w.to)}` + (n && n > 1 ? `, ${n} months` : "");
+}
+
 export function pct(n: number): string {
   return `${Math.round(n)}%`;
 }

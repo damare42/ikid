@@ -5,7 +5,7 @@ import {
 } from "recharts";
 import type { BudgetStatusDTO, GoalDTO, MonthlyPoint } from "@shared/types";
 import { useFetch } from "../hooks/useFetch";
-import { fmtMoney, fmtMonth, monthInputValue } from "../lib/format";
+import { averageOf, fmtMoney, fmtMonth, monthInputValue } from "../lib/format";
 import { Badge, Card, ProgressBar, Spinner } from "../components/ui";
 import { legendLabel, useChartColors } from "../lib/chartColors";
 
@@ -145,6 +145,9 @@ export default function Reports() {
         {savings && (
           <>
             <h3 className="mb-2 mt-6 font-semibold">Savings</h3>
+            {savings.window && (
+              <p className="-mt-1 mb-2 text-xs text-slate-500">A usual month: {averageOf(savings.window)}.</p>
+            )}
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
               <Sum label="Avg monthly savings" value={fmtMoney(savings.averageMonthlySavings)} />
               <Sum label="Savings rate" value={`${Math.round(savings.savingsRate * 100)}%`} />

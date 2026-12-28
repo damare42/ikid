@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**One answer to "what do I save a month?"**
+
+- The Planner, Analytics and Bills each averaged their own stretch of months (the last 12, 11 and 6), so the demo's monthly savings read $2,507 on the Planner, $2,641 on Analytics and $2,239 on Bills. Ikid in a browser's Bills also counted months with nothing in them. All of them, and Reports, now use the same "usual month": the last six finished months that have data. Each page says which months those are, such as "average of Jun–Nov 2026, 6 months". The demo now reads $2,272 on every page.
+
 **Retirement no longer says your plan works before you've entered it**
 
 - The Retirement planner opened with sample balances ($425,000 across a 401k, Roth, brokerage and HSA) in a folded-away Accounts card, put your real spending next to them, and announced "✅ The plan works… $6,472,384 left". Now Accounts opens with the sample balances in view, and instead of a verdict it says: "Enter your balances to see whether your plan works." The verdict appears once you type a balance or contribution, load a saved plan, or use your balances from Net Worth. **Show the example plan** still shows the sample, labelled as one.

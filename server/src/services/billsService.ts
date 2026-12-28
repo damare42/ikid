@@ -9,6 +9,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma.js";
 import { sumMoney, round2 } from "./money.js";
 import { buildBillsSummary, type MerchantCharges, type MonthlyNetPoint } from "./billsCore.js";
+import { USUAL_MONTHS } from "./scenarios.js";
 import type { BillsSummary } from "../../../shared/bills.js";
 export * from "./billsCore.js";
 
@@ -67,7 +68,7 @@ export async function loadMerchantCharges(): Promise<MerchantCharges[]> {
 }
 
 /** Whole-month income and expenses, oldest first, excluding the current month. */
-export async function loadMonthlyNet(today: string, months = 6): Promise<MonthlyNetPoint[]> {
+export async function loadMonthlyNet(today: string, months = USUAL_MONTHS): Promise<MonthlyNetPoint[]> {
   const y = Number(today.slice(0, 4));
   const m = Number(today.slice(5, 7));
   // Start `months` whole months back; end at the last day before this month.

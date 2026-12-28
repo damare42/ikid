@@ -133,6 +133,8 @@ export interface BillsSummary {
   avgMonthlySurplus: number;
   /** How many whole months the average is built from (0 = no history). */
   surplusMonths: number;
+  /** First and last month ("YYYY-MM") of those months, or null with none. */
+  surplusWindow: { from: string; to: string } | null;
   /** `avgMonthlySurplus` scaled to the horizon; null with no history. */
   surplusForHorizon: number | null;
   /** horizonTotal as a percentage of surplusForHorizon; null with no history. */

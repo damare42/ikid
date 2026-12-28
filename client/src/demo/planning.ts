@@ -15,7 +15,7 @@ import { buildBillsSummary, type MerchantCharges } from "@engine/billsCore.js";
 import { buildReconciliation, type ReconcileTxn } from "@engine/reconcileCore.js";
 import {
   fallbackReply, parseStatsIntent, parseWindowMonths, profileAverages, runScenario,
-  statsFromSeries, type Profile,
+  statsFromSeries, USUAL_MONTHS, type Profile,
 } from "@engine/scenarios.js";
 import {
   compareQuarters, lastClosedQuarter, missingQuarters, plannerBalances, previousQuarter,
@@ -187,10 +187,12 @@ route("GET /api/bills", ({ query }) => {
   }
   for (const g of byMerchant.values()) g.charges.sort((a, b) => a.date.localeCompare(b.date));
 
-  // Six whole months of surplus, excluding the running month.
-  const now = todayDate();
+  // The usual-month window of surplus, excluding the running month. Months
+  // with nothing in them are left out, as on the server: counting them divided
+  // a first statement's surplus by six.
+  const now = clockNow();
   const monthly: { month: string; income: number; expenses: number }[] = [];
-  for (let i = 6; i >= 1; i--) {
+  for (let i = USUAL_MONTHS; i >= 1; i--) {
     const key = monthKeyOf(addMonths(now, -i));
     let income = 0;
     let expenses = 0;
@@ -202,6 +204,7 @@ route("GET /api/bills", ({ query }) => {
       if (amt > 0) income += amt;
       else if (cat?.name !== "Investment") expenses += -amt;
     }
+    if (income === 0 && expenses === 0) continue;
     monthly.push({ month: key, income: round2(income), expenses: round2(expenses) });
   }
 
@@ -390,7 +393,7 @@ const OLLAMA_REASON =
  */
 function demoProfile(windowMonths = 12): Profile {
   const series = monthlySeries(Math.min(25, windowMonths + 1));
-  const averages = profileAverages(series);
+  const averages = profileAverages(series, monthKeyOf(clockNow()));
   const now = clockNow();
   const from = addMonths(now, -averages.monthsOfData);
   const housing = categoryBreakdown(from, endOfDay(now))

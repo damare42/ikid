@@ -608,7 +608,9 @@ describe("averageMonthlySurplus", () => {
   ];
 
   it("averages income minus expenses over whole months", () => {
-    expect(averageMonthlySurplus(months)).toEqual({ average: 1200, monthsUsed: 6 });
+    expect(averageMonthlySurplus(months)).toEqual({
+      average: 1200, monthsUsed: 6, window: { from: months[0].month, to: months[5].month },
+    });
   });
 
   it("uses only the most recent six months", () => {
@@ -618,17 +620,18 @@ describe("averageMonthlySurplus", () => {
       { month: "2024-12", income: 0, expenses: 9000 },
       ...months,
     ];
-    expect(averageMonthlySurplus(older)).toEqual({ average: 1200, monthsUsed: 6 });
+    expect(averageMonthlySurplus(older)).toMatchObject({ average: 1200, monthsUsed: 6 });
+    expect(averageMonthlySurplus(older).window?.to).toBe(older[older.length - 1].month);
   });
 
   it("reports zero months when there is no history", () => {
-    expect(averageMonthlySurplus([])).toEqual({ average: 0, monthsUsed: 0 });
+    expect(averageMonthlySurplus([])).toEqual({ average: 0, monthsUsed: 0, window: null });
   });
 
   it("handles a deficit without special-casing it", () => {
     expect(
       averageMonthlySurplus([{ month: "2025-06", income: 3000, expenses: 3450.5 }]),
-    ).toEqual({ average: -450.5, monthsUsed: 1 });
+    ).toEqual({ average: -450.5, monthsUsed: 1, window: { from: "2025-06", to: "2025-06" } });
   });
 });
 

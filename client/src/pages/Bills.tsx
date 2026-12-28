@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import type { BillDTO, BillsSummary } from "@shared/bills";
 import { useFetch } from "../hooks/useFetch";
-import { fmtDate, fmtMoney } from "../lib/format";
+import { averageOf, fmtDate, fmtMoney, fmtMonthRange } from "../lib/format";
 import { Card, EmptyState, ErrorNote, Spinner, StatCard } from "../components/ui";
 
 /*
@@ -191,7 +191,8 @@ function BillsBody({ data, horizon }: { data: BillsSummary; horizon: Horizon }) 
               value={data.surplusForHorizon != null ? fmtMoney(data.surplusForHorizon) : "—"}
               sub={
                 data.surplusMonths > 0
-                  ? `income − expenses, ${horizon} days at ${fmtMoney(data.avgMonthlySurplus)}/mo`
+                  ? `income − expenses, ${horizon} days at ${fmtMoney(data.avgMonthlySurplus)}/mo` +
+                    (data.surplusWindow ? ` (${averageOf({ ...data.surplusWindow, months: data.surplusMonths })})` : "")
                   : "no complete month of income yet"
               }
               tone={
@@ -487,8 +488,11 @@ function SurplusNote({ data, horizon }: { data: BillsSummary; horizon: Horizon }
   } else {
     body =
       `That is ${data.pctOfSurplus}% of the ${fmtMoney(data.surplusForHorizon)} you would normally ` +
-      `have left over across ${horizon} days, based on the last ${data.surplusMonths} complete ` +
-      `months (${fmtMoney(data.avgMonthlySurplus)} a month).`;
+      `have left over across ${horizon} days, based on ` +
+      (data.surplusWindow
+        ? `${fmtMonthRange(data.surplusWindow.from, data.surplusWindow.to)} `
+        : `the last ${data.surplusMonths} complete months `) +
+      `(${fmtMoney(data.avgMonthlySurplus)} a month).`;
   }
 
   return (
