@@ -1481,7 +1481,8 @@ export async function replaceLockedData(fill: () => void, adoptKey?: LockKey): P
 }
 
 export type ReplaceUnreadableResult =
-  | { ok: true }
+  /** `wasLocked`: the damaged record was locked; with no key adopted, App lock is now off. */
+  | { ok: true; wasLocked: boolean }
   /** Not read-only with damaged data: use the usual ways (and data from a newer build is never replaced). */
   | { ok: false; reason: "notUnreadable" }
   /** Another tab saved first: nothing replaced; the page shows what's stored now. */
@@ -1557,7 +1558,7 @@ export async function replaceUnreadableData(fill: () => void, adoptKey?: LockKey
     const written = await writeNow();
     if (written === "saved") {
       announceDataChanged();
-      return { ok: true };
+      return { ok: true, wasLocked: isLockedEnvelope(raw) };
     }
     const error = saveError ?? "Couldn't save to browser storage.";
     if (written === "conflict") {

@@ -102,8 +102,9 @@ describe("a plain backup over damaged data", () => {
     expect(readOnlyState()).toMatchObject({ reason: "unreadable" });
     const before = JSON.stringify(await stored());
 
-    const out = (await importReplace(doc)) as { ok: boolean; summary: { goals: number } };
+    const out = (await importReplace(doc)) as { ok: boolean; summary: { goals: number }; lockOff: boolean };
     expect(out.ok).toBe(true);
+    expect(out.lockOff).toBe(false); // the damaged record wasn't locked
     expect(readOnlyState()).toBeNull();
     expect(persistStatus()).toMatchObject({ readOnly: null, firstRun: false, lock: "off" });
     expect(await goalNames()).toEqual(["FROM BACKUP 1", "FROM BACKUP 2", "FROM BACKUP 3"]);
@@ -135,6 +136,21 @@ describe("a plain backup over damaged data", () => {
     await openPage();
     expect(await goalNames()).toEqual(["FROM BACKUP 1", "FROM BACKUP 2", "FROM BACKUP 3"]);
   }, slow(30_000));
+
+  it("over damaged data that was locked: App lock ends off, and the answer says so", async () => {
+    const doc = await backupFile();
+    const damaged = await damagedLocked();
+    const out = (await importReplace(doc)) as { ok: boolean; lockOff: boolean };
+    expect(out).toMatchObject({ ok: true, lockOff: true });
+    expect(persistStatus()).toMatchObject({ readOnly: null, lock: "off" });
+    expect((await backend.keptAside())[0].record).toEqual(damaged);
+  }, slow(30_000));
+
+  it("the screens add the lock-off line after a plain restore over locked or damaged-locked data", () => {
+    const src = (f: string) => readFileSync(path.resolve(__dirname, "../../../client/src/components", f), "utf8");
+    expect(src("LockScreen.tsx")).toMatch(/out\.lockOff \? restoredLockOffLine\(line\) : line/);
+    expect(src("RestoreOverDamaged.tsx")).toMatch(/r\.lockOff \? restoredLockOffLine\(line\) : line/);
+  });
 
   it("a file that isn't a backup changes nothing and keeps nothing aside", async () => {
     await ownData();

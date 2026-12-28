@@ -23,6 +23,7 @@
   for its phrase or code and keeps its lock. Adding a backup to what's there
   stays off, and data saved by a newer version of Ikid is still never
   replaced.
+- A plain (unlocked) backup restored over locked or damaged locked data now says that App lock is off, and that it can be turned on again in Settings.
 
 **Restoring a database file can no longer lose your data**
 

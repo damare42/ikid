@@ -401,7 +401,7 @@ export async function restoreOverLocked(
   input: unknown,
   secret?: LockSecret,
 ): Promise<
-  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean }
+  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean; lockOff: boolean }
   | { ok: false; reason: "notBackup"; message: string }
   | LockedFileRefusal
   | Exclude<ReplaceLockedResult, { ok: true }>
@@ -426,7 +426,8 @@ export async function restoreOverLocked(
     summary = restore(doc, "replace");
   }, key);
   if (!out.ok) return out;
-  return { ok: true, summary: summary!, adopted: key != null, choosePhrase: key != null && choosesPhrase(secret) };
+  // A plain backup over locked data: the data is no longer locked.
+  return { ok: true, summary: summary!, adopted: key != null, choosePhrase: key != null && choosesPhrase(secret), lockOff: key == null };
 }
 
 /**
@@ -444,7 +445,7 @@ export async function restoreOverUnreadable(
   input: unknown,
   secret?: LockSecret,
 ): Promise<
-  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean }
+  | { ok: true; summary: ImportSummary; adopted: boolean; choosePhrase: boolean; lockOff: boolean }
   | { ok: false; reason: "notBackup"; message: string }
   | LockedFileRefusal
   | Exclude<ReplaceUnreadableResult, { ok: true }>
@@ -470,7 +471,7 @@ export async function restoreOverUnreadable(
     summary = restore(doc, "replace");
   }, key);
   if (!out.ok) return out;
-  return { ok: true, summary: summary!, adopted: key != null, choosePhrase: key != null && choosesPhrase(secret) };
+  return { ok: true, summary: summary!, adopted: key != null, choosePhrase: key != null && choosesPhrase(secret), lockOff: key == null && out.wasLocked };
 }
 
 /**
@@ -577,7 +578,7 @@ route("POST /api/settings/import.json", async ({ body, query, overDamaged }) => 
     // The saved data is damaged: the one change allowed is putting a backup
     // in its place, with the damaged record kept aside (see the router).
     const out = await restoreOverUnreadable(payload);
-    if (out.ok) return { ok: true, mode, summary: out.summary };
+    if (out.ok) return { ok: true, mode, summary: out.summary, lockOff: out.lockOff };
     if (out.reason === "notBackup") throw new DemoHttpError(400, out.message);
     if (out.reason === "otherTab") throw new DemoHttpError(409, "Ikid was changed in another tab just now, so nothing was restored. Try again.");
     if (out.reason === "failed") throw new DemoHttpError(507, `${REPLACEMENT_NOT_SAVED_MESSAGE} (${out.error})`);

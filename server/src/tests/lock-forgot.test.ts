@@ -224,7 +224,8 @@ describe("Restore from a backup file, while locked", () => {
     const before = JSON.stringify(await stored());
 
     const out = await restoreOverLocked(doc);
-    expect(out).toMatchObject({ ok: true });
+    // A plain backup: the lock goes with the locked data, and the screens say so.
+    expect(out).toMatchObject({ ok: true, adopted: false, lockOff: true });
     expect(JSON.stringify((await backend.keptAside())[0].record)).toBe(before);
     expect((await backend.keptAside())[0].record).toEqual(envelope);
     expect(lockState()).toBe("off");

@@ -17,7 +17,7 @@ import { lockApi } from "../lib/appLock";
 import { announceDataChanged } from "../lib/browserBackup";
 import { setFlash } from "../lib/flash";
 import { lockedFileProblem, looksLikeLockedBackupFile } from "../lib/lockedBackup";
-import { restoredLockedLine } from "../lib/lockCopy";
+import { restoredLockedLine, restoredLockOffLine } from "../lib/lockCopy";
 import { openRestored as openRestoredHere } from "../lib/openRestored";
 import { NOT_A_BACKUP, replaceConfirmCopy, restoredLine } from "../lib/settingsCopy";
 import LockedBackupDialog, { type LockedFileSecret } from "./LockedBackupDialog";
@@ -71,9 +71,10 @@ export default function RestoreOverDamaged() {
     try {
       const form = new FormData();
       form.append("file", picked.file);
-      const r = await api.upload<{ summary: Record<string, number> }>("/api/settings/import.json?mode=replace", form);
+      const r = await api.upload<{ summary: Record<string, number>; lockOff?: boolean }>("/api/settings/import.json?mode=replace", form);
       // Onto the dashboard with the restored data, as after Settings' restore.
-      setFlash(restoredLine(r.summary.transactions ?? 0, picked.file.name));
+      const line = restoredLine(r.summary.transactions ?? 0, picked.file.name);
+      setFlash(r.lockOff ? restoredLockOffLine(line) : line);
       announceDataChanged();
       window.location.hash = "#/";
       window.location.reload();
