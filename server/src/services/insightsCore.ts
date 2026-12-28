@@ -31,6 +31,13 @@ export interface InsightInputs {
   /** Monthly income/expense series, oldest first; the last entry is partial. */
   series: { month: string; expenses: number }[];
   recurring: { merchant: string; avgAmount: number; lastDate: string; active: boolean; monthlyEstimate: number }[];
+  /**
+   * Bills' own total of what repeats each month, and how many bills. The
+   * monthly total is quoted from here, not from `recurring`: the two detectors
+   * disagreed ($3,558 on Bills against ~$2,840 here for the same charges), and
+   * one figure for "what do my bills cost" is the one on the Bills page.
+   */
+  bills: { monthlyCommitted: number; count: number };
 }
 
 /**
@@ -140,14 +147,14 @@ export function buildInsights(input: InsightInputs): InsightDTO[] {
     });
   }
 
-  const activeRecurring = input.recurring.filter((r) => r.active);
-  const recTotal = activeRecurring.reduce((s, r) => s + r.monthlyEstimate, 0);
+  const recTotal = input.bills.monthlyCommitted;
   if (recTotal > 0) {
+    const n = input.bills.count;
     insights.push({
       id: "recurring-total",
       kind: "opportunity",
-      title: `${fmt(recTotal)}/month in recurring payments`,
-      detail: `${activeRecurring.length} active recurring payments ≈ ${fmt(recTotal * 12)}/year. Trimming 20% would save ${fmt(recTotal * 0.2 * 12)}/year.`,
+      title: `${fmt(recTotal)}/month in bills`,
+      detail: `${n} repeating ${n === 1 ? "charge" : "charges"} ≈ ${fmt(recTotal * 12)}/year (see Bills). Trimming 20% would save ${fmt(recTotal * 0.2 * 12)}/year.`,
     });
   }
 

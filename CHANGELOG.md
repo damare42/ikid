@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**One figure for what your bills cost a month**
+
+- Analytics had a **Recurring** tab with its own way of spotting repeating charges, and it disagreed with Bills about the same charges: about $2,840 a month across 12 against $3,558 across 22 in the demo, with the same subscription at $18.99 on one and "$17.24 avg" on the other. The tab is gone, Analytics points to **Bills →**, and an old link to the tab opens Bills. The Insights line about your monthly total now quotes Bills' own figure ("$3,575/month in bills"). "Possibly unused" warnings about a charge that stopped are unchanged.
+
 **One answer to "what do I save a month?"**
 
 - The Planner, Analytics and Bills each averaged their own stretch of months (the last 12, 11 and 6), so the demo's monthly savings read $2,507 on the Planner, $2,641 on Analytics and $2,239 on Bills. Ikid in a browser's Bills also counted months with nothing in them. All of them, and Reports, now use the same "usual month": the last six finished months that have data. Each page says which months those are, such as "average of Jun–Nov 2026, 6 months". The demo now reads $2,272 on every page.
