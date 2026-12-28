@@ -599,10 +599,15 @@ export default function Transactions() {
                           whole column of. Glyph plus word, never colour alone. */}
                       {t.cleared && <span className="ml-1.5 whitespace-nowrap text-[12px] text-emerald-700 dark:text-emerald-300" title="Confirmed against a bank statement">✓ cleared</span>}
                     </td>
-                    <td className="td whitespace-nowrap">{t.merchant?.name ?? "—"}</td>
+                    <td className="td whitespace-nowrap">
+                      <span className="block max-w-[9rem] truncate" title={t.merchant?.name}>{t.merchant?.name ?? "—"}</span>
+                    </td>
                     <td className="td whitespace-nowrap text-xs">
+                      {/* Capped, as Merchant is, with the full name on hover:
+                          long names pushed the Amount column out of view at
+                          1280px. */}
                       {t.account
-                        ? <span className="text-slate-600 dark:text-slate-300">{t.account.name}</span>
+                        ? <span className="block max-w-[9rem] truncate text-slate-600 dark:text-slate-300" title={t.account.name}>{t.account.name}</span>
                         : <span className="text-amber-500">unassigned</span>}
                     </td>
                     <td className="td">{t.category && <Badge color={t.category.color}>{t.category.name}</Badge>}</td>

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+**Amounts stay on screen**
+
+- On a phone, the Dashboard's Recent Transactions was a table wider than the screen, so the amounts sat off to the right and had to be scrolled to. It now uses the same rows as Transactions: merchant and amount on one line, the date, category and account underneath.
+- On a 1280-pixel screen, long merchant and account names pushed the Amount column out of view on Transactions. Those names are now cut short, with the full name shown on hover, so the amount always shows.
+
 **One figure for what your bills cost a month**
 
 - Analytics had a **Recurring** tab with its own way of spotting repeating charges, and it disagreed with Bills about the same charges: about $2,840 a month across 12 against $3,558 across 22 in the demo, with the same subscription at $18.99 on one and "$17.24 avg" on the other. The tab is gone, Analytics points to **Bills →**, and an old link to the tab opens Bills. The Insights line about your monthly total now quotes Bills' own figure ("$3,575/month in bills"). "Possibly unused" warnings about a charge that stopped are unchanged.
