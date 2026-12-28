@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+**Analytics remembers what you chose**
+
+- Analytics → Breakdown now starts at this year so far: 1 January up to
+  today. "All time" shows every date, and "This year" brings the default
+  back; both replace the old "Clear" button.
+- The category picked for "Top 10 Merchants" is kept when you open its
+  transactions and come back, instead of going back to Shopping.
+
 **The website and docs describe Ikid as it is now**
 
 - The landing page's **Get started** now starts with Ikid in a browser, then the two ways to install it. It no longer tells you to "sign up" on a local install, which opens straight away, or says everything lives in a SQLite file (in the browser it's that browser's storage). The button reads **Install it yourself (advanced)**, since no desktop installer is published yet. On a phone, the install commands scroll inside their card instead of making the whole page scroll sideways.
