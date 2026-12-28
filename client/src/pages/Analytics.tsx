@@ -7,6 +7,7 @@ import {
 import type { CategoryDTO, InsightDTO, MonthlyPoint, TransactionDTO } from "@shared/types";
 import { useFetch } from "../hooks/useFetch";
 import { averageOf, fmtDate, fmtMoney, fmtMonth } from "../lib/format";
+import { breakdownRange } from "../lib/analyticsRange";
 import { Badge, Card, ProgressBar, Spinner } from "../components/ui";
 import { MonthBreakdownModal } from "../components/MonthBreakdownModal";
 import { legendLabel, useChartColors } from "../lib/chartColors";
@@ -204,16 +205,37 @@ function Heatmap({ data }: { data: { date: string; total: number }[] }) {
 
 function Breakdown() {
   const c = useChartColors();
-  // Date range lives in the URL so Back restores the exact view.
+  // Date range lives in the URL so Back restores the exact view. With none
+  // given it is this year so far (1 January to today); `range=all` is every
+  // date.
   const [params, setParams] = useSearchParams();
-  const from = params.get("from") ?? "";
-  const to = params.get("to") ?? "";
+  const { from, to, isDefault, allTime } = breakdownRange(params);
   function setRange(patch: { from?: string; to?: string }) {
     const next = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(patch)) {
+    next.delete("range");
+    // Keep the other end of the range as shown, so changing one date doesn't
+    // drop the default for the other.
+    const merged = { from, to, ...patch };
+    for (const [k, v] of Object.entries(merged)) {
       if (v) next.set(k, v);
       else next.delete(k);
     }
+    // Both dates cleared: every date, not back to the default.
+    if (!merged.from && !merged.to) next.set("range", "all");
+    setParams(next);
+  }
+  function showAllTime() {
+    const next = new URLSearchParams(params);
+    next.delete("from");
+    next.delete("to");
+    next.set("range", "all");
+    setParams(next);
+  }
+  function showThisYear() {
+    const next = new URLSearchParams(params);
+    next.delete("from");
+    next.delete("to");
+    next.delete("range");
     setParams(next);
   }
   const setFrom = (v: string) => setRange({ from: v });
@@ -241,7 +263,8 @@ function Breakdown() {
           <input type="date" className="input" value={from} onChange={(e) => setFrom(e.target.value)} />
           <span>→</span>
           <input type="date" className="input" value={to} onChange={(e) => setTo(e.target.value)} />
-          {(from || to) && <button className="btn-ghost" onClick={() => setRange({ from: "", to: "" })}>Clear</button>}
+          {!isDefault && <button className="btn-ghost" onClick={showThisYear}>This year</button>}
+          {!allTime && <button className="btn-ghost" onClick={showAllTime}>All time</button>}
         </div>
       </Card>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -331,10 +354,19 @@ function Breakdown() {
 function TopMerchantsByCategory({ from, to }: { from: string; to: string }) {
   const navigate = useNavigate();
   const { data: categories } = useFetch<CategoryDTO[]>("/api/categories");
-  const [categoryId, setCategoryId] = useState<number | null>(null);
+  // The chosen category lives in the URL too (`mcat`), so coming Back from
+  // the transactions it opened shows the same category, not the default.
+  const [params, setParams] = useSearchParams();
+  const chosen = Number(params.get("mcat")) || null;
+  function setCategoryId(id: number) {
+    const next = new URLSearchParams(params);
+    next.set("mcat", String(id));
+    setParams(next, { replace: true });
+  }
 
   // Default to Shopping (or the first expense category) once categories load.
   const expenseCats = (categories ?? []).filter((c) => c.type === "expense");
+  const categoryId = expenseCats.some((c) => c.id === chosen) ? chosen : null;
   const selectedId =
     categoryId ?? expenseCats.find((c) => c.name === "Shopping")?.id ?? expenseCats[0]?.id ?? null;
   const selected = expenseCats.find((c) => c.id === selectedId);
