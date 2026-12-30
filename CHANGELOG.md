@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Security policy: 0.7.x supported**
+
+- [SECURITY.md](SECURITY.md) now supports `main` and 0.7.x, says security fixes land on `main` first, and lists the two fixed since 0.7.0 (the local-only server and the checked database restore).
+
 **Analytics remembers what you chose**
 
 - Analytics → Breakdown now starts at this year so far: 1 January up to
