@@ -8,7 +8,7 @@ import { savingsSummary } from "./scenarios.js";
 import { prisma } from "../lib/prisma.js";
 import { toTransactionDTO } from "../lib/dto.js";
 import {
-  isExpense, isIncome, isInvestment, isTransferTxn, monthKeyOf, round2,
+  isExpense, isIncome, isInvestment, isTransferTxn, monthKeyOf, round2, slimTxn,
   type SlimTxn,
 } from "./analyticsTypes.js";
 import { budgetStatus } from "./budgetService.js";
@@ -34,16 +34,7 @@ export async function loadSlim(from?: Date, to?: Date): Promise<SlimTxn[]> {
     },
     orderBy: { date: "asc" },
   });
-  return rows.map((r) => ({
-    date: r.date,
-    amount: r.amount,
-    isTransfer: r.isTransfer,
-    categoryId: r.categoryId,
-    categoryName: r.category?.name ?? "Unknown",
-    categoryColor: r.category?.color ?? "#9ca3af",
-    categoryType: r.category?.type ?? "expense",
-    merchantName: r.merchant?.name ?? "Unknown",
-  }));
+  return rows.map(slimTxn);
 }
 
 // The conventions live in analyticsTypes.ts — a dependency-free file the

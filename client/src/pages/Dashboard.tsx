@@ -180,6 +180,13 @@ function FirstStatement() {
   );
 }
 
+/**
+ * A stat card that opens a page. A real button so it is reachable by keyboard;
+ * the ring shows where focus is, and min-h keeps a phone tap target at 44px.
+ */
+const STAT_LINK =
+  "block min-h-[44px] rounded-surface text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950";
+
 export default function Dashboard() {
   const c = useChartColors();
   // Month/range live in the URL so browser Back returns to the exact view.
@@ -329,15 +336,48 @@ export default function Dashboard() {
         </p>
       )}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-        <StatCard label="Income" value={fmtMoney(s.income)} tone="good" />
-        <StatCard label="Spending" value={fmtMoney(s.spending)} />
-        <StatCard label="Net Savings" value={fmtSignedCompact(s.netSavings)} tone={s.netSavings >= 0 ? "good" : "bad"} />
-        <StatCard
-          label="Savings Rate"
-          value={pct(s.savingsRate * 100)}
-          tone={monthToDate ? "default" : s.savingsRate >= 0.15 ? "good" : s.savingsRate < 0 ? "bad" : "default"}
-          sub={monthToDate ? "month to date" : undefined}
-        />
+        {/* Each figure opens what it is made of, for this same period — like
+            Net Worth below. Income opens the transactions it adds up (the
+            list filters with the dashboard's own rule, so its total is this
+            figure); Spending opens the category breakdown for these dates;
+            the two savings figures open the month-by-month trend. */}
+        <button
+          type="button"
+          className={STAT_LINK}
+          onClick={() => navigate(`/transactions?kind=income&from=${s.from}&to=${s.to}`, { state: { back: true } })}
+          title="Open the income transactions behind this figure"
+        >
+          <StatCard label="Income" value={fmtMoney(s.income)} tone="good" sub="view details →" />
+        </button>
+        <button
+          type="button"
+          className={STAT_LINK}
+          onClick={() => navigate(`/analytics?tab=breakdown&from=${s.from}&to=${s.to}`, { state: { back: true } })}
+          title="Open the spending breakdown for this period"
+        >
+          <StatCard label="Spending" value={fmtMoney(s.spending)} sub="view details →" />
+        </button>
+        <button
+          type="button"
+          className={STAT_LINK}
+          onClick={() => navigate("/analytics?tab=trends", { state: { back: true } })}
+          title="Open income and spending trends"
+        >
+          <StatCard label="Net Savings" value={fmtSignedCompact(s.netSavings)} tone={s.netSavings >= 0 ? "good" : "bad"} sub="view details →" />
+        </button>
+        <button
+          type="button"
+          className={STAT_LINK}
+          onClick={() => navigate("/analytics?tab=trends", { state: { back: true } })}
+          title="Open income and spending trends"
+        >
+          <StatCard
+            label="Savings Rate"
+            value={pct(s.savingsRate * 100)}
+            tone={monthToDate ? "default" : s.savingsRate >= 0.15 ? "good" : s.savingsRate < 0 ? "bad" : "default"}
+            sub={monthToDate ? "month to date" : "view details →"}
+          />
+        </button>
         {hasNetWorth && (
           // A button, not a div with onClick — it navigates, so it should be
           // reachable by keyboard and announced as the link it is.

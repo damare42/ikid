@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**The Dashboard's figures open what they are made of**
+
+- Income, Spending, Net Savings and Savings Rate at the top of the Dashboard can be clicked, like Net Worth. They keep the period you are looking at (the month or the year to date), and the back arrow brings you back to it.
+- **Income** opens Transactions showing only income for that period, with its total under the list, and the total matches the card: a refund counts, money moved from savings doesn't. **Spending** opens Analytics → Breakdown for the same dates. **Net Savings** and **Savings Rate** open Analytics → Trends.
+- Transactions has a new filter, **Show: Income only / Spending only**, which counts what the Dashboard counts. It shows as a chip you can remove, and "Select all matching" changes only those rows.
+
 **Security policy: 0.7.x supported**
 
 - [SECURITY.md](SECURITY.md) now supports `main` and 0.7.x, says security fixes land on `main` first, and lists the two fixed since 0.7.0 (the local-only server and the checked database restore).

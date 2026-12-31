@@ -22,6 +22,7 @@ const querySchema = z.object({
   to: z.string().optional(),
   minAmount: z.coerce.number().optional(),
   maxAmount: z.coerce.number().optional(),
+  kind: z.enum(["income", "spending"]).optional(),
   sortBy: z.enum(["date", "amount", "description"]).optional(),
   sortDir: z.enum(["asc", "desc"]).optional(),
   page: z.coerce.number().optional(),
@@ -119,6 +120,9 @@ const bulkTargetSchema = {
       to: z.string().optional(),
       minAmount: z.number().optional(),
       maxAmount: z.number().optional(),
+      // "Select all matching" on an Income only / Spending only list must edit
+      // that list, not every row in the period.
+      kind: z.enum(["income", "spending"]).optional(),
     })
     .optional(),
 };
@@ -133,12 +137,12 @@ const categorizeSchema = z.object({ categoryId: z.number().nullable(), ...bulkTa
  * filter, fall through to everything" — it is a selection of nothing, and
  * falling through would rewrite the user's entire ledger from a stray click.
  */
-function bulkWhere(body: { ids?: number[]; filter?: Parameters<typeof transactionRepo.buildWhere>[0] }) {
+async function bulkWhere(body: { ids?: number[]; filter?: TransactionQuery }) {
   if (body.ids) {
     if (body.ids.length === 0) throw new ApiError(400, "No transactions selected.");
     return { id: { in: body.ids } };
   }
-  if (body.filter) return transactionRepo.buildWhere(body.filter);
+  if (body.filter) return transactionRepo.whereFor(body.filter);
   throw new ApiError(400, "Provide transaction ids or a filter.");
 }
 
@@ -151,7 +155,7 @@ transactionsRouter.post(
       if (!account) throw new ApiError(404, "Account not found");
     }
     const result = await prisma.transaction.updateMany({
-      where: bulkWhere(body),
+      where: await bulkWhere(body),
       data: { accountId: body.accountId },
     });
     res.json({ updated: result.count });
@@ -192,7 +196,7 @@ transactionsRouter.post(
       category = await prisma.category.findUnique({ where: { id: body.categoryId } });
       if (!category) throw new ApiError(404, "Category not found");
     }
-    const where = bulkWhere(body);
+    const where = await bulkWhere(body);
     const result = await prisma.transaction.updateMany({
       where,
       data: { categoryId: body.categoryId },

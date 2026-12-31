@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import type { AccountDTO, CategoryDTO, MerchantDTO, Paginated, TransactionDTO } from "@shared/types";
+import type { AccountDTO, CategoryDTO, MerchantDTO, TransactionDTO, TransactionPage } from "@shared/types";
 import { api, qs } from "../lib/api";
 import { useFetch } from "../hooks/useFetch";
-import { fmtDate, fmtSigned } from "../lib/format";
+import { fmtDate, fmtMoney, fmtSigned } from "../lib/format";
 import { Badge, Card, EmptyState, ErrorNote, Modal, RowMenu, Spinner, UndoToast } from "../components/ui";
 import { txnCardAccount, txnCardTitle } from "../lib/phoneUi";
 import { manualEntryDefaults } from "../lib/manualEntry";
@@ -26,6 +26,11 @@ interface DuplicateGroupDTO {
   rows: DuplicateRowDTO[];
 }
 
+/** The URL's `kind`, or "" for anything else (an unknown value shows everything rather than nothing). */
+function kindOf(v: string | null): "" | "income" | "spending" {
+  return v === "income" || v === "spending" ? v : "";
+}
+
 export default function Transactions() {
   const [params] = useSearchParams();
   const location = useLocation();
@@ -36,6 +41,9 @@ export default function Transactions() {
   const [merchantId, setMerchantId] = useState(params.get("merchantId") ?? "");
   const [from, setFrom] = useState(params.get("from") ?? "");
   const [to, setTo] = useState(params.get("to") ?? "");
+  // Income only / Spending only — the dashboard's cards open the list this way,
+  // and it counts exactly what the card counts (no transfers, no investing).
+  const [kind, setKind] = useState(kindOf(params.get("kind")));
   const [minAmount, setMinAmount] = useState("");
   const [maxAmount, setMaxAmount] = useState("");
   const [sortBy, setSortBy] = useState<"date" | "amount">("date");
@@ -70,11 +78,12 @@ export default function Transactions() {
     if (params.get("merchantId") !== null) setMerchantId(params.get("merchantId") ?? "");
     if (params.get("from") !== null) setFrom(params.get("from") ?? "");
     if (params.get("to") !== null) setTo(params.get("to") ?? "");
+    if (params.get("kind") !== null) setKind(kindOf(params.get("kind")));
   }, [params]);
-  useEffect(() => setPage(1), [search, categoryId, merchantId, accountFilter, from, to, minAmount, maxAmount]);
+  useEffect(() => setPage(1), [search, categoryId, merchantId, accountFilter, from, to, minAmount, maxAmount, kind]);
   // Clear any selection whenever the visible set changes.
   useEffect(() => { setSelected(new Set()); setSelectAllMatching(false); },
-    [search, categoryId, merchantId, accountFilter, from, to, minAmount, maxAmount, page, sortBy, sortDir]);
+    [search, categoryId, merchantId, accountFilter, from, to, minAmount, maxAmount, kind, page, sortBy, sortDir]);
 
   const accountParams =
     accountFilter === "none" ? { unassigned: "true" }
@@ -85,16 +94,16 @@ export default function Transactions() {
     () =>
       qs({
         search, categoryId, merchantId, ...accountParams, from, to,
-        minAmount, maxAmount, sortBy, sortDir, page,
+        minAmount, maxAmount, kind, sortBy, sortDir, page,
         // 50 rows is a lot of scrolling before the pager, and on a phone it is
         // several screens of near-identical lines. 25 fits a laptop viewport
         // and keeps the pager somewhere you'll actually meet it.
         pageSize: 25,
       }),
-    [search, categoryId, merchantId, accountFilter, from, to, minAmount, maxAmount, sortBy, sortDir, page],
+    [search, categoryId, merchantId, accountFilter, from, to, minAmount, maxAmount, kind, sortBy, sortDir, page],
   );
 
-  const { data, loading, error, refresh } = useFetch<Paginated<TransactionDTO>>(`/api/transactions${query}`);
+  const { data, loading, error, refresh } = useFetch<TransactionPage<TransactionDTO>>(`/api/transactions${query}`);
   const { data: categories } = useFetch<CategoryDTO[]>("/api/categories");
   const { data: merchants } = useFetch<(MerchantDTO & { _count: { transactions: number } })[]>("/api/merchants");
   const { data: accounts } = useFetch<AccountDTO[]>("/api/accounts");
@@ -112,6 +121,7 @@ export default function Transactions() {
       ...(to ? { to } : {}),
       ...(minAmount ? { minAmount: Number(minAmount) } : {}),
       ...(maxAmount ? { maxAmount: Number(maxAmount) } : {}),
+      ...(kind ? { kind } : {}),
     };
   }
 
@@ -228,12 +238,12 @@ export default function Transactions() {
   }
 
   const filtersActive = Boolean(
-    search || categoryId || merchantId || accountFilter || from || to || minAmount || maxAmount,
+    search || categoryId || merchantId || accountFilter || from || to || minAmount || maxAmount || kind,
   );
 
   function clearFilters() {
     setCategoryId(""); setMerchantId(""); setAccountFilter("");
-    setFrom(""); setTo(""); setMinAmount(""); setMaxAmount("");
+    setFrom(""); setTo(""); setMinAmount(""); setMaxAmount(""); setKind("");
   }
 
   /**
@@ -246,6 +256,7 @@ export default function Transactions() {
    * tidy.
    */
   const activeChips: { label: string; clear: () => void }[] = [
+    kind && { label: kind === "income" ? "Income only" : "Spending only", clear: () => setKind("") },
     categoryId && {
       label: categories?.find((c) => String(c.id) === categoryId)?.name ?? "Category",
       clear: () => setCategoryId(""),
@@ -347,6 +358,14 @@ export default function Transactions() {
 
         {filtersOpen && (
           <div className="mt-3 grid grid-cols-1 gap-2 border-t border-slate-200 pt-3 sm:grid-cols-2 lg:grid-cols-3 dark:border-slate-800">
+            <label className="block">
+              <span className="label">Show</span>
+              <select className="input w-full" value={kind} onChange={(e) => setKind(kindOf(e.target.value))}>
+                <option value="">All transactions</option>
+                <option value="income">Income only</option>
+                <option value="spending">Spending only</option>
+              </select>
+            </label>
             <label className="block">
               <span className="label">Category</span>
               <select className="input w-full" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
@@ -497,6 +516,16 @@ export default function Transactions() {
           ) : (
             <div className="mb-2 text-sm text-slate-500">
               {data?.total ?? 0} transactions
+              {/* The figure the dashboard card showed, worked out from these
+                  rows — so the card can be checked line by line. */}
+              {kind && data && (
+                <span className="ml-1" data-testid="kind-total">
+                  · <span className="font-semibold tabular-nums text-slate-700 dark:text-slate-200">
+                    {fmtMoney(kind === "income" ? data.sum : -data.sum)}
+                  </span>{" "}
+                  {kind === "income" ? "income" : "spending"}
+                </span>
+              )}
               {accountFilter === "none" && (data?.total ?? 0) > 0 && (
                 <span className="ml-2 text-xs text-amber-600">— tick rows to set their account or category in bulk</span>
               )}
