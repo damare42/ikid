@@ -2,15 +2,40 @@
 
 ## Unreleased
 
+## 0.8.0 — Ikid in a browser, App lock, and numbers you can trust
+
+Desktop installers build from the `v0.8.0` tag as usual. The headline is
+**Ikid in a browser** at <https://www.moneychecked.com/app/>: the whole app,
+nothing to install, data kept in that browser, with an optional **App lock**
+that encrypts it and its backups. Then the numbers:
+
+- one "usual month" across the Planner, Analytics, Reports and Bills;
+- averages over months that have data;
+- one figure for what your bills cost;
+- "now" means today;
+- no retirement verdict on sample balances;
+- importing a statement twice no longer doubles your totals.
+
+Two security fixes for installed copies:
+
+- a local install answers on this computer only;
+- restoring a database file checks it first and keeps a safety copy.
+
+0.7.x has neither, so upgrade.
+
+**"Usage analytics" in the principles says what Ikid does**
+
+- [docs/PRINCIPLES.md](docs/PRINCIPLES.md) said Ikid would never build usage analytics, while an installed copy's Admin page counts which features each profile opens. The principle now says what is ruled out (anything that leaves your device or server) and what an installed copy keeps for its own Admin page (feature names and times in `analytics.jsonl`, never amounts or merchants). Ikid in a browser keeps nothing.
+
 **The Dashboard's figures open what they are made of**
 
 - Income, Spending, Net Savings and Savings Rate at the top of the Dashboard can be clicked, like Net Worth. They keep the period you are looking at (the month or the year to date), and the back arrow brings you back to it.
 - **Income** opens Transactions showing only income for that period, with its total under the list, and the total matches the card: a refund counts, money moved from savings doesn't. **Spending** opens Analytics → Breakdown for the same dates. **Net Savings** and **Savings Rate** open Analytics → Trends.
 - Transactions has a new filter, **Show: Income only / Spending only**, which counts what the Dashboard counts. It shows as a chip you can remove, and "Select all matching" changes only those rows.
 
-**Security policy: 0.7.x supported**
+**Security policy: the supported version is current again**
 
-- [SECURITY.md](SECURITY.md) now supports `main` and 0.7.x, says security fixes land on `main` first, and lists the two fixed since 0.7.0 (the local-only server and the checked database restore).
+- [SECURITY.md](SECURITY.md) listed 0.6.x. It now supports `main` and the latest release, and says security fixes land on `main` first.
 
 **Analytics remembers what you chose**
 

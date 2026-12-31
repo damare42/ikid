@@ -73,7 +73,13 @@ Local data in, local math out, better decisions:
 - Bank credential aggregation (Plaid and friends) — users export statements
   themselves; no credentials are ever shared with anyone, including us
 - Cloud accounts or an ikid-hosted backend of any kind
-- Telemetry, crash reporting to third parties, or usage analytics
+- Telemetry, crash reporting, or usage analytics that leave the user's device
+  or server — to us, to a third party, or anywhere else. The one local
+  exception: an installed copy notes which features each profile opens, with
+  a time, for its own Admin page — feature names only, never amounts,
+  merchants or anything from a transaction. The notes stay in that install's
+  data folder (`analytics.jsonl`) and are never sent anywhere. Ikid in a
+  browser notes nothing.
 - Ads, affiliate placements, or "offers"
 - Hosted/remote AI
 - Selling, sharing, or monetizing user data — structurally impossible anyway,

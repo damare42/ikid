@@ -25,15 +25,14 @@ versions.
 | Version | Supported |
 | --- | --- |
 | `main` (unreleased) | ✅ |
-| 0.7.x | ✅ (fixes arrive in the next release) |
-| < 0.7 | ❌ |
+| 0.8.x | ✅ (fixes arrive in the next release) |
+| < 0.8 | ❌ |
 
-**Fixed on `main` since 0.7.0, not yet released:** a local install now
-answers on this computer only and refuses other websites and devices (it
-listened on the network before), and restoring a database file checks it
-first and keeps a safety copy. If you run an installed copy, run it from
-`main` until the next release. Ikid in a browser
-(`https://www.moneychecked.com/app/`) is always built from `main`.
+**0.7.x and older lack two security fixes** that shipped in 0.8.0: a local
+install answers on this computer only and refuses other websites and devices
+(before, it listened on the network), and restoring a database file checks it
+first and keeps a safety copy. Upgrade an installed copy to 0.8.0. Ikid in a
+browser (`https://www.moneychecked.com/app/`) is always built from `main`.
 
 ## Threat model — what ikid is and isn't
 

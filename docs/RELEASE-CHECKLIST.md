@@ -1,7 +1,7 @@
 # Release checklist
 
 What to run before tagging, and what "green" looks like. Everything below was
-verified for **0.7.0** from a clean checkout (fresh `npm install`, no cached
+verified for **0.8.0** from a clean checkout (fresh `npm install`, no cached
 build artifacts).
 
 ## Automated gates
@@ -15,13 +15,23 @@ npm run build          # generate -> server typecheck -> client production build
 npm run build:site     # browser app + demo into site/, each with its verifier
 ```
 
-| Gate | 0.7.0 result |
-| --- | --- |
-| `npm test` | **754 passing**, 42 files |
-| server typecheck | clean |
-| client typecheck | clean |
-| `npm run lint` | 0 errors |
-| `npm run build` | client bundle built, 674 modules |
+| Gate | 0.8.0 result | 0.7.0 result |
+| --- | --- | --- |
+| `npm test` | **1,344 passing**, 74 files | 754 passing, 42 files |
+| server typecheck | clean | clean |
+| client typecheck | clean | clean |
+| `npm run lint` | 0 errors, 0 warnings | 0 errors |
+| `npm run build` | client bundle built, 823 modules | 674 modules |
+| `npm run build:site` | demo and app builds "look deployable" | — |
+| committed data | none | none |
+
+For 0.8.0 the manual smoke below was walked in a headless browser against
+`npm start`. The server logged `Listening on 127.0.0.1` and `Auth: open`, and
+it opened with no sign-up. A statement imported, and importing it again found
+all 15 rows already in Ikid. Every page in the list loaded, Analytics had no
+Recurring tab, Retirement asked for balances first, and the database backup
+wrote a `.db` file. Steps 8 and 9 (password, Admin, sign out and in) were
+covered by the test suite, not walked.
 
 If `prisma generate` fails with a **403 fetching a checksum**, you're offline or
 behind a proxy — set `PRISMA_ENGINES_CHECKSUM_IGNORE_MISSING=1`. That's an
@@ -70,8 +80,8 @@ Run `npm run dev`, then walk:
 ## Tagging
 
 ```bash
-git tag v0.7.0
-git push origin v0.7.0     # release workflow builds desktop installers
+git tag -a v0.8.0 -m "0.8.0"   # on the merged release commit
+git push origin v0.8.0         # release workflow builds desktop installers
 ```
 
 Desktop installers are unsigned — first launch needs right-click → Open on
