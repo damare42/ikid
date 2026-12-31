@@ -21,7 +21,7 @@ import {
   addDays, addMonths, daysInMonth, endOfDay, monthEnd, monthKey, monthStart, yearMonthOf, ymdOf,
 } from "@engine/calendar.js";
 import { num, route, str } from "./router.js";
-import { allTxns, asDate, categoryDTO, clockNow, latestDate, merchantDTO, txnDTO, ymd } from "./data.js";
+import { allTxns, asDate, categoryDTO, clockNow, latestDate, merchantDTO, slimOf, txnDTO, ymd } from "./data.js";
 import { handle } from "./router.js";
 
 /** The store's rows, flattened into what every aggregation below consumes. */
@@ -33,19 +33,7 @@ function slim(from?: Date, to?: Date): SlimTxn[] {
       if (to && d > to.getTime()) return false;
       return true;
     })
-    .map((t) => {
-      const c = categoryDTO(t.categoryId);
-      return {
-        date: asDate(t.date),
-        amount: t.amount as number,
-        isTransfer: Boolean(t.isTransfer),
-        categoryId: (t.categoryId as number | null) ?? null,
-        categoryName: c?.name ?? "Unknown",
-        categoryColor: c?.color ?? "#9ca3af",
-        categoryType: c?.type ?? "expense",
-        merchantName: merchantDTO(t.merchantId)?.name ?? "Unknown",
-      };
-    })
+    .map(slimOf)
     .sort((a, b) => a.date.getTime() - b.date.getTime());
 }
 

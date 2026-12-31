@@ -8,7 +8,7 @@
  * that the app doesn't do anything.
  */
 import type {
-  BudgetStatusDTO, CategoryDTO, GoalDTO, Paginated, TransactionDTO, TransactionQuery,
+  BudgetStatusDTO, CategoryDTO, GoalDTO, TransactionDTO, TransactionPage, TransactionQuery,
 } from "@shared/types";
 import { computeGoal } from "@engine/goalMath.js";
 import { findDuplicates } from "@engine/duplicateCore.js";
@@ -25,6 +25,13 @@ import {
 // Transactions
 // ---------------------------------------------------------------------------
 
+/** Like the server's zod enum: anything else is a 400, not a silently ignored filter. */
+function kindParam(v: string | undefined): TransactionQuery["kind"] {
+  if (v === undefined || v === "") return undefined;
+  if (v === "income" || v === "spending") return v;
+  throw new DemoHttpError(400, "kind must be income or spending");
+}
+
 route("GET /api/transactions", ({ query }) => {
   const q: TransactionQuery = {
     search: str(query, "search"),
@@ -37,15 +44,17 @@ route("GET /api/transactions", ({ query }) => {
     to: str(query, "to"),
     minAmount: num(query, "minAmount"),
     maxAmount: num(query, "maxAmount"),
+    kind: kindParam(str(query, "kind")),
     sortBy: str(query, "sortBy") as TransactionQuery["sortBy"],
     sortDir: str(query, "sortDir") as TransactionQuery["sortDir"],
     page: num(query, "page"),
     pageSize: num(query, "pageSize"),
   };
-  const { items, total } = queryTxns(q);
-  const res: Paginated<TransactionDTO> = {
+  const { items, total, sum } = queryTxns(q);
+  const res: TransactionPage<TransactionDTO> = {
     items: items.map(txnDTO),
     total,
+    sum,
     page: q.page ?? 1,
     pageSize: q.pageSize ?? 50,
   };
