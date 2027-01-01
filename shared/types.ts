@@ -61,6 +61,12 @@ export interface TransactionQuery {
   to?: string;
   minAmount?: number;
   maxAmount?: number;
+  /**
+   * Only what the dashboard counts as income, or as spending — transfers and
+   * investment purchases are neither. Same rule as the dashboard's figures
+   * (server/src/services/analyticsTypes.ts), so the list adds up to the card.
+   */
+  kind?: "income" | "spending";
   sortBy?: "date" | "amount" | "description";
   sortDir?: "asc" | "desc";
   page?: number;
@@ -72,6 +78,11 @@ export interface Paginated<T> {
   total: number;
   page: number;
   pageSize: number;
+}
+
+/** GET /api/transactions: a page, plus the signed sum of every matching row (not just this page). */
+export interface TransactionPage<T> extends Paginated<T> {
+  sum: number;
 }
 
 export interface RuleDTO {

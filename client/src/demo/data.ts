@@ -9,6 +9,7 @@ import type {
   AccountDTO, CategoryDTO, MerchantDTO, TransactionDTO, TransactionQuery,
 } from "@shared/types";
 import { today } from "@engine/calendar.js";
+import { isKind, slimTxn, type SlimTxn } from "@engine/analyticsTypes.js";
 import { IS_HOSTED_DEMO } from "../lib/build.js";
 import { db, type Row } from "./store.js";
 
@@ -75,6 +76,17 @@ export function txnDTO(t: Row): TransactionDTO {
   };
 }
 
+/** A stored row as the shared income/spending predicates see it (engine slimTxn). */
+export const slimOf = (t: Row): SlimTxn =>
+  slimTxn({
+    date: asDate(t.date),
+    amount: t.amount as number,
+    isTransfer: Boolean(t.isTransfer),
+    categoryId: (t.categoryId as number | null) ?? null,
+    category: categoryDTO(t.categoryId),
+    merchant: merchantDTO(t.merchantId),
+  });
+
 // ---------- transaction querying ----------
 
 /** Everything the app calls "spending": money out, not an internal transfer. */
@@ -95,7 +107,7 @@ export function inRange(from?: Date, to?: Date): Row[] {
 }
 
 /** Mirrors transactionRepo.buildWhere + list, including its sort defaults. */
-export function queryTxns(q: TransactionQuery): { items: Row[]; total: number } {
+export function queryTxns(q: TransactionQuery): { items: Row[]; total: number; sum: number } {
   let rows = allTxns();
 
   if (q.search) {
@@ -121,6 +133,8 @@ export function queryTxns(q: TransactionQuery): { items: Row[]; total: number } 
       return a >= min && a <= max;
     });
   }
+  // The dashboard's own predicate, so an Income only list adds up to the card.
+  if (q.kind) rows = rows.filter((t) => isKind(slimOf(t), q.kind!));
 
   const dir = q.sortDir === "asc" ? 1 : -1;
   const key = q.sortBy ?? "date";
@@ -136,7 +150,7 @@ export function queryTxns(q: TransactionQuery): { items: Row[]; total: number } 
   const total = rows.length;
   const page = q.page ?? 1;
   const pageSize = q.pageSize ?? 50;
-  return { items: rows.slice((page - 1) * pageSize, page * pageSize), total };
+  return { items: rows.slice((page - 1) * pageSize, page * pageSize), total, sum: sumAmount(rows) };
 }
 
 /** Sum of signed amounts, rounded once at the end. */

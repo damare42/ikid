@@ -7,6 +7,7 @@ import type { Prisma } from "@prisma/client";
 import type { TransactionQuery } from "../../../shared/types.js";
 import { aliasKey, canonicalMerchantName } from "../services/merchantCore.js";
 import { dayOf, endOfDay } from "../services/calendar.js";
+import { isKind, round2, slimTxn, type TxnKind } from "../services/analyticsTypes.js";
 
 export const TRANSACTION_INCLUDE = {
   category: true,
@@ -52,11 +53,67 @@ export const transactionRepo = {
     return where;
   },
 
+  /**
+   * Ids of the rows matching `q` that are on the `kind` side, in `q`'s order.
+   *
+   * Decided in code with the dashboard's own predicate (isKind), not restated
+   * as a Prisma where: what counts as income depends on the transfer flag, the
+   * category's type, a missing category and the Investment category, and a
+   * second copy of that in query form is how the list and the card would come
+   * to disagree. One pass over the period's slim rows is what the dashboard
+   * itself does.
+   */
+  async kindRows(q: TransactionQuery & { kind: TxnKind }): Promise<{ id: number; amount: number }[]> {
+    const rows = await prisma.transaction.findMany({
+      where: this.buildWhere(q),
+      select: {
+        id: true, date: true, amount: true, description: true, isTransfer: true, categoryId: true,
+        category: { select: { name: true, color: true, type: true } },
+      },
+    });
+    const dir = q.sortDir === "asc" ? 1 : -1;
+    const key = q.sortBy ?? "date";
+    return rows
+      .filter((r) => isKind(slimTxn(r), q.kind))
+      .sort((a, b) => {
+        const cmp =
+          key === "amount" ? a.amount - b.amount
+          : key === "description" ? (a.description < b.description ? -1 : a.description > b.description ? 1 : 0)
+          : a.date.getTime() - b.date.getTime();
+        // Stable tiebreak, so paging can't drop or repeat a row.
+        return (cmp !== 0 ? cmp : a.id - b.id) * dir;
+      });
+  },
+
+  /**
+   * The where for a bulk edit over everything matching `q`. With a kind, the
+   * matching ids (an `in` list is fine for updateMany/count; it is only
+   * paging with `take` over a long one that Prisma gets wrong, which list()
+   * avoids by slicing the ids itself).
+   */
+  async whereFor(q: TransactionQuery): Promise<Prisma.TransactionWhereInput> {
+    if (!q.kind) return this.buildWhere(q);
+    const ids = (await this.kindRows({ ...q, kind: q.kind })).map((r) => r.id);
+    return { id: { in: ids } };
+  },
+
   async list(q: TransactionQuery) {
-    const where = this.buildWhere(q);
     const page = q.page ?? 1;
     const pageSize = Math.min(q.pageSize ?? 50, 100000);
-    const [items, total] = await Promise.all([
+    if (q.kind) {
+      const rows = await this.kindRows({ ...q, kind: q.kind });
+      const pageIds = rows.slice((page - 1) * pageSize, page * pageSize).map((r) => r.id);
+      const found = await prisma.transaction.findMany({
+        where: { id: { in: pageIds } },
+        include: TRANSACTION_INCLUDE,
+      });
+      const byId = new Map(found.map((t) => [t.id, t]));
+      const items = pageIds.map((id) => byId.get(id)).filter((t) => t !== undefined);
+      const sum = round2(rows.reduce((s, r) => s + r.amount, 0));
+      return { items, total: rows.length, sum, page, pageSize };
+    }
+    const where = this.buildWhere(q);
+    const [items, total, agg] = await Promise.all([
       prisma.transaction.findMany({
         where,
         include: TRANSACTION_INCLUDE,
@@ -65,8 +122,9 @@ export const transactionRepo = {
         take: pageSize,
       }),
       prisma.transaction.count({ where }),
+      prisma.transaction.aggregate({ where, _sum: { amount: true } }),
     ]);
-    return { items, total, page, pageSize };
+    return { items, total, sum: round2(agg._sum.amount ?? 0), page, pageSize };
   },
 
   findById: (id: number) =>
