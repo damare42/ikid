@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+**The Dashboard shows any year, not only this one to date**
+
+- On 1 January "Year to date" showed zeros, and there was no way to see the year that had just ended. The toggle now reads **Month / Year**, and Year has a year picker (with ‹ › buttons) listing the years you have transactions in. The current year reads "2027 (to date)"; any other year is the whole of it, 1 January to 31 December.
+- With no year picked, the Dashboard opens on this year once it has income and spending, and until then on the last year that did, as Month already does on the 1st.
+- The cards, Cash Flow, Largest Categories and the Conscious Spending Plan all follow the chosen year, and clicking Income or Spending opens that year's dates. The year is kept in the address (`?range=year&year=2026`), so Back returns to it; older `?range=ytd` links still open the Year view.
+
 ## 0.8.0 — Ikid in a browser, App lock, and numbers you can trust
 
 Desktop installers build from the `v0.8.0` tag as usual. The headline is

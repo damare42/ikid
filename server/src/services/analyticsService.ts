@@ -14,9 +14,11 @@ import {
 import { budgetStatus } from "./budgetService.js";
 import type { DashboardSummary, MonthlyPoint } from "../../../shared/types.js";
 import { financialHealth } from "./healthCore.js";
-import { monthKeyOfDate, resolveMonth, type MonthActivity } from "./periodCore.js";
 import {
-  addDays, addMonths, daysInMonth, endOfDay, monthEnd, monthStart, today, yearMonthOf, ymdOf,
+  monthKeyOfDate, resolveMonth, resolveYear, yearLabel, yearWindow, type MonthActivity,
+} from "./periodCore.js";
+import {
+  addDays, addMonths, daysInMonth, monthEnd, monthStart, today, yearMonthOf, ymdOf,
 } from "./calendar.js";
 import { findRecurring, type RecurringCharge, type RecurringPayment } from "./recurringCore.js";
 // Definitions, not arithmetic — and shared, so the demo can't hold a second copy.
@@ -209,16 +211,12 @@ export async function heatmap(year: number) {
  *   Fixed Costs 50–60% · Investments 10% · Savings 5–10% · Guilt-Free 20–35%
  * Percentages are of take-home income for the period.
  */
-export async function cspBreakdown(month?: string, ytd = false) {
+export async function cspBreakdown(month?: string, yearMode = false, year?: string) {
   const now = today();
-  // Same default as the dashboard, so an API caller who names no month gets a
-  // spending plan for the period the summary is describing.
-  const resolved = ytd ? undefined : resolveMonth(month, await monthActivity());
-  const [y, m] = resolved
-    ? resolved.split("-").map(Number)
-    : yearMonthOf(now);
-  const from = monthStart(y, ytd ? 1 : m);
-  const to = ytd ? endOfDay(now) : monthEnd(y, m);
+  // Same default as the dashboard, so an API caller who names no month (or no
+  // year) gets a spending plan for the period the summary is describing.
+  const period = await resolvePeriod(month, yearMode, year, now);
+  const { from, to } = period;
   const txns = await loadSlim(from, to);
 
   type CatRow = { id: number | null; name: string; color: string; total: number; count: number };
@@ -268,7 +266,7 @@ export async function cspBreakdown(month?: string, ytd = false) {
   const allocated = round2(buckets.reduce((s, b) => s + b.total, 0));
 
   return {
-    month: ytd ? `${y}-YTD` : `${y}-${String(m).padStart(2, "0")}`,
+    month: period.label,
     from: ymdOf(from),
     to: ymdOf(to),
     income: round2(income),
@@ -341,17 +339,28 @@ export async function monthActivity(): Promise<MonthActivity[]> {
   return [...map.values()].sort((a, b) => a.key.localeCompare(b.key));
 }
 
-export async function dashboardSummary(month?: string, ytd = false): Promise<DashboardSummary> {
+/**
+ * The period a dashboard-style request covers: a month, or a calendar year.
+ * With nothing asked for, open on one that has something in it — see
+ * periodCore. Today's month is empty for the first day or two of every month,
+ * and today's year for the first day or two of January.
+ */
+async function resolvePeriod(month: string | undefined, yearMode: boolean, year: string | undefined, now: Date) {
+  if (yearMode) {
+    // `now` is already a calendar day, so pass its month rather than re-reading the clock.
+    const y = resolveYear(year, await monthActivity(), monthKeyOf(now));
+    const w = yearWindow(y, now);
+    return { y, m: 1, from: w.from, to: w.to, label: yearLabel(y, w.toDate) };
+  }
+  const resolved = resolveMonth(month, await monthActivity());
+  const [y, m] = resolved.split("-").map(Number);
+  return { y, m, from: monthStart(y, m), to: monthEnd(y, m), label: `${y}-${String(m).padStart(2, "0")}` };
+}
+
+export async function dashboardSummary(month?: string, yearMode = false, year?: string): Promise<DashboardSummary> {
   const now = today();
-  // With no month asked for, open on one that has something in it — see
-  // periodCore. Today's month is empty for the first day or two of every month.
-  const resolved = ytd ? undefined : resolveMonth(month, await monthActivity());
-  const [y, m] = resolved
-    ? resolved.split("-").map(Number)
-    : yearMonthOf(now);
-  // Year-to-date mode: Jan 1 of the selected (or current) year through today.
-  const from = monthStart(y, ytd ? 1 : m);
-  const to = ytd ? endOfDay(now) : monthEnd(y, m);
+  const period = await resolvePeriod(month, yearMode, year, now);
+  const { y, m, from, to } = period;
   const txns = await loadSlim(from, to);
 
   let income = 0;
@@ -384,8 +393,8 @@ export async function dashboardSummary(month?: string, ytd = false): Promise<Das
     take: 8,
   });
 
-  // Budgets are monthly by nature — in YTD mode, show the current month's status.
-  const budgets = await budgetStatus(...(ytd ? yearMonthOf(now) : [y, m] as [number, number]));
+  // Budgets are monthly by nature — in Year mode, show the current month's status.
+  const budgets = await budgetStatus(...(yearMode ? yearMonthOf(now) : [y, m] as [number, number]));
   const netSavings = round2(income - spending);
   const savingsRate = income > 0 ? Math.max(-1, netSavings / income) : 0;
 
@@ -399,7 +408,7 @@ export async function dashboardSummary(month?: string, ytd = false): Promise<Das
   });
 
   return {
-    month: ytd ? `${y}-YTD` : `${y}-${String(m).padStart(2, "0")}`,
+    month: period.label,
     from: ymdOf(from),
     to: ymdOf(to),
     income: round2(income),
@@ -413,7 +422,7 @@ export async function dashboardSummary(month?: string, ytd = false): Promise<Das
     healthScore: health.score,
     healthNotes: health.notes,
     // Same rule as cspBreakdown's: the period has finished only once its last
-    // moment is in the past. YTD is never complete.
+    // moment is in the past. Year to date is never complete; a past year is.
     complete: to.getTime() < now.getTime(),
   };
 }

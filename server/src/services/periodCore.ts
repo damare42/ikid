@@ -24,7 +24,7 @@
  * daily opens the app to an empty dashboard for the first week.
  */
 
-import { monthKeyOf, today } from "./calendar.js";
+import { endOfDay, monthEnd, monthKeyOf, monthStart, today } from "./calendar.js";
 
 /** A month key, `YYYY-MM`. */
 export type MonthKey = string;
@@ -88,4 +88,71 @@ export function resolveMonth(
   // No month has both. Someone between jobs, or a half-finished first import:
   // show the most recent month that has anything at all rather than a blank.
   return past.length > 0 ? past[past.length - 1].key : current;
+}
+
+/**
+ * Which calendar year the dashboard's Year view opens on when nobody has
+ * picked one — the same problem as the month, a month later in the calendar.
+ *
+ * On 1 January "year to date" is a day old and usually empty, so the Year view
+ * came up on zeros and offered no way to see the year that had just ended.
+ * Same rule as resolveMonth: this year as soon as it has both income and
+ * spending in it, until then the most recent year that does, never a future
+ * one. An explicit year is always honoured, even an empty one.
+ */
+export function resolveYear(
+  requested: string | number | undefined,
+  months: Iterable<MonthActivity>,
+  now: Date | MonthKey = new Date(),
+): number {
+  const asked = typeof requested === "number" ? String(requested) : requested;
+  if (asked && /^\d{4}$/.test(asked)) return Number(asked);
+
+  const current = Number((typeof now === "string" ? now : monthKeyOf(today(now))).slice(0, 4));
+  const years = new Map<number, MonthActivity>();
+  for (const m of months) {
+    const y = Number(m.key.slice(0, 4));
+    const acc = years.get(y) ?? { key: String(y), hasIncome: false, hasSpending: false };
+    acc.hasIncome ||= m.hasIncome;
+    acc.hasSpending ||= m.hasSpending;
+    years.set(y, acc);
+  }
+  const thisYear = years.get(current);
+  if (thisYear && isSubstantial(thisYear)) return current;
+
+  const past = [...years.keys()].filter((y) => y <= current).sort((a, b) => a - b);
+  const substantial = past.filter((y) => isSubstantial(years.get(y)!));
+  if (substantial.length > 0) return substantial[substantial.length - 1];
+  return past.length > 0 ? past[past.length - 1] : current;
+}
+
+/**
+ * The window a Year view covers. The current year runs from 1 January to the
+ * end of today — "year to date", never complete. Any other year is the whole
+ * calendar year, 1 January to the last moment of 31 December.
+ *
+ * @param now  today, as a stored date (calendar.ts `today()`), or the demo's
+ *             newest row.
+ */
+export function yearWindow(year: number, now: Date): { from: Date; to: Date; toDate: boolean } {
+  const toDate = year === now.getUTCFullYear();
+  return {
+    from: monthStart(year, 1),
+    to: toDate ? endOfDay(now) : monthEnd(year, 12),
+    toDate,
+  };
+}
+
+/** `YYYY-YTD` for the year in progress, `YYYY` for a whole year. */
+export const yearLabel = (year: number, toDate: boolean): string => (toDate ? `${year}-YTD` : String(year));
+
+/**
+ * `range=year` asks for a Year view; `range=ytd` is the older spelling, kept
+ * so links and Back history from before the year picker still open. `year`
+ * is honoured only as four digits — anything else falls back to the default.
+ */
+export function yearQuery(range: unknown, year: unknown): { yearMode: boolean; year?: string } {
+  const yearMode = range === "year" || range === "ytd";
+  const y = typeof year === "string" && /^\d{4}$/.test(year) ? year : undefined;
+  return { yearMode, year: yearMode ? y : undefined };
 }

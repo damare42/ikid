@@ -196,7 +196,7 @@ describe("keyboard and touch (source checks)", () => {
 
   it("the small controls the re-check measured get the touch-size class", () => {
     const dash = src("client/src/pages/Dashboard.tsx");
-    for (const text of ["Add a transaction by hand", "I have a backup file", "Month", "Year to date"]) {
+    for (const text of ["Add a transaction by hand", "I have a backup file", "Month", "Year"]) {
       const re = new RegExp(`className=\\{?[\`"]tap-size [^\\n]*\\n(?:[^\\n]*\\n){0,2}\\s*${text}\\s*\\n`);
       expect(dash, text).toMatch(re);
     }

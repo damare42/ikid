@@ -7,6 +7,7 @@ import {
 } from "../services/analyticsService.js";
 import { generateInsights } from "../services/insightsService.js";
 import { monthKeyOf, today } from "../services/calendar.js";
+import { yearQuery } from "../services/periodCore.js";
 
 export const analyticsRouter = Router();
 
@@ -17,8 +18,8 @@ analyticsRouter.get("/summary", asyncHandler(async (req, res) => {
   const month = typeof req.query.month === "string" && /^\d{4}-\d{2}$/.test(req.query.month)
     ? req.query.month
     : undefined;
-  const ytd = req.query.range === "ytd";
-  res.json(await dashboardSummary(month, ytd));
+  const { yearMode, year } = yearQuery(req.query.range, req.query.year);
+  res.json(await dashboardSummary(month, yearMode, year));
 }));
 
 analyticsRouter.get("/monthly", asyncHandler(async (req, res) => {
@@ -73,7 +74,8 @@ analyticsRouter.get("/csp", asyncHandler(async (req, res) => {
   const month = typeof req.query.month === "string" && /^\d{4}-\d{2}$/.test(req.query.month)
     ? req.query.month
     : undefined;
-  res.json(await cspBreakdown(month, req.query.range === "ytd"));
+  const { yearMode, year } = yearQuery(req.query.range, req.query.year);
+  res.json(await cspBreakdown(month, yearMode, year));
 }));
 
 analyticsRouter.get("/month-breakdown", asyncHandler(async (req, res) => {
