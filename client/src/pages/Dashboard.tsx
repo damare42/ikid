@@ -97,7 +97,7 @@ function CspDetailModal({ csp, onClose, onOpenCategory }: {
   onClose: () => void;
   onOpenCategory: (categoryId: number | null) => void;
 }) {
-  const label = csp.month.endsWith("YTD") ? `${csp.month.slice(0, 4)} year to date` : fmtMonth(csp.month);
+  const label = periodTitle(csp.month);
   return (
     <Modal title={`Conscious Spending Plan — ${label}`} onClose={onClose} wide>
       <div className="mb-3 text-sm text-slate-500">
@@ -184,6 +184,16 @@ function FirstStatement() {
  * A stat card that opens a page. A real button so it is reachable by keyboard;
  * the ring shows where focus is, and min-h keeps a phone tap target at 44px.
  */
+/**
+ * How a period the API describes reads in a title: "2027 year to date" for
+ * the year in progress, "2026" for a whole year, the month otherwise.
+ */
+function periodTitle(month: string): string {
+  if (month.endsWith("YTD")) return `${month.slice(0, 4)} year to date`;
+  if (/^\d{4}$/.test(month)) return month;
+  return fmtMonth(month);
+}
+
 const STAT_LINK =
   "block min-h-[44px] rounded-surface text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-slate-950";
 
@@ -197,30 +207,59 @@ export default function Dashboard() {
   // recent one that has activity and tells us which it picked. The picker below
   // shows that month, so the URL stays empty until the user chooses.
   const chosenMonth = params.get("month");
-  const mode: "month" | "ytd" = params.get("range") === "ytd" ? "ytd" : "month";
+  // The Year view is `range=year`, with `year=YYYY` once a year is picked.
+  // `range=ytd` is how links and Back history from before the year picker
+  // spell it, and still opens the Year view. The year follows the month's
+  // rule: with none in the URL the API opens on the current year once it has
+  // activity, else the most recent year that does, and the picker shows it.
+  const range = params.get("range");
+  const mode: "month" | "year" = range === "year" || range === "ytd" ? "year" : "month";
+  const yearParam = params.get("year");
+  const chosenYear = yearParam && /^\d{4}$/.test(yearParam) ? yearParam : null;
 
-  function setView(patch: { month?: string; range?: "month" | "ytd" }) {
+  function setView(patch: { month?: string; range?: "month" | "year"; year?: string }) {
     const next = new URLSearchParams(params);
     if (patch.month !== undefined) next.set("month", patch.month);
+    if (patch.year !== undefined) next.set("year", patch.year);
     if (patch.range !== undefined) {
-      if (patch.range === "ytd") next.set("range", "ytd");
+      if (patch.range === "year") next.set("range", "year");
       else next.delete("range");
+    } else if (patch.year !== undefined) {
+      next.set("range", "year");
     }
     setParams(next);
   }
+  const yearQuery = `range=year${chosenYear ? `&year=${chosenYear}` : ""}`;
   const summaryUrl =
-    mode === "ytd"
-      ? "/api/analytics/summary?range=ytd"
+    mode === "year"
+      ? `/api/analytics/summary?${yearQuery}`
       : `/api/analytics/summary${chosenMonth ? `?month=${chosenMonth}` : ""}`;
   const { data: s, loading, error } = useFetch<DashboardSummary>(summaryUrl);
   // What the page is actually showing: the user's choice, else whatever the API
   // resolved to, else this month while the first request is in flight.
-  const shownMonth = chosenMonth ?? (s && !s.month.endsWith("YTD") ? s.month : monthInputValue());
+  const shownMonth = chosenMonth ?? (s && /^\d{4}-\d{2}$/.test(s.month) ? s.month : monthInputValue());
+  // The same for the year. A Year summary's `month` is `YYYY-YTD` for the year
+  // in progress and `YYYY` for a whole year.
+  const summaryIsYear = !!s && (s.month.endsWith("YTD") || /^\d{4}$/.test(s.month));
+  const shownYear = chosenYear ?? (summaryIsYear ? s!.month.slice(0, 4) : String(new Date().getFullYear()));
+  const yearToDate = mode === "year" && summaryIsYear && s!.month.endsWith("YTD");
+  // The year the app counts as "to date" — the API's word for it when it has
+  // said, since the hosted demo's clock is its newest sample row.
+  const toDateYear = s && s.month.endsWith("YTD") ? s.month.slice(0, 4) : String(new Date().getFullYear());
+  const { data: yearly } = useFetch<MonthlyPoint[]>(mode === "year" ? "/api/analytics/yearly" : null);
+  // Years with transactions, newest first, plus the one on screen even if it
+  // has none (an explicit year=… is honoured, not swapped for another).
+  const yearOptions = [...new Set([...(yearly ?? []).map((p) => p.month), shownYear])]
+    .filter((y) => /^\d{4}$/.test(y))
+    .sort((a, b) => b.localeCompare(a));
+  const yearIdx = yearOptions.indexOf(shownYear);
+  const olderYear = yearIdx >= 0 ? yearOptions[yearIdx + 1] : undefined;
+  const newerYear = yearIdx > 0 ? yearOptions[yearIdx - 1] : undefined;
   const [ivRange, setIvRange] = useState<"12m" | "ytd">("12m");
   const ivMonths = ivRange === "ytd" ? new Date().getMonth() + 1 : 12;
   const { data: monthly } = useFetch<MonthlyPoint[]>(`/api/analytics/monthly?months=${ivMonths}`);
   const { data: csp } = useFetch<CspBreakdown>(
-    mode === "ytd" ? "/api/analytics/csp?range=ytd" : `/api/analytics/csp?month=${shownMonth}`,
+    mode === "year" ? `/api/analytics/csp?${yearQuery}` : `/api/analytics/csp?month=${shownMonth}`,
   );
   const { data: nw } = useFetch<NetWorthSummary>("/api/networth/summary");
   const hasNetWorth = !!nw && nw.assets.length > 0;
@@ -282,14 +321,46 @@ export default function Dashboard() {
               Month
             </button>
             <button
-              className={`tap-size whitespace-nowrap rounded-md px-3 py-1 text-sm ${mode === "ytd" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
-              onClick={() => setView({ range: "ytd" })}
+              className={`tap-size whitespace-nowrap rounded-md px-3 py-1 text-sm ${mode === "year" ? "bg-white font-medium shadow dark:bg-slate-700" : "text-slate-600 dark:text-slate-400"}`}
+              onClick={() => setView({ range: "year" })}
             >
-              Year to date
+              Year
             </button>
           </div>
           {mode === "month" && (
             <input type="month" className="input" value={shownMonth} onChange={(e) => setView({ month: e.target.value })} />
+          )}
+          {mode === "year" && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="tap-size inline-flex items-center justify-center rounded-md px-2 text-lg text-slate-600 hover:bg-slate-200 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
+                aria-label="Previous year"
+                disabled={!olderYear}
+                onClick={() => olderYear && setView({ year: olderYear })}
+              >
+                ‹
+              </button>
+              <select
+                className="input"
+                aria-label="Year"
+                value={shownYear}
+                onChange={(e) => setView({ year: e.target.value })}
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>{y === toDateYear ? `${y} (to date)` : y}</option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="tap-size inline-flex items-center justify-center rounded-md px-2 text-lg text-slate-600 hover:bg-slate-200 disabled:opacity-40 dark:text-slate-300 dark:hover:bg-slate-800"
+                aria-label="Next year"
+                disabled={!newerYear}
+                onClick={() => newerYear && setView({ year: newerYear })}
+              >
+                ›
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -399,9 +470,9 @@ export default function Dashboard() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Cash flow */}
-        <Card title={`Cash Flow — ${mode === "ytd" ? `${s.month.slice(0, 4)} year to date` : monthToDate ? `${fmtMonthLong(s.month)} to date` : fmtMonth(s.month)}`}>
+        <Card title={`Cash Flow — ${mode === "year" ? periodTitle(s.month) : monthToDate ? `${fmtMonthLong(s.month)} to date` : fmtMonth(s.month)}`}>
           {s.cashFlow.length === 0 ? (
-            <div className="p-6 text-center text-sm text-slate-500">No activity this month.</div>
+            <div className="p-6 text-center text-sm text-slate-500">No activity {mode === "year" ? "this year" : "this month"}.</div>
           ) : (
             <ResponsiveContainer width="100%" height={220}>
               <AreaChart data={s.cashFlow}>
@@ -414,7 +485,7 @@ export default function Dashboard() {
                 <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.2} />
                 <XAxis
                   dataKey="date"
-                  tickFormatter={(d) => (mode === "ytd" ? d.slice(5) : d.slice(8))}
+                  tickFormatter={(d) => (mode === "year" ? d.slice(5) : d.slice(8))}
                   fontSize={11}
                 />
                 <YAxis fontSize={11} tickFormatter={(v) => fmtMoney(v)} width={70} />
@@ -431,7 +502,7 @@ export default function Dashboard() {
         {/* Category pie */}
         <Card title="Largest Categories">
           {s.largestCategories.length === 0 ? (
-            <div className="p-6 text-center text-sm text-slate-500">No spending yet this month.</div>
+            <div className="p-6 text-center text-sm text-slate-500">No spending {mode === "year" ? "this year" : "yet this month"}.</div>
           ) : (
             <div>
               {/* Chart above, list below — not side by side.
@@ -543,7 +614,7 @@ export default function Dashboard() {
           action={
             csp && !csp.complete ? (
               <span className="text-[12px] font-medium text-slate-500 dark:text-slate-400">
-                month in progress
+                {yearToDate ? "year in progress" : "month in progress"}
               </span>
             ) : undefined
           }

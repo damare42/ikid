@@ -16,9 +16,11 @@ import { financialHealth } from "@engine/healthCore.js";
 import { buildInsights } from "@engine/insightsCore.js";
 import { findRecurring, type RecurringCharge } from "@engine/recurringCore.js";
 import { CSP_BUCKETS, isFixedCost } from "@engine/cspCore.js";
-import { resolveMonth, type MonthActivity } from "@engine/periodCore.js";
 import {
-  addDays, addMonths, daysInMonth, endOfDay, monthEnd, monthKey, monthStart, yearMonthOf, ymdOf,
+  resolveMonth, resolveYear, yearLabel, yearQuery, yearWindow, type MonthActivity,
+} from "@engine/periodCore.js";
+import {
+  addDays, addMonths, daysInMonth, monthEnd, monthKey, monthStart, yearMonthOf, ymdOf,
 } from "@engine/calendar.js";
 import { num, route, str } from "./router.js";
 import { allTxns, asDate, categoryDTO, clockNow, latestDate, merchantDTO, slimOf, txnDTO, ymd } from "./data.js";
@@ -50,6 +52,27 @@ function monthActivity(): MonthActivity[] {
     map.set(key, m);
   }
   return [...map.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+/**
+ * The period a dashboard-style request covers — the server's resolvePeriod,
+ * same rules: `range=year` (or the older `range=ytd`) with an optional `year`,
+ * otherwise a month. With nothing asked for, open on one that has activity.
+ */
+function resolvePeriod(query: URLSearchParams, now: Date) {
+  const { yearMode, year } = yearQuery(str(query, "range"), str(query, "year"));
+  if (yearMode) {
+    const y = resolveYear(year, monthActivity(), monthKeyOf(now));
+    const w = yearWindow(y, now);
+    return { yearMode, y, m: 1, from: w.from, to: w.to, label: yearLabel(y, w.toDate) };
+  }
+  // Same rule as the server: with no month asked for, open on one that has
+  // something in it. The generated dataset stops at the day it was built, so on
+  // the 1st of a month the "current" month is empty and the dashboard came up
+  // blank — which is exactly how CI found this.
+  const month = resolveMonth(str(query, "month"), monthActivity(), monthKeyOf(now));
+  const [y, m] = month.split("-").map(Number);
+  return { yearMode, y, m, from: monthStart(y, m), to: monthEnd(y, m), label: monthKey(y, m) };
 }
 
 // ---------------------------------------------------------------------------
@@ -226,13 +249,9 @@ route("GET /api/analytics/recurring", () => recurringPayments());
 // ---------------------------------------------------------------------------
 
 route("GET /api/analytics/csp", ({ query }) => {
-  const ytd = str(query, "range") === "ytd";
-  const now = clockNow();
-  // Same default as the dashboard summary — see the note there.
-  const month = ytd ? undefined : resolveMonth(str(query, "month"), monthActivity(), monthKeyOf(now));
-  const [y, m] = month ? month.split("-").map(Number) : yearMonthOf(now);
-  const from = monthStart(y, ytd ? 1 : m);
-  const to = ytd ? endOfDay(now) : monthEnd(y, m);
+  // Same default as the dashboard summary — see resolvePeriod.
+  const period = resolvePeriod(query, clockNow());
+  const { from, to } = period;
 
   const detail: Record<string, Map<string, CatRow>> = {
     fixed: new Map(), investments: new Map(), savings: new Map(), guiltFree: new Map(),
@@ -268,7 +287,7 @@ route("GET /api/analytics/csp", ({ query }) => {
   }));
   const allocated = round2(buckets.reduce((s, b) => s + b.total, 0));
   return {
-    month: ytd ? `${y}-YTD` : monthKey(y, m),
+    month: period.label,
     from: ymdOf(from),
     to: ymdOf(to),
     income: round2(income),
@@ -317,15 +336,11 @@ route("GET /api/analytics/savings", () => savingsSummary(monthlySeries(12), mont
 
 route("GET /api/analytics/summary", async ({ query }) => {
   const now = clockNow();
-  const ytd = str(query, "range") === "ytd";
-  // Same rule as the server: with no month asked for, open on one that has
-  // something in it. The generated dataset stops at the day it was built, so on
-  // the 1st of a month the "current" month is empty and the dashboard came up
-  // blank — which is exactly how CI found this.
-  const month = resolveMonth(str(query, "month"), monthActivity(), monthKeyOf(now));
-  const [y, m] = month.split("-").map(Number);
-  const from = monthStart(y, ytd ? 1 : m);
-  const to = ytd ? endOfDay(now) : monthEnd(y, m);
+  const period = resolvePeriod(query, now);
+  const { from, to } = period;
+  // Budgets are monthly by nature — in Year mode, the current month's status,
+  // as the server shows.
+  const [y, m] = period.yearMode ? yearMonthOf(now) : [period.y, period.m];
   const txns = slim(from, to);
 
   let income = 0;
@@ -375,7 +390,7 @@ route("GET /api/analytics/summary", async ({ query }) => {
   });
 
   const summary: DashboardSummary = {
-    month: ytd ? `${y}-YTD` : month,
+    month: period.label,
     income, spending, netSavings,
     savingsRate: income > 0 ? round2(netSavings / income) : 0,
     cashFlow,
