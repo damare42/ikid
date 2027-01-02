@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Nothing spent reads $0.00**
+
+- Budget Status and other totals showed "-$0.00" for a budget with nothing spent yet (early in a month). It now reads "$0.00".
+
 **The Dashboard shows any year, not only this one to date**
 
 - On 1 January "Year to date" showed zeros, and there was no way to see the year that had just ended. The toggle now reads **Month / Year**, and Year has a year picker (with ‹ › buttons) listing the years you have transactions in. The current year reads "2027 (to date)"; any other year is the whole of it, 1 January to 31 December.

@@ -4,6 +4,10 @@ export function setCurrency(c: string) {
 }
 
 export function fmtMoney(n: number, opts: Intl.NumberFormatOptions = {}): string {
+  // Nothing spent is "$0.00", not "-$0.00": a total built from negated
+  // amounts is -0 when there are none, and anything under half a cent rounds
+  // to zero anyway.
+  if (Math.abs(n) < 0.005) n = 0;
   return n.toLocaleString("en-US", {
     style: "currency",
     currency,
